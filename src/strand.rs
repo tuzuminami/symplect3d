@@ -207,7 +207,7 @@ impl Strands {
         place: impl Fn(usize, f32) -> Vec3,
     ) -> Result<Self, &'static str> {
         const MAX_VERTICES: usize = 1 << 22;
-        let vertices = count.saturating_mul(nodes);
+        let vertices = count.checked_mul(nodes).unwrap_or(usize::MAX);
         if !(2..=MAX_VERTICES).contains(&nodes) || vertices > MAX_VERTICES {
             return Err("strands need 2 or more vertices each, and at most 4194304 in total");
         }

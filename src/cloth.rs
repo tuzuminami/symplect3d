@@ -216,7 +216,7 @@ impl Cloth {
         place: impl Fn(Vec2) -> Vec3,
     ) -> Result<Self, &'static str> {
         const MAX_VERTICES: usize = 1 << 22;
-        let vertices = columns.saturating_mul(rows);
+        let vertices = columns.checked_mul(rows).unwrap_or(usize::MAX);
         if columns < 2 || rows < 2 || vertices > MAX_VERTICES {
             return Err("cloth needs 2 or more columns and rows, and at most 4194304 vertices");
         }
