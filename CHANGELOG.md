@@ -6,7 +6,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Added
 
-- `prompts/`: the requests given to AI agents to make the samples, templates to try them, and the sample pictures in `docs/images/gallery/`. Both are left out of the published crate.
+- `prompts/`: the requests given to AI agents to make the samples, templates to try them, an abstract version of the request the repository started from (`prompts/origin/`), and the sample pictures in `docs/images/gallery/`. Both are left out of the published crate.
 
 ## [0.1.3] - 2026-12-28
 

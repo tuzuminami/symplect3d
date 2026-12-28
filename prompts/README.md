@@ -4,6 +4,8 @@ English | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
 This directory collects the requests that were given to AI agents to make the symplect3d samples, and templates to try something similar yourself.
 
+For the request the repository itself started from, see the [abstract version](origin/README.md). It is a short rewrite, not the original text.
+
 ## Pictures and requests
 
 | Picture | Sample | Original request | Template |
@@ -42,7 +44,17 @@ What did not work: "the highest material quality" did not guarantee it (10 was r
 
 ## Models
 
-The reviewer was Claude Opus 5.6, as recorded in its report. The models of the agents that made the samples are not recorded.
+Confirmed in the run records:
+
+| Work | Model | Effort |
+|---|---|---|
+| 01, 02, 03, 07 (water and ice) | Claude Opus 5.6 | max |
+| 04, 05, 06 (motion) | Claude Opus 5.6 | max |
+| 11 (waterfall) | Claude Opus 5.6 | max |
+| 08, 10 (solvers, including the redraw of 08) | Claude Sonnet 5.5 | medium |
+| Independent review | Claude Opus 5.6 | max |
+
+08 and 10 differ in subject as well as model, so do not read their ratings as a difference between models.
 
 ## Where the pictures come from
 
