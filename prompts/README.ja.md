@@ -1,0 +1,70 @@
+# 作例の依頼文
+
+[English](README.md) | 日本語 | [简体中文](README.zh-CN.md)
+
+symplect3d の作例を作ったときに AI エージェントへ渡した依頼文と、同じようなことを試すための雛形を置いています。
+
+## 絵と依頼文の対応
+
+| 絵 | 作例 | 依頼文（原文） | 雛形 |
+|---|---|---|---|
+| <img src="../docs/images/gallery/01-shoreline.jpg" width="240" alt="波打ち際の接写"> | 01 波打ち際の接写 | [水と氷](originals/water.md) | [雛形](templates/shoreline.ja.md) |
+| <img src="../docs/images/gallery/02-coast.jpg" width="240" alt="海岸の世界"> | 02 海岸の世界 | [水と氷](originals/water.md) | — |
+| <img src="../docs/images/gallery/03-tropical.jpg" width="240" alt="透き通る南国の浅瀬"> | 03 透き通る南国の浅瀬 | [水と氷](originals/water.md) | [雛形](templates/clear-shallows.ja.md) |
+| <img src="../docs/images/gallery/04-shampoo.jpg" width="240" alt="シャンプーの泡としずく"> | 04 シャンプーの泡としずく | [動き](originals/motion.md) | [雛形](templates/foam-and-drops.ja.md) |
+| <img src="../docs/images/gallery/05-rocks.jpg" width="240" alt="転がる岩"> | 05 転がる岩 | [動き](originals/motion.md) | — |
+| <img src="../docs/images/gallery/06-avalanche.jpg" width="240" alt="雪崩"> | 06 雪崩 | [動き](originals/motion.md) | [雛形](templates/avalanche.ja.md) |
+| <img src="../docs/images/gallery/07-glacier.jpg" width="240" alt="氷河の崩落"> | 07 氷河の崩落 | [水と氷](originals/water.md) | [雛形](templates/glacier-calving.ja.md) |
+| <img src="../docs/images/gallery/08-cloth.jpg" width="240" alt="布の落下"> | 08 布の落下 | [ソルバー](originals/solvers.md) | [雛形](templates/cloth.ja.md) |
+| <img src="../docs/images/gallery/10-translucent.jpg" width="240" alt="肌と蝋の透け感"> | 10 肌と蝋の透け感 | [ソルバー](originals/solvers.md) | — |
+| <img src="../docs/images/gallery/11-waterfall.jpg" width="240" alt="滝"> | 11 滝 | [調査の抜粋](originals/waterfall-survey.md) | — |
+
+どの依頼にも[共通ルール](originals/common-rules.md)が適用されています。滝を指定した依頼文は残っていません。[見落とされた用途の調査](originals/waterfall-survey.md)が出発点で、そのような用途についてのオーナーの質問を受けて作られました。09（葉）の絵はありません。4K の1フレームに 14.6 秒かかり、動画は約73分になる見込みだったため、作りませんでした。
+
+## 使い方
+
+1. [雛形](templates/)を選びます（[日本語](templates/shoreline.ja.md)と[英語](templates/shoreline.md)があります）。
+2. 線より下を AI エージェントに渡します。大きさ、題材、上限は自由に変えてください。
+3. 準備のコマンドを実行させ、画像をご自身でも見て、直してほしい点を伝えます。
+
+雛形は経験を元に書き起こしたものです。[originals](originals/) にあるのが実際の依頼文（日本語）で、ローカルのパス、担当の割り振り、締め切り、ロックの手順を除いただけです。除いた箇所は `[…]` で示しています。
+
+## 良い依頼に共通すること
+
+1. **実寸と重力加速度を決める。** 動きの依頼で指定しました。04 のしずくは自由落下のテストで 9,818 mm/s²、06 の雪の板は平均 4.43 m/s² で滑りました。
+2. **画像を開いて足りない点を書き出させ、回数の上限を付ける。** 共通ルールでは、動画1本につき最大8回としました。ただし、それだけでは足りませんでした。02 の爆発のように見えるしぶきに気付いたのは本番の描画中でした。8回の見直しでは、その時刻を等倍で見ていなかったためです。05 と 06 では上限の8回も超えました。
+3. **制作に関わっていない担当に、自己評価を読ませずに検証させる。** [レビューの依頼](originals/review.md)がこれです。布の最初の版は、ひだののこぎり状の縁と床の透けで C 評価でした。布は描き直しましたが、再レビューはしていません。
+4. **エンジンに無い機能は自作を認め、記録させる。** この方法で動画が完成しました。水の検証クレートだけで Rust 11,784 行です。エンジン単体でできることではありません。
+5. **決定論とテストを求める。** スレッド数を変えてもフレームは一致し、氷河に四角い穴を開ける高速化の不具合は本番前に直し、テストを追加しました。
+6. **QA の数値だけを信じない。** トーンマップの上限が約 252 のため白飛びの件数は常に 0 になり、250 以上の画素を別に数えました。03 では Clay の水面が不透明なため、海底は QA で確かめられていません。
+
+うまくいかなかった点もあります。「最高水準の質感」という指示だけでは質は保証されませんでした（10 は大部分が不透明で何の物体か分かりにくく、C 評価です）。04 と 06 にはモーションブラーがありません。05 と 06 は、直すと時間の上限を超えるため、分かっていた乱れを残しました。動きの動画（04〜06）の確認は静止画と連続フレームで行い、実時間の再生では確かめていません。
+
+## 使ったモデル
+
+レビュー担当は、報告書の記録のとおり Claude Opus 5.6 です。制作したエージェントのモデルは記録がありません。
+
+## 絵の出どころ
+
+作例は、symplect3d のコミット `b95e091`（v0.1.0）の `render::Scene` を実装した検証用クレートの作品です。水、氷、粉雪などの陰影と物理の多くは作例側で自作したもので、**そのソースはこのリポジトリにありません**。同じ依頼文を渡しても、同じ絵は出ません。10 の抽象的な指を除き、人の体は描いていません。画像は 4K 静止画を幅 1600px に縮小したものです。
+
+## 選んだフレーム
+
+独立レビューの評価（A: そのまま公開できる、B: 目立つ難点が1〜2個、C: 作り直しが必要）：
+
+| 作例 | フレーム | レビュー評価 |
+|---|---|---|
+| 01-shoreline | 0 | B |
+| 02-coast | 240 | A |
+| 03-tropical | 149 | B |
+| 04-shampoo | 109 | A |
+| 05-rocks | 145 | A |
+| 06-avalanche | 190 | B |
+| 07-glacier | 170 | B |
+| 08-cloth | 149 | C \* |
+| 10-translucent | 149 | C |
+| 11-waterfall | 112 | A |
+
+\* 08 の評価は、描き直す前の版に対するものです。
+
+別のレンダラーで作られたオーナーの作品は [owner-works](owner-works/) にあります。

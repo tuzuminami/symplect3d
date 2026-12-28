@@ -1,0 +1,70 @@
+# 示例作品背后的请求文
+
+[English](README.md) | [日本語](README.ja.md) | 简体中文
+
+本目录收集了制作 symplect3d 示例时交给 AI 代理的请求文，以及供您自行尝试的模板。
+
+## 画面与请求文对照
+
+| 画面 | 示例 | 原始请求文 | 模板 |
+|---|---|---|---|
+| <img src="../docs/images/gallery/01-shoreline.jpg" width="240" alt="海浪边特写"> | 01 海浪边特写 | [水与冰](originals/water.md) | [模板（英文）](templates/shoreline.md) |
+| <img src="../docs/images/gallery/02-coast.jpg" width="240" alt="海岸"> | 02 海岸 | [水与冰](originals/water.md) | — |
+| <img src="../docs/images/gallery/03-tropical.jpg" width="240" alt="清澈的热带浅滩"> | 03 清澈的热带浅滩 | [水与冰](originals/water.md) | [模板（英文）](templates/clear-shallows.md) |
+| <img src="../docs/images/gallery/04-shampoo.jpg" width="240" alt="洗发水泡沫与水滴"> | 04 洗发水泡沫与水滴 | [运动](originals/motion.md) | [模板（英文）](templates/foam-and-drops.md) |
+| <img src="../docs/images/gallery/05-rocks.jpg" width="240" alt="滚落的岩石"> | 05 滚落的岩石 | [运动](originals/motion.md) | — |
+| <img src="../docs/images/gallery/06-avalanche.jpg" width="240" alt="雪崩"> | 06 雪崩 | [运动](originals/motion.md) | [模板（英文）](templates/avalanche.md) |
+| <img src="../docs/images/gallery/07-glacier.jpg" width="240" alt="冰川崩解"> | 07 冰川崩解 | [水与冰](originals/water.md) | [模板（英文）](templates/glacier-calving.md) |
+| <img src="../docs/images/gallery/08-cloth.jpg" width="240" alt="下落的布料"> | 08 下落的布料 | [求解器](originals/solvers.md) | [模板（英文）](templates/cloth.md) |
+| <img src="../docs/images/gallery/10-translucent.jpg" width="240" alt="皮肤与蜡的透光感"> | 10 皮肤与蜡的透光感 | [求解器](originals/solvers.md) | — |
+| <img src="../docs/images/gallery/11-waterfall.jpg" width="240" alt="瀑布"> | 11 瀑布 | [调查节选](originals/waterfall-survey.md) | — |
+
+所有请求都同时适用[通用规则](originals/common-rules.md)。没有保留任何指定“瀑布”的请求文。它起源于[被忽视用途的调查](originals/waterfall-survey.md)，是在所有者就这类用途提问之后制作的。09（树叶）没有图片：4K 单帧需要 14.6 秒，视频预计约 73 分钟，因此未制作。
+
+## 使用方法
+
+1. 选择一个[模板](templates/)（提供[英文](templates/shoreline.md)和[日文](templates/shoreline.ja.md)版本）。
+2. 将分隔线以下的内容粘贴给您的 AI 代理，可自由修改尺寸、题材和上限。
+3. 让它运行准备命令，您自己也查看图片，并提出修改意见。
+
+模板是根据经验新写的。[originals](originals/) 中才是实际使用的请求文（日文），仅删去了本地路径、任务分配、截止时间和锁定步骤。删除处标为 `[…]`。
+
+## 好请求的共同要素
+
+1. **确定真实尺寸和重力加速度。** 运动类请求作了此要求。04 的水滴在自由落体测试中为 9,818 mm/s²，06 的雪板平均以 4.43 m/s² 滑动。
+2. **让代理打开图片，写出还缺什么，并限定次数。** 共通规则要求每个视频最多八轮。但仅靠这一点并不够：02 中一处看似爆炸的浪花直到正式渲染期间才被发现，因为八轮检查中没有以 1:1 查看那一时刻。05 和 06 还超过了八次的上限。
+3. **请未参与制作的人评审，且不让其阅读制作方的自评。** [评审请求](originals/review.md)就是这样做的。布料的第一版因褶皱呈锯齿状、地面透出而被评为 C。之后重新绘制，但未再次评审。
+4. **允许代理自行实现引擎缺少的功能，并记录下来。** 视频由此得以完成：仅水的验证 crate 就有 11,784 行 Rust。这并非引擎本身的能力。
+5. **要求确定性和测试。** 改变线程数后各帧一致；一个会在冰川上挖出方形孔洞的加速代码缺陷在正式渲染前被修复，并为此添加了测试。
+6. **不要只相信 QA 数值。** 由于色调映射上限约为 252，过曝计数始终为 0，因此另行统计了 250 及以上的像素。03 中 Clay 的水面不透明，QA 未能检查海底。
+
+也有未奏效之处：仅要求“最高水准的质感”并不能保证质量（10 大部分不透明、难以辨认，被评为 C）；04 和 06 没有运动模糊；05 和 06 因修复会超出时间上限而保留了已知瑕疵；运动类视频（04 至 06）仅通过静帧和连续帧检查，未按实时播放确认。
+
+## 使用的模型
+
+评审者为 Claude Opus 5.6（见其报告记录）。制作示例的代理所用模型没有记录。
+
+## 画面来源
+
+这些示例是实现了 symplect3d 提交 `b95e091`（v0.1.0）的 `render::Scene` 的验证用 crate 的作品。水、冰、粉雪等的着色和物理大多由示例方自行编写，**其源代码不在本仓库中**。同样的请求文不会得到同样的画面。除 10 中抽象的手指外，没有绘制人体。图片是 4K 静帧缩小到 1600px 宽的版本。
+
+## 所选帧
+
+独立评审的评级（A：可直接公开，B：有一两个明显问题，C：需要重做）：
+
+| 示例 | 帧 | 评审评级 |
+|---|---|---|
+| 01-shoreline | 0 | B |
+| 02-coast | 240 | A |
+| 03-tropical | 149 | B |
+| 04-shampoo | 109 | A |
+| 05-rocks | 145 | A |
+| 06-avalanche | 190 | B |
+| 07-glacier | 170 | B |
+| 08-cloth | 149 | C \* |
+| 10-translucent | 149 | C |
+| 11-waterfall | 112 | A |
+
+\* 08 的评级针对重新绘制之前的版本。
+
+所有者使用其他渲染器制作的作品见 [owner-works](owner-works/)。

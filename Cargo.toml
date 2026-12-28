@@ -10,6 +10,8 @@ homepage = "https://github.com/tuzuminami/symplect3d"
 readme = "README.md"
 keywords = ["3d", "renderer", "procedural", "physics", "cgi"]
 categories = ["graphics", "rendering", "simulation"]
+# Request samples and pictures are for readers of the repository, not for the crate.
+exclude = ["prompts/", "docs/images/"]
 
 [features]
 # GPU compute through Vulkan, Metal, DirectX 12 or OpenGL ES. Off by default, so the
