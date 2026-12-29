@@ -304,7 +304,7 @@ Eight works by the owner. **None of them is output of the built-in scenes**, whi
   <img src="docs/images/work-breaker-clay.jpg" width="49%" alt="The same frame of spray and rocks in gray clay.">
 </p>
 
-Waves on rocks, one frame in Beauty and Clay. A work by the owner, made with GrokBot. The request was not kept.
+Waves on rocks, one frame in Beauty and Clay. A work by the owner, made with GrokBot. [Prompts for these works](prompts/owner-works/README.md) are available, with templates for a [rocky shore](prompts/templates/rocky-shore.md) and a [sandy beach](prompts/templates/sandy-beach.md).
 
 ## What it cannot do yet
 

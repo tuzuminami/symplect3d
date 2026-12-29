@@ -2,7 +2,7 @@
 
 English | [日本語](recipes.ja.md) | [简体中文](recipes.zh-CN.md) | [Gallery](README.md)
 
-Copy one text block into a coding agent with access to this checkout. Each **reproducible prompt recipe** is a new brief. The [gallery and original requests](README.md) document what was actually asked. The request for [Waves on rocks](owner-works/README.md) was not kept. That work is separate from 02.
+Copy one text block into a coding agent with access to this checkout. Each **reproducible prompt recipe** is a new brief. The [gallery and original requests](README.md) document what was actually asked. Recipes for the owner's own films, including a [rocky shore](owner-works/README.md#waves-on-rocks) and a [sandy beach](owner-works/README.md#surf-edge), are in [owner-works](owner-works/README.md). "Waves on rocks" there is separate from 02. For the installation on a Mac, a scene crate and the MP4, see [setup on macOS](setup-macos.md).
 
 The ten films behind the gallery stills were rendered at 3840×2160 and 30 fps. The recipes keep their frame counts. Only stills were made for **09**. Its 90 frames and the lengths for the two Rust examples are suggested trials. [Slug on a rainy deck](#slug-on-a-rainy-deck) follows a separate 15-second film at 1920×1080 and 24 fps. The links below point to building blocks in this checkout. The films used custom scene code, so expect a new interpretation.
 

@@ -304,7 +304,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
   <img src="docs/images/work-breaker-clay.jpg" width="49%" alt="同一帧水花与岩石的灰色 Clay。">
 </p>
 
-拍打岩石的海浪，同一帧的 Beauty 与 Clay。所有者的作品（用 GrokBot 制作，请求文没有保留下来）。
+拍打岩石的海浪，同一帧的 Beauty 与 Clay。这是所有者用 GrokBot 制作的作品。[这些作品的请求文与提示词](prompts/owner-works/README.zh-CN.md)已公开，另有[礁石海岸](prompts/templates/rocky-shore.md)和[沙滩](prompts/templates/sandy-beach.md)的模板（英文）。
 
 ## 目前还做不到的事
 

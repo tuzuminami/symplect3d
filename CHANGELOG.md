@@ -7,6 +7,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 ### Added
 
 - A prompt recipe in three languages for a 15-second close-up of a slug on a rainy wooden deck (`prompts/recipes*.md`).
+- Prompts for six works by the owner, in three languages (`prompts/owner-works/`): waves on rocks, surf edge, snowy coast, snow and sand, sunset waves, and a power pole with sunset clouds. Full templates for a rocky shore and a sandy beach in English and Japanese (`prompts/templates/`), and excerpts of the real requests (`prompts/originals/`). The films were made with separate renderers.
+- A setup guide for macOS in three languages (`prompts/setup-macos*.md`), from the installation to the MP4, and a small starter scene (`prompts/starter-scene.md`). Each prompt for the owner's works now also holds the setup, the commands and the methods that the engine lacks.
+- Pictures of the surf edge and the sunset waves (`docs/images/work-surf-edge.svg`, `docs/images/work-sunset-waves.svg`).
+
+### Fixed
+
+- The prompt pages and READMEs no longer say that the request for "Waves on rocks" was not kept.
 
 ## [0.3.0] - 2026-12-29
 

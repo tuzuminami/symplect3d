@@ -6,6 +6,17 @@
 
 仓库本身起点的需求文见[抽象版](origin/README.zh-CN.md)。它是简短改写版，并非原文。
 
+## 礁石海岸与沙滩
+
+所有者的作品单独收录在[所有者作品的提示词](owner-works/README.zh-CN.md)中。每段提示词都包含 Mac 上的编程助手所需的全部内容。若想自己操作或先试一个小场景，请看 [macOS 准备与输出](setup-macos.zh-CN.md)。
+
+| 画面 | 作品与复现用提示词 | 原始请求文 | 模板 |
+|---|---|---|---|
+| <img src="../docs/images/work-breaker.jpg" width="240" alt="海浪在湿黑的岩石上溅起水花"> | [礁石海岸：浪击岩石](owner-works/README.zh-CN.md#浪击岩石) | [礁石海岸](originals/rocky-shore.md) | [模板（英文）](templates/rocky-shore.md) |
+| <img src="../docs/images/work-surf-edge.svg" width="240" alt="小浪在清澈浅水与卵石上方卷起"> | [沙滩：浪花边缘](owner-works/README.zh-CN.md#浪花边缘) | [冬日海滩](originals/winter-shore.md) | [模板（英文）](templates/sandy-beach.md) |
+
+**其他作品**　[雪中海岸](owner-works/README.zh-CN.md#雪中海岸) · [雪与沙](owner-works/README.zh-CN.md#雪与沙) · [夕阳下的海浪](owner-works/README.zh-CN.md#夕阳下的海浪) · [电线杆与晚霞](owner-works/README.zh-CN.md#电线杆与晚霞)
+
 ## 画面与请求文对照
 
 | 画面 | 示例与复现用提示词 | 原始请求文 | 模板 |
@@ -26,7 +37,7 @@
 
 **依据另行制作的 15 秒影片的复现用提示词**　[雨中木甲板上的蛞蝓](recipes.zh-CN.md#雨中木甲板上的蛞蝓)
 
-所有请求都同时适用[通用规则](originals/common-rules.md)。没有保留任何指定“瀑布”的请求文。它起源于[被忽视用途的调查](originals/waterfall-survey.md)，是在所有者就这类用途提问之后制作的。09 只制作了静帧。4K 单帧耗时 14.6 秒，整部影片预计需要约 73 分钟，因此未制作视频。
+上表的所有请求都同时适用[通用规则](originals/common-rules.md)。没有保留任何指定“瀑布”的请求文。它起源于[被忽视用途的调查](originals/waterfall-survey.md)，是在所有者就这类用途提问之后制作的。09 只制作了静帧。4K 单帧耗时 14.6 秒，整部影片预计需要约 73 分钟，因此未制作视频。
 
 ## 使用方法
 
@@ -36,7 +47,7 @@
 2. 将分隔线以下的内容粘贴给您的 AI 代理，可自由修改尺寸、题材和上限。
 3. 让它运行准备命令，您自己也查看图片，并提出修改意见。
 
-模板是根据经验新写的。[originals](originals/) 中才是实际使用的请求文（日文），仅删去了本地路径、任务分配、截止时间和锁定步骤。删除处标为 `[…]`。
+模板是根据经验新写的。[originals](originals/) 中才是实际使用的请求文（日文，所有者作品的部分主要为英文），仅删去了本地路径、任务分配、截止时间和锁定步骤。删除处标为 `[…]`。
 
 ## 好请求的共同要素
 
@@ -86,4 +97,4 @@
 
 \* 08 的评级针对重新绘制之前的版本。
 
-所有者使用其他渲染器制作的作品见 [owner-works](owner-works/)。
+所有者使用其他渲染器制作的作品见 [owner-works](owner-works/README.zh-CN.md)。

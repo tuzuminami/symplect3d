@@ -6,6 +6,17 @@ The sample names below open [14 reproducible prompt recipes](recipes.md). These 
 
 For the request the repository itself started from, see the [abstract version](origin/README.md). It is a short rewrite, not the original text.
 
+## Rocky shore and sandy beach
+
+The owner's own films have their own page: [prompts for the owner's works](owner-works/README.md). Each prompt there holds everything an agent on a Mac needs. To do the steps yourself, or to try a small scene first, see [setup and rendering on macOS](setup-macos.md).
+
+| Picture | Work and recipe | Original request | Template |
+|---|---|---|---|
+| <img src="../docs/images/work-breaker.jpg" width="240" alt="Spray bursting over dark wet rocks"> | [Rocky shore: Waves on rocks](owner-works/README.md#waves-on-rocks) | [rocky shore](originals/rocky-shore.md) | [template](templates/rocky-shore.md) |
+| <img src="../docs/images/work-surf-edge.svg" width="240" alt="A small wave curling over clear shallow water and pebbles"> | [Sandy beach: Surf edge](owner-works/README.md#surf-edge) | [winter shore](originals/winter-shore.md) | [template](templates/sandy-beach.md) |
+
+**Also there** [Snowy coast](owner-works/README.md#snowy-coast) · [Snow and sand](owner-works/README.md#snow-and-sand) · [Sunset waves](owner-works/README.md#sunset-waves) · [Pole and sunset clouds](owner-works/README.md#pole-and-sunset-clouds)
+
 ## Pictures and requests
 
 | Picture | Sample and recipe | Original request | Template |
@@ -26,7 +37,7 @@ For the request the repository itself started from, see the [abstract version](o
 
 **Recipe from a separate 15-second film** [Slug on a rainy deck](recipes.md#slug-on-a-rainy-deck)
 
-Every original request also refers to the [common rules](originals/common-rules.md). No request that is kept names the waterfall. It started from the [survey of overlooked uses](originals/waterfall-survey.md), and was made after a question from the owner about such a use. Only stills were made for 09. At 14.6 s per 4K frame, the film would have taken about 73 minutes.
+Every original request for these samples also refers to the [common rules](originals/common-rules.md). No request that is kept names the waterfall. It started from the [survey of overlooked uses](originals/waterfall-survey.md), and was made after a question from the owner about such a use. Only stills were made for 09. At 14.6 s per 4K frame, the film would have taken about 73 minutes.
 
 ## How to use
 
@@ -36,7 +47,7 @@ For a recipe, copy its text block. For the longer templates with setup commands,
 2. Paste everything below the line into your AI agent, and change sizes, subjects and limits as you like.
 3. Let it run the set-up commands, look at the images yourself, and ask for changes.
 
-The templates are written from experience. The files in [originals](originals/) are the real requests, in Japanese, edited only to remove local paths, assignments, deadlines and the lock procedure. Removed parts are marked `[…]`.
+The templates are written from experience. The files in [originals](originals/) are the real requests, in Japanese (those for the owner's works are mostly in English), edited only to remove local paths, assignments, deadlines and the lock procedure. Removed parts are marked `[…]`.
 
 ## What made a good request
 
@@ -86,4 +97,4 @@ Ratings by the independent review (A: publishable as is, B: one or two visible p
 
 \* The rating of 08 is for the version before the redraw.
 
-Works made by the owner with a different renderer are in [owner-works](owner-works/).
+Works made by the owner with a different renderer are in [owner-works](owner-works/README.md).

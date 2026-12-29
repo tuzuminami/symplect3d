@@ -2,7 +2,7 @@
 
 [English](recipes.md) | [日本語](recipes.ja.md) | 简体中文 | [画廊](README.zh-CN.md)
 
-选择一个文本框，将整段内容交给能读取本仓库的编程助手。这里的**复现用提示词**（Reproducible prompt recipe）均为重新编写。[画廊与实际使用的请求文](README.zh-CN.md)另行收录。[浪击岩石](owner-works/README.md)是与 02 不同的作品，原始请求文没有留存。
+选择一个文本框，将整段内容交给能读取本仓库的编程助手。这里的**复现用提示词**（Reproducible prompt recipe）均为重新编写。[画廊与实际使用的请求文](README.zh-CN.md)另行收录。所有者作品的提示词见[另一页](owner-works/README.zh-CN.md)，其中包括[礁石海岸](owner-works/README.zh-CN.md#浪击岩石)和[沙滩](owner-works/README.zh-CN.md#浪花边缘)。那里的“浪击岩石”是与 02 不同的作品。Mac 上的安装、场景 crate 和 MP4 输出见 [macOS 准备与输出](setup-macos.zh-CN.md)。
 
 画廊中的十部影片均为 3840×2160、30 fps。提示词沿用各片的帧数。**09** 仅制作了静帧。09 的 90 帧以及两个 Rust 示例的时长都是试做建议。[雨中木甲板上的蛞蝓](#雨中木甲板上的蛞蝓)依据另行制作的一段 15 秒、1920×1080、24 fps 影片。以下链接指向当前仓库中可利用的部件。原片使用了定制的场景代码，画面会有差异。
 
