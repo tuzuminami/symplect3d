@@ -106,6 +106,7 @@ symplect3d 不能读取 `.blend` 文件：由您自己的代码把顶点和三�
 | 观看水气球破裂 | `cargo run --release --example water_balloon -- --scene burst 960 540 4 out/balloon` |
 | 观看蛞蝓和它留下的痕迹 | `cargo run --release --example garden_slug -- 1 960 540 4 out/slug` |
 | 试用镜头景深、泛光和 HDR 文件 | `cargo run --release --example lens_and_light` |
+| 观看衣服跟随骨架运动 | `cargo run --release --example dressed_mannequin` |
 | 了解在自己的电脑上渲染需要多长时间 | `cargo run --release -- benchmark` |
 
 ## 一次计算，两张画面
@@ -245,6 +246,16 @@ cargo run --release --example motion_blur -- out/motion_blur
 
 ```bash
 cargo run --release --example shishi_odoshi -- 20 1280 720 4 out/shishi_odoshi
+```
+
+### 穿衣服的人体模型
+
+<p><img src="docs/images/examples/dressed-mannequin.jpg" width="100%" alt="两排人体模型，每排三个，都穿着上衣和裙子。上排抬起双臂，下排分开双腿。左侧的上衣在腋下拉成蹼状，裙子出现尖锐的折角；中间的上衣和裙子都很平滑；右侧的布料垂下并形成褶皱。"></p>
+
+左侧的衣服在每一点上直接照搬身体最近点的运动方式，腋下因此拉成蹼状。中间把运动方式平滑地传递给衣服，右侧则进一步让衣服作为布料运动。
+
+```bash
+cargo run --release --example dressed_mannequin -- 1280 480 4 out/dressed_mannequin
 ```
 
 ## 画面背后的思路
@@ -390,7 +401,7 @@ CPU 默认生成的图像和声音与 0.4.0 逐字节相同。在本次发布所
 - **使用现成的模型** — 不能读取 glTF、OBJ、USD 等 3D 模型或场景文件，也不能读取照片纹理。形状用 Rust 编写。可以从外部引入的是光：在自己的场景中，`envmap::EnvMap` 能读取 Radiance `.hdr` 或 OpenEXR 的 HDRI 环境贴图。
 - **用 GPU 绘制最终画面** — 最终画面由 CPU 绘制，在任何环境中字节都相同。可选的构建能用 GPU 快速绘制两个内置场景的预览。预览与最终画面接近，但字节不同，而且只在一台 Mac 上测试过。您自己的场景由 CPU 绘制。
 
-水的折射、海、云和烟、空气流动、岩石、三角形网格、布料、线与绳索、树叶、皮肤、液膜、泡沫、液滴、水气球、岩石上的白沫、蛞蝓和惊鹿，都是供你自己的场景使用的部件，各有示例程序。路径追踪器、环境贴图、新的材质模型、自适应采样、降噪器和多层布料是库的功能，没有专门的示例。两个内置场景都没有使用它们。
+水的折射、海、云和烟、空气流动、岩石、三角形网格、布料、跟随骨架的服装、线与绳索、树叶、皮肤、液膜、泡沫、液滴、水气球、岩石上的白沫、蛞蝓和惊鹿，都是供你自己的场景使用的部件，各有示例程序。路径追踪器、环境贴图、新的材质模型、自适应采样和降噪器是库的功能，没有专门的示例。两个内置场景都没有使用它们。
 
 ## 致谢
 

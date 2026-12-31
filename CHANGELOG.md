@@ -13,6 +13,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 - `audio::synthesize_sfx` makes short mono sounds at 48 kHz from an `Sfx` and its strength, size and seed: blows on stone, wood, metal and glass (`ImpactMaterial`), steps on concrete, limestone, basalt and snow, dry or wet (`FootstepGround`, also from a `surface::SurfaceKind`), a drop and a splash of water, and cloth that rustles for a chosen time at a chosen speed. Harder events are louder and larger ones are lower. The event is at the first sample, and the samples have the same bits on every platform. The effects are models that were fitted to no recording, and no person has judged them by ear for this change. No built-in scene uses them. `examples/sfx_audition.rs` writes all of them into one WAV to listen to.
 
+### Added: skeletons and garments that follow a body
+
+- `skinning::Skeleton` poses a tree of bones, and `Skeleton::deform` moves vertices and normals with them by linear blend skinning. `SkinWeights::normalize` checks the weights and limits the bones per vertex. The bits are the same on every platform and at any thread count. (#168)
+- `SkinWeights::transfer` gives a garment the weights of the body beneath it. It copies them where the body is close and faces the same way, and fills in the rest smoothly. `TransferredWeights::matched` tells which vertices were copied. `bvh::TriangleBvh::closest_point` finds the nearest point of a mesh. Both meshes have to overlap in the same bind pose, and the vertices of seams have to be merged. (#169)
+- `cloth::SkinnedClothWorld` moves a body and its garments as layered cloth from one pose to the next. `SkinFollow` fixes a vertex to the skeleton, pulls it there or leaves it free, and `LayeredClothWorld::pull` offers the same pull without a skeleton. A `PinTarget` may now also name a pulled vertex. (#170)
+- `examples/dressed_mannequin.rs` dresses a procedural mannequin and compares copied weights, transferred weights and cloth with raised arms and with the legs apart.
+
 ## [0.5.0] - 2026-12-31
 
 The default output of the CPU has the same bytes as in v0.4.0. New behavior comes from new commands, options and library APIs. The GPU preview needs the cargo feature `wgpu`, which is off by default. The default build gains no dependency. No built-in scene uses the new snow, sea water, wet stone, gait or surface blocks.

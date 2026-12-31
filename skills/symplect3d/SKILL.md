@@ -106,7 +106,10 @@ To move the garments as cloth, give the skeleton, the body and the weighted
 garments to `cloth::SkinnedClothWorld` and call `step` with one pose per
 frame. Fix the vertices that must stay on the body with `SkinFollow::Fixed`,
 let `Pulled` rates fall over the next rows, and leave the rest `Free`. Check
-`count_body_penetrations`, `count_layer_intersections` and `pin_error`.
+`count_body_penetrations`, `count_layer_intersections` and `pin_error`. If the
+poses come from quaternions, keep axis and angle continuous between frames, or a
+divided step takes the long way round. `examples/dressed_mannequin.rs` shows
+the whole path from two meshes to a moving garment.
 
 Use `symplect3d::glam`. Prepare immutable simulation state in
 `Scene::prepare_frame`. Trace each primary ray once per sample and share its
