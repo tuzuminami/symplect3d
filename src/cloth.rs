@@ -14,9 +14,11 @@
 //!
 //! A [Cloth] does not see itself or other sheets. A [LayeredClothWorld] holds several sheets
 //! of any [Fabric] over a moving body and never lets two surfaces cross. It costs far more.
+//! A [SkinnedClothWorld] drives it with the poses of a [Skeleton](crate::skinning::Skeleton).
 
 mod contact;
 mod layered;
+mod skinned;
 
 use std::array::from_fn;
 
@@ -34,6 +36,9 @@ pub use contact::{count_mesh_intersections, count_points_inside, count_self_inte
 pub use layered::{
     BodyCollider, ClothLayer, LayeredClothConfig, LayeredClothReport, LayeredClothStep,
     LayeredClothWorld, PinTarget, DENIM,
+};
+pub use skinned::{
+    SkinFollow, SkinnedClothError, SkinnedClothReport, SkinnedClothWorld, SkinnedLayer,
 };
 
 /// Smaller sheets run on the calling thread. Each substep has three short parallel phases

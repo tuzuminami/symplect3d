@@ -97,6 +97,22 @@ impl BonePose {
         translation: Vec3::ZERO,
     };
 
+    /// Half of the way to another pose. The vector `axis * radians` moves in a straight line,
+    /// so a turn about one axis goes through all of its angles, however large.
+    pub(crate) fn halfway(self, to: Self) -> Self {
+        if self == to {
+            return self;
+        }
+        let turn = |p: Self| p.axis.as_dvec3().normalize() * f64::from(p.radians);
+        let sum = turn(self) + turn(to);
+        let middle = 0.5 * (self.translation.as_dvec3() + to.translation.as_dvec3());
+        Self {
+            axis: sum.try_normalize().unwrap_or(DVec3::Z).as_vec3(),
+            radians: (0.5 * sum.length()) as f32,
+            translation: middle.as_vec3(),
+        }
+    }
+
     fn matrix(self, bone: usize) -> Result<DAffine3, SkinningError> {
         let Self {
             axis,
@@ -235,29 +251,17 @@ impl Skeleton {
                 weights: weights.rows.len(),
             });
         }
-        let mut palette = self.forward_kinematics(pose)?;
-        for &bone in &self.order {
-            // An unchanged local transform cancels its own inverse exactly.
-            // Reuse the parent's deformation to avoid subtracting large pivots.
-            palette[bone] = if pose[bone] == self.bind[bone] {
-                self.parents[bone].map_or(DAffine3::IDENTITY, |parent| palette[parent])
-            } else {
-                palette[bone] * self.inverse_bind[bone]
-            };
-        }
+        let palette = self.palette(pose)?;
         let (positions, normals): (Vec<Vec3>, Vec<Vec3>) = weights
             .rows
             .par_iter()
             .enumerate()
             .map(|(i, row)| {
-                let mut p = DVec3::ZERO;
-                let mut n = DVec3::ZERO;
-                for &(bone, weight) in row {
-                    let m = palette[bone];
-                    p += m.transform_point3(positions[i].as_dvec3()) * weight;
-                    n += m.transform_vector3(normals[i].as_dvec3()) * weight;
-                }
-                (p.as_vec3(), n.normalize_or_zero().as_vec3())
+                let n = blend(row, |bone| {
+                    palette[bone].transform_vector3(normals[i].as_dvec3())
+                });
+                let p = blend_point(&palette, row, positions[i]);
+                (p, n.normalize_or_zero().as_vec3())
             })
             .unzip();
         if let Some(vertex) = positions
@@ -269,6 +273,52 @@ impl Skeleton {
         }
         Ok(DeformedVertices { positions, normals })
     }
+
+    /// The same positions as from [Self::deform], without normals. One row of weights
+    /// belongs to every point.
+    pub(crate) fn deform_points(
+        &self,
+        palette: &[DAffine3],
+        weights: &SkinWeights,
+        points: &[Vec3],
+    ) -> Result<Vec<Vec3>, SkinningError> {
+        let rows = weights.rows.par_iter().zip(points);
+        let points: Vec<Vec3> = rows.map(|(row, &p)| blend_point(palette, row, p)).collect();
+        match points.iter().position(|&p| !crate::mesh::usable(p)) {
+            Some(vertex) => Err(SkinningError::InvalidVertex { vertex }),
+            None => Ok(points),
+        }
+    }
+
+    /// Whether these weights belong to a skeleton of this size and to this many vertices.
+    pub(crate) fn fits(&self, weights: &SkinWeights, vertices: usize) -> bool {
+        self.parents.len() == weights.bones && weights.rows.len() == vertices
+    }
+
+    /// The transform from bind to posed space of every bone.
+    pub(crate) fn palette(&self, pose: &[BonePose]) -> Result<Vec<DAffine3>, SkinningError> {
+        let mut palette = self.forward_kinematics(pose)?;
+        for &bone in &self.order {
+            // An unchanged local transform cancels its own inverse exactly.
+            // Reuse the parent's deformation to avoid subtracting large pivots.
+            palette[bone] = if pose[bone] == self.bind[bone] {
+                self.parents[bone].map_or(DAffine3::IDENTITY, |parent| palette[parent])
+            } else {
+                palette[bone] * self.inverse_bind[bone]
+            };
+        }
+        Ok(palette)
+    }
+}
+
+/// The weighted sum over the bones of a vertex.
+fn blend(row: &[(usize, f64)], of_bone: impl Fn(usize) -> DVec3) -> DVec3 {
+    row.iter()
+        .fold(DVec3::ZERO, |sum, &(bone, w)| sum + of_bone(bone) * w)
+}
+
+fn blend_point(palette: &[DAffine3], row: &[(usize, f64)], p: Vec3) -> Vec3 {
+    blend(row, |bone| palette[bone].transform_point3(p.as_dvec3())).as_vec3()
 }
 
 /// Keep the largest `max_influences` of some positive weights and divide by their sum.
@@ -351,4 +401,46 @@ impl SkinWeights {
 pub struct DeformedVertices {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn halfway_divides_the_turn_and_the_way() {
+        let pose = |axis, radians, x: f32| BonePose {
+            axis,
+            radians,
+            translation: Vec3::X * x,
+        };
+        let close = |a: BonePose, b: BonePose| {
+            assert!(a.axis.distance(b.axis) < 1e-6, "{a:?}");
+            assert!((a.radians - b.radians).abs() < 1e-6, "{a:?}");
+            assert_eq!(a.translation, b.translation);
+        };
+        let y = Vec3::Y;
+        // More than half a turn does not take the short way round.
+        close(
+            pose(y, 0.0, 1.0).halfway(pose(y, 5.0, 3.0)),
+            pose(y, 2.5, 2.0),
+        );
+        // The length of an axis does not matter, and neither does its sign.
+        close(
+            pose(y * 9.0, 1.0, 0.0).halfway(pose(-y, -2.0, 0.0)),
+            pose(y, 1.5, 0.0),
+        );
+        let diagonal = Vec3::new(1.0, 1.0, 0.0).normalize();
+        let half = 0.5 * 2.0_f32.sqrt();
+        close(
+            pose(Vec3::X, 1.0, 0.0).halfway(pose(y, 1.0, 0.0)),
+            pose(diagonal, half, 0.0),
+        );
+        // Turns that cancel out leave a valid pose without a turn.
+        let still = pose(y, 1.0, 0.0).halfway(pose(y, -1.0, 0.0));
+        assert_eq!((still.axis, still.radians), (Vec3::Z, 0.0));
+        // A bone that does not move keeps its bits.
+        let odd = pose(Vec3::new(0.3, -0.7, 0.1), 0.123, 0.1);
+        assert_eq!(odd.halfway(odd), odd);
+    }
 }

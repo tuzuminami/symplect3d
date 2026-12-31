@@ -37,6 +37,9 @@
 //! Pins and the body are told where to go, but the iterations do not move them at an even
 //! speed. At the end of a step, a continuous test of all pins and the body therefore looks at
 //! straight and even ways to where they are now. The step fails if two of them meet.
+//!
+//! A pull is a spring from a free vertex to a moving target, with critical damping of the
+//! motion between the two. It is one more part of the goal, so contact comes first.
 
 use std::io;
 use std::ops::Range;
@@ -360,6 +363,11 @@ impl ClothLayer {
         self.positions.len()
     }
 
+    /// Where the vertices start.
+    pub(super) fn start(&self) -> Vec<Vec3> {
+        rounded(&self.positions)
+    }
+
     /// Corners of every triangle.
     pub fn triangles(&self) -> &[[u32; 3]] {
         &self.triangles
@@ -480,7 +488,8 @@ impl BodyCollider {
     }
 }
 
-/// Where a pinned vertex is at the end of a step. It moves there in a straight line.
+/// Where a pinned vertex is at the end of a step, or where a pulled one is drawn to. The
+/// target moves there in a straight line.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PinTarget {
     pub layer: usize,
@@ -496,8 +505,9 @@ pub struct LayeredClothStep<'a> {
     pub dt: f32,
     /// Positions of all vertices of the body at the end of the step. `None` holds it still.
     pub body: Option<&'a [Vec3]>,
-    /// Pinned vertices that move. Of two targets for one vertex the later one counts.
-    /// Pins without a target follow their attachment or stay where they are.
+    /// Targets of pinned and pulled vertices. Of two for one vertex the later one counts.
+    /// Pins without a target follow their attachment or stay where they are. Vertices with
+    /// a [pull](LayeredClothWorld::pull) keep the target of the last step.
     pub pins: &'a [PinTarget],
 }
 
@@ -531,6 +541,31 @@ impl Attachment {
         let [a, b, c] = self.triangle.map(|i| body[i as usize]);
         let normal = (b - a).cross(c - a).normalize_or_zero();
         a * self.weights[0] + b * self.weights[1] + c * self.weights[2] + normal * self.height
+    }
+}
+
+/// Draws a free vertex to a target.
+#[derive(Debug, Clone, Copy)]
+struct Pull {
+    vertex: u32,
+    /// Angular frequency of the spring in 1/s.
+    rate: f64,
+    target: DVec3,
+}
+
+/// Why a step was not made.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Refusal {
+    /// The input cannot be used, however short the step.
+    Input(&'static str),
+    /// Something did not arrive. Shorter steps may get there.
+    Motion(&'static str),
+}
+
+impl Refusal {
+    pub(super) fn reason(self) -> &'static str {
+        let (Self::Input(reason) | Self::Motion(reason)) = self;
+        reason
     }
 }
 
@@ -596,6 +631,8 @@ pub struct LayeredClothWorld {
     sheets: Vec<Sheet>,
     body: Option<BodyCollider>,
     attachments: Vec<Attachment>,
+    /// By vertex.
+    pulls: Vec<Pull>,
     /// Of all sheets, one after another.
     positions: Vec<DVec3>,
     velocities: Vec<DVec3>,
@@ -721,6 +758,7 @@ impl LayeredClothWorld {
             sheets,
             body,
             attachments: Vec::new(),
+            pulls: Vec::new(),
             positions,
             inverse_mass,
         };
@@ -821,15 +859,51 @@ impl LayeredClothWorld {
         let i = self.vertex(layer, vertex)?;
         self.inverse_mass[i] = 0.0;
         self.velocities[i] = DVec3::ZERO;
-        self.attachments.retain(|a| a.vertex as usize != i);
+        self.release(i);
         Ok(())
     }
 
-    /// Lets a pinned or attached vertex go, with its current velocity.
+    /// Lets a pinned, attached or pulled vertex go, with its current velocity.
     pub fn unpin(&mut self, layer: usize, vertex: usize) -> Result<(), &'static str> {
         let i = self.vertex(layer, vertex)?;
         self.inverse_mass[i] = self.sheets[layer].layer.inverse_mass[vertex];
+        self.release(i);
+        Ok(())
+    }
+
+    fn release(&mut self, i: usize) {
         self.attachments.retain(|a| a.vertex as usize != i);
+        if let Ok(at) = self.find_pull(i) {
+            self.pulls.remove(at);
+        }
+    }
+
+    fn find_pull(&self, i: usize) -> Result<usize, usize> {
+        self.pulls.binary_search_by_key(&(i as u32), |p| p.vertex)
+    }
+
+    /// Draws a vertex to the place where it is now, and from then on to its [PinTarget]. A
+    /// pinned vertex becomes free. Contact, tension and gravity still move it.
+    ///
+    /// The pull is a spring whose strength follows the mass of the vertex. `rate` is its
+    /// angular frequency in 1/s: a distance to a target at rest fades within a few times
+    /// `1 / rate`, and a vertex that hangs from its pull alone ends `gravity / rate²` below
+    /// the target. At 20/s that is 25 mm. Critical damping slows the motion relative to the
+    /// target. The vertex therefore keeps up with an even motion and does not swing, but it
+    /// passes a target that stops suddenly once, by about a tenth of a jump within one step.
+    pub fn pull(&mut self, layer: usize, vertex: usize, rate: f32) -> Result<(), &'static str> {
+        if !rate.is_finite() || rate <= 0.0 {
+            return Err("the rate of a pull must be finite and positive");
+        }
+        self.unpin(layer, vertex)?;
+        let i = self.vertex(layer, vertex)?;
+        let pull = Pull {
+            vertex: i as u32,
+            rate: f64::from(rate),
+            target: self.positions[i],
+        };
+        let (Ok(at) | Err(at)) = self.find_pull(i);
+        self.pulls.insert(at, pull);
         Ok(())
     }
 
@@ -956,8 +1030,8 @@ impl LayeredClothWorld {
     /// Moves the body to its new place and the sheets with it, by `input.dt`.
     ///
     /// The state stays unchanged to the last bit if the step fails: if a number is not
-    /// finite or out of range, if a triangle of the body loses its area, if a target names no
-    /// pin, or if the body cannot reach its place within
+    /// finite or out of range, if a triangle of the body loses its area, if a target names a
+    /// vertex without pin or pull, or if the body cannot reach its place within
     /// [LayeredClothConfig::max_iterations], because pins hold a sheet in its way or because
     /// it moves too far for the substeps. It also fails if the iterations end while vertices
     /// are still on their way and a pin is not in its place, and if pins and the body, or
@@ -970,6 +1044,40 @@ impl LayeredClothWorld {
         backend: &B,
         input: LayeredClothStep,
     ) -> Result<LayeredClothReport, &'static str> {
+        self.attempt(backend, input).map_err(Refusal::reason)
+    }
+
+    /// The same step, with the kind of the failure.
+    pub(super) fn attempt<B: ComputeBackend + ?Sized>(
+        &mut self,
+        backend: &B,
+        input: LayeredClothStep,
+    ) -> Result<LayeredClothReport, Refusal> {
+        let (body_end, goals) = self.ends(&input).map_err(Refusal::Input)?;
+        if input.dt == 0.0 {
+            return Ok(LayeredClothReport::default());
+        }
+        let mut run = Run::new(self, backend, &input, &body_end);
+        run.all(&goals).map_err(Refusal::Motion)?;
+        let (mut positions, velocities, report) = (run.shape, run.velocities, run.report);
+        positions.truncate(velocities.len());
+        self.positions = positions;
+        self.velocities = velocities;
+        for pull in &mut self.pulls {
+            pull.target = goals[pull.vertex as usize].unwrap_or(pull.target);
+        }
+        if let Some(body) = &mut self.body {
+            body.positions = body_end;
+        }
+        Ok(report)
+    }
+
+    /// Checks the input of a step. Returns the body at its end and the targets of all
+    /// vertices that have one.
+    fn ends(
+        &self,
+        input: &LayeredClothStep,
+    ) -> Result<(Vec<DVec3>, Vec<Option<DVec3>>), &'static str> {
         if !input.dt.is_finite() || input.dt < 0.0 {
             return Err("dt must be finite and nonnegative");
         }
@@ -997,35 +1105,15 @@ impl LayeredClothWorld {
         }
         for target in input.pins {
             let i = self.vertex(target.layer, target.vertex)?;
-            if self.inverse_mass[i] != 0.0 {
-                return Err("a pin target names a vertex that is not pinned");
+            if self.inverse_mass[i] != 0.0 && self.find_pull(i).is_err() {
+                return Err("a pin target names a vertex that is neither pinned nor pulled");
             }
             goals[i] = Some(target.position.as_dvec3());
         }
         if !goals.iter().flatten().all(|&p| usable(p)) {
             return Err("pin targets must be finite and within 64 m");
         }
-        if input.dt == 0.0 {
-            return Ok(LayeredClothReport::default());
-        }
-
-        let mut run = Run::new(self, backend, &input, &body_end);
-        for substep in 1..=self.config.substeps {
-            run.substep(substep, &goals)?;
-        }
-        run.check_pins()?;
-        let finite = |v: &DVec3| v.is_finite();
-        if !run.shape.iter().all(|&p| usable(p)) || !run.velocities.iter().all(finite) {
-            return Err("the cloth has left the 64 m around the origin");
-        }
-        let (mut positions, velocities, report) = (run.shape, run.velocities, run.report);
-        positions.truncate(velocities.len());
-        self.positions = positions;
-        self.velocities = velocities;
-        if let Some(body) = &mut self.body {
-            body.positions = body_end;
-        }
-        Ok(report)
+        Ok((body_end, goals))
     }
 }
 
@@ -1332,6 +1420,29 @@ impl Elastic<'_> {
     }
 }
 
+/// A [Pull] within a substep, as an XPBD constraint. Its mass cancels out.
+struct Tether {
+    vertex: usize,
+    target: DVec3,
+    /// Offset from the target at the start of the substep.
+    before: DVec3,
+    /// Rate times the length of the substep.
+    turn: f64,
+    /// How far it has moved the vertex.
+    moved: DVec3,
+}
+
+impl Tether {
+    fn pull(&mut self, goal: &mut [DVec3]) {
+        let (k, offset) = (self.turn, goal[self.vertex] - self.target);
+        // Settles where `moved` balances the spring and the critical damping.
+        let force = offset * (k * k) + (offset - self.before) * (2.0 * k);
+        let change = -(force + self.moved) / ((1.0 + k) * (1.0 + k));
+        self.moved += change;
+        goal[self.vertex] += change;
+    }
+}
+
 impl<'a, B: ComputeBackend + ?Sized> Run<'a, B> {
     fn new(
         world: &'a LayeredClothWorld,
@@ -1359,6 +1470,19 @@ impl<'a, B: ComputeBackend + ?Sized> Run<'a, B> {
         }
     }
 
+    /// All substeps and the checks after them.
+    fn all(&mut self, goals: &[Option<DVec3>]) -> Result<(), &'static str> {
+        for substep in 1..=self.world.config.substeps {
+            self.substep(substep, goals)?;
+        }
+        self.check_pins()?;
+        let finite = |v: &DVec3| v.is_finite();
+        if !self.shape.iter().all(|&p| usable(p)) || !self.velocities.iter().all(finite) {
+            return Err("the cloth has left the 64 m around the origin");
+        }
+        Ok(())
+    }
+
     /// Positions of the body after a part of the step.
     fn body_at(&self, substep: u32) -> Vec<DVec3> {
         if substep == self.world.config.substeps {
@@ -1367,6 +1491,24 @@ impl<'a, B: ComputeBackend + ?Sized> Run<'a, B> {
         let part = f64::from(substep) / f64::from(self.world.config.substeps);
         let ends = self.body_start.iter().zip(self.body_end);
         ends.map(|(&a, &b)| a + (b - a) * part).collect()
+    }
+
+    /// The pulls within a substep. Targets move like pins.
+    fn tethers(&self, substep: u32, goals: &[Option<DVec3>], start: &[DVec3]) -> Vec<Tether> {
+        let count = self.world.config.substeps;
+        let tether = |pull: &Pull| {
+            let vertex = pull.vertex as usize;
+            let (from, to) = (pull.target, goals[vertex].unwrap_or(pull.target));
+            let at = |substep: u32| from + (to - from) * (f64::from(substep) / f64::from(count));
+            Tether {
+                vertex,
+                target: at(substep),
+                before: start[vertex] - at(substep - 1),
+                turn: pull.rate * self.h,
+                moved: DVec3::ZERO,
+            }
+        };
+        self.world.pulls.iter().map(tether).collect()
     }
 
     fn substep(&mut self, substep: u32, goals: &[Option<DVec3>]) -> Result<(), &'static str> {
@@ -1408,6 +1550,7 @@ impl<'a, B: ComputeBackend + ?Sized> Run<'a, B> {
                 (vec![0.0; springs], vec![DVec3::ZERO; hinges])
             })
             .collect();
+        let mut tethers = self.tethers(substep, goals, &start);
         self.impulses.fill(DVec3::ZERO);
         for iteration in 0.. {
             if iteration >= world.config.iterations && progress == 1.0 && !self.stale {
@@ -1456,6 +1599,7 @@ impl<'a, B: ComputeBackend + ?Sized> Run<'a, B> {
                     self.touch(&gaps, &mut goal, None);
                 }
             } else {
+                tethers.iter_mut().for_each(|t| t.pull(&mut goal));
                 self.sweep(&mut goal, &start, &mut multipliers, iteration % 2 == 1);
                 self.touch(&gaps, &mut goal, Some(&start));
             }

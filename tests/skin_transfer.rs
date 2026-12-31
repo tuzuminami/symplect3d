@@ -235,6 +235,44 @@ fn normals_that_cancel_out_do_not_match() {
     assert_eq!(result.matched, [false, true, true]);
 }
 
+#[test]
+fn the_length_of_the_body_normals_does_not_matter() {
+    // In the middle of the diagonal, normals of 0 and 50 degrees make 25. A longer second
+    // one must not turn that towards 50, past the limit of 30 degrees.
+    let mut body = Sheet::flat(1, 0.0);
+    let weights = four_corners(&body);
+    let tilt = 50.0 * PI / 180.0;
+    let garment = Sheet {
+        positions: [(0.5, 0.5), (0.1, 0.1), (0.2, 0.1)]
+            .map(|(x, y)| Vec3::new(x, y, 0.0))
+            .to_vec(),
+        normals: vec![Vec3::Z; 3],
+        triangles: vec![[0, 1, 2]],
+    };
+    for length in [1.0, 100.0] {
+        body.normals[3] = Vec3::new(sin(tilt), 0.0, cos(tilt)) * length;
+        let result = weights
+            .transfer(&body.view(), &garment.view(), &PLAIN)
+            .unwrap();
+        assert_eq!(result.matched, [true; 3], "length {length}");
+    }
+}
+
+#[test]
+fn copies_of_body_vertices_obey_a_smaller_limit() {
+    let body = Sheet::flat(3, 0.0);
+    let weights = four_corners(&body);
+    assert!(weights.influences().iter().any(|row| row.len() == 4));
+    let options = TransferOptions {
+        max_influences: Some(2),
+        ..PLAIN
+    };
+    let result = weights
+        .transfer(&body.view(), &body.view(), &options)
+        .unwrap();
+    assert_valid(&result, 2);
+}
+
 /// A chest and an arm that hangs beside it, joined by the armpit, and a loose sleeve that
 /// hangs closer to the chest than to the arm.
 fn armpit() -> (Sheet, SkinWeights, Sheet) {
