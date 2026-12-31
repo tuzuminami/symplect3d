@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -317,6 +318,65 @@ fn a_saved_sound_is_the_file_of_the_functions_that_exist_for_it() {
     });
 }
 
+#[test]
+fn wrong_settings_leave_an_existing_file_as_it_is() {
+    let effect = |sfx, strength| {
+        let params = SfxParams {
+            strength,
+            ..SfxParams::default()
+        };
+        Sound::Effect(sfx, params)
+    };
+    let cloth = Sfx::ClothRustle {
+        seconds: 0.0,
+        speed: 1.0,
+    };
+    let step = Sfx::Footstep {
+        ground: FootstepGround::Snow,
+        wetness: 2.0,
+    };
+    let preset = AmbiencePreset::SunsetWind;
+    let wrong = [
+        effect(Sfx::WaterDrop, 0.0),
+        effect(Sfx::WaterSplash, f32::NAN),
+        effect(cloth, 0.5),
+        effect(step, 0.5),
+        Sound::Asmr(AsmrAmbience::WinterSnow, 61.0),
+        Sound::Asmr(AsmrAmbience::RockyShore, 0.0),
+        Sound::Ambience(preset, AudioProfile::Legacy, 61.0),
+        Sound::Ambience(preset, AudioProfile::Balanced, f32::NAN),
+    ];
+    // Links are written in place, where opening the file would already empty it.
+    let (file, hard, link, absent) = (
+        Scratch::new(),
+        Scratch::new(),
+        Scratch::new(),
+        Scratch::new(),
+    );
+    fs::write(&file.0, b"old bytes").unwrap();
+    fs::hard_link(&file.0, &hard.0).unwrap();
+    let mut paths = vec![&file.0, &hard.0];
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&file.0, &link.0).unwrap();
+    if cfg!(unix) {
+        paths.push(&link.0);
+    }
+    for sound in wrong {
+        for path in &paths {
+            let error = sound.save_wav(path).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidInput, "{sound:?}");
+            assert_eq!(file.read(), b"old bytes", "{sound:?} {path:?}");
+        }
+        assert!(sound.save_wav(&absent.0).is_err());
+        assert!(!absent.0.exists(), "{sound:?}");
+    }
+    // The same paths take a sound with settings in range.
+    for path in paths {
+        effect(Sfx::WaterDrop, 0.5).save_wav(path).unwrap();
+        assert!(file.read().starts_with(b"RIFF"), "{path:?}");
+    }
+}
+
 /// The samples of a 24-bit stereo file.
 fn frames_of(wav: &[u8]) -> Vec<[f64; 2]> {
     let sample = |b: &[u8]| f64::from(i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) / PCM_MAX;
@@ -370,13 +430,14 @@ fn the_measurements_are_those_of_the_file() {
             1e-12,
             "duration",
         );
-        // The loops look for each time in another way than the library.
+        // The loop looks for each time in another way than the library, in whole PCM steps.
+        let steps = |level: f64| (level * PCM_MAX).round() as i64;
         let (mut start, mut onset, mut top, mut end) = (None, None, None, 0);
-        for (i, &level) in levels.iter().enumerate() {
-            start = start.or((level != 0.0).then_some(i));
-            onset = onset.or((level / peak >= 0.1).then_some(i));
-            top = top.or((level == peak).then_some(i));
-            if level / peak >= 1e-3 {
+        for (i, level) in levels.iter().copied().map(steps).enumerate() {
+            start = start.or((level != 0).then_some(i));
+            onset = onset.or((10 * level >= steps(peak)).then_some(i));
+            top = top.or((level == steps(peak)).then_some(i));
+            if 1000 * level >= steps(peak) {
                 end = i;
             }
         }
@@ -444,6 +505,23 @@ fn the_measurements_are_those_of_the_file() {
             "low energy",
         );
     });
+}
+
+#[test]
+fn the_decay_ends_at_a_sample_of_exactly_a_thousandth_of_the_peak() {
+    // The peak is 51,000 PCM steps and the last sample of at least 51 has just 51.
+    let sound = with(entry("impact_stone").sound, &[("strength", "0.017370498")]);
+    let file = Scratch::new();
+    let measured = sound.save_wav(&file.0).unwrap();
+    let frames = frames_of(&file.read());
+    let steps = frames.iter().map(|f| (f[0].abs() * PCM_MAX).round() as i64);
+    let steps: Vec<_> = steps.collect();
+    assert_eq!(steps.iter().max(), Some(&51_000));
+    assert_eq!(steps.iter().rposition(|&s| s >= 51), Some(3_124));
+    assert_eq!(steps[3_124], 51);
+    close(measured.decay_end_s, 3_124.0 / 48_000.0, 1e-12, "decay");
+    let json = SoundReport::new(sound, measured).to_json();
+    assert!(json.contains("\"decay_end_s\": 0.065083"), "{json}");
 }
 
 #[test]

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use symplect3d::audio::measure_loudness;
+use symplect3d::audio::{measure_loudness, sound_catalog_json};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
@@ -837,6 +837,12 @@ fn sfx(dir: &Scratch, args: &[&str]) -> Value {
     let value = parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
     assert_eq!(sound_problems(&value), Vec::<String>::new(), "{args:?}");
     value
+}
+
+#[test]
+fn a_catalog_without_sounds_matches_the_schema() {
+    let empty = parse(&sound_catalog_json(&[])).unwrap();
+    assert_eq!(sound_problems(&empty), [] as [String; 0]);
 }
 
 #[test]

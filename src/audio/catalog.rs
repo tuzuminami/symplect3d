@@ -615,7 +615,7 @@ impl Sound {
     /// Synthesizes the sound and measures it, without a file. Returns an error for settings
     /// outside their ranges.
     pub fn measure(&self) -> io::Result<SoundMeasurements> {
-        self.write(&mut io::sink())
+        self.prepare()?.write(&mut io::sink())
     }
 
     /// Writes the sound as a WAV file, as the `sfx render` command does, and measures it.
@@ -623,27 +623,51 @@ impl Sound {
     /// The file of an effect is that of [save_wav_unscaled](super::save_wav_unscaled) with the
     /// same sound in both channels, so the effects keep their levels relative to each other.
     /// That of an ambience is the one of [synthesize_wav_with](super::synthesize_wav_with) or
-    /// [synthesize_asmr](super::synthesize_asmr), which all have the same level. Other errors
-    /// and the guarantees are those of these functions.
+    /// [synthesize_asmr](super::synthesize_asmr), which all have the same level. Settings outside
+    /// their ranges are an error before the path is touched. Other errors and the guarantees are
+    /// those of these functions.
     pub fn save_wav<P: AsRef<Path>>(&self, out_path: P) -> io::Result<SoundMeasurements> {
-        replace_file(out_path.as_ref(), |writer| self.write(writer))
+        // Opening a link or a device already empties it, so nothing but the output may fail then.
+        let prepared = self.prepare()?;
+        replace_file(out_path.as_ref(), |writer| prepared.write(writer))
     }
 
+    /// Finds every error that the settings can cause.
+    fn prepare(&self) -> io::Result<Prepared> {
+        Ok(match *self {
+            Self::Effect(sfx, params) => Prepared::Effect(synthesize_sfx(sfx, params)?),
+            Self::Ambience(preset, profile, length) => {
+                Prepared::Ambience(preset, profile, ambience_frames(length)?)
+            }
+            Self::Asmr(place, length) => Prepared::Asmr(place, ambience_frames(length)?),
+        })
+    }
+}
+
+/// A [Sound] whose settings are within their ranges: the samples of an effect, or an ambience
+/// with its number of frames.
+enum Prepared {
+    Effect(Vec<f32>),
+    Ambience(AmbiencePreset, AudioProfile, usize),
+    Asmr(AsmrAmbience, usize),
+}
+
+impl Prepared {
+    /// Fails only if the output does.
     fn write(&self, w: &mut impl Write) -> io::Result<SoundMeasurements> {
         let mut frames = Vec::new();
         let heard = |frame| frames.push(frame);
         let mut sync_s = None;
-        let metrics = match *self {
-            Self::Effect(sfx, params) => {
-                let sound = synthesize_sfx(sfx, params)?;
+        let metrics = match self {
+            Self::Effect(sound) => {
                 sync_s = Some(seconds(EVENT_FRAME));
                 let stereo = sound.iter().map(|&s| [s; 2]);
                 write_pcm(w, sound.len(), PCM_MAX, stereo, heard)?
             }
-            Self::Ambience(preset, profile, length) => {
-                write_ambience(w, preset, profile, ambience_frames(length)?, heard)?
+            &Self::Ambience(preset, profile, length) => {
+                write_ambience(w, preset, profile, length, heard)?
             }
-            Self::Asmr(place, length) => write_place(w, place, ambience_frames(length)?, heard)?,
+            &Self::Asmr(place, length) => write_place(w, place, length, heard)?,
         };
         Ok(SoundMeasurements::new(&frames, metrics.rms_dbfs, sync_s))
     }
@@ -702,25 +726,20 @@ pub struct SoundMeasurements {
 
 impl SoundMeasurements {
     fn new(frames: &[[f64; 2]], rms_dbfs: f64, sync_s: Option<f64>) -> Self {
-        let level = |frame: &[f64; 2]| frame[0].abs().max(frame[1].abs());
-        let peak = frames.iter().map(level).fold(0.0, f64::max);
-        let sounds = peak > 0.0;
-        let reaches = |share: f64| move |frame: &[f64; 2]| level(frame) >= share * peak;
-        let first = |share| frames.iter().position(reaches(share)).map(seconds);
+        let envelope = Envelope::of(frames);
+        let sounds = envelope.is_some();
+        let time = |frame: fn(&Envelope) -> usize| envelope.as_ref().map(frame).map(seconds);
+        let peak = envelope.as_ref().map(|e| e.peak as f64 / PCM_MAX);
         let spectrum = sounds.then(|| Spectrum::of(frames));
         Self {
             frames: frames.len(),
             duration_s: seconds(frames.len()),
             sync_s,
-            start_s: frames.iter().position(|f| level(f) > 0.0).map(seconds),
-            onset_s: first(0.1).filter(|_| sounds),
-            peak_s: first(1.0).filter(|_| sounds),
-            decay_end_s: frames
-                .iter()
-                .rposition(reaches(0.001))
-                .map(seconds)
-                .filter(|_| sounds),
-            sample_peak_dbfs: sounds.then(|| 20.0 * log10_f64(peak)),
+            start_s: time(|e| e.start),
+            onset_s: time(|e| e.onset),
+            peak_s: time(|e| e.top),
+            decay_end_s: time(|e| e.decay_end),
+            sample_peak_dbfs: peak.map(|peak| 20.0 * log10_f64(peak)),
             rms_dbfs: sounds.then_some(rms_dbfs),
             loudness: loudness_of(frames),
             spectral_centroid_hz: spectrum.as_ref().map(Spectrum::centroid),
@@ -753,6 +772,35 @@ impl SoundMeasurements {
             ("spectral_rolloff_hz", number(self.spectral_rolloff_hz, 1)),
             ("energy_below_200_hz", number(self.energy_below_200_hz, 4)),
         ])
+    }
+}
+
+/// The peak of a sound in PCM steps and the frames where the times of [SoundMeasurements] lie.
+struct Envelope {
+    peak: u64,
+    start: usize,
+    onset: usize,
+    top: usize,
+    decay_end: usize,
+}
+
+impl Envelope {
+    /// Returns `None` for silence.
+    fn of(frames: &[[f64; 2]]) -> Option<Self> {
+        // Rounding gives back the exact steps, so that a sample of just a tenth or a thousandth
+        // of the peak counts.
+        let steps = |s: f64| (s.abs() * PCM_MAX).round() as u64;
+        let levels = frames.iter().map(|&[l, r]| steps(l).max(steps(r)));
+        let start = levels.clone().position(|level| level > 0)?;
+        let peak = levels.clone().max()?;
+        let reaches = |parts: u64| move |level: u64| parts * level >= peak;
+        Some(Self {
+            peak,
+            start,
+            onset: levels.clone().position(reaches(10))?,
+            top: levels.clone().position(reaches(1))?,
+            decay_end: levels.clone().rposition(reaches(1000))?,
+        })
     }
 }
 
@@ -936,6 +984,24 @@ mod tests {
             .map(|i| [tone(i, left), tone(i, right)])
             .collect();
         Spectrum::of(&frames)
+    }
+
+    #[test]
+    fn shares_of_the_peak_are_exact_in_pcm_steps() {
+        let max = PCM_MAX as i32;
+        for thousandth in 1..=max / 1000 {
+            // A sample of just the share counts and one that is a single step lower does not.
+            let peak = 1000 * thousandth;
+            let steps = [peak / 10 - 1, peak / 10, peak, thousandth, thousandth - 1];
+            let left = steps.map(|step| [f64::from(step) / PCM_MAX, 0.0]);
+            let right = left.map(|[level, _]| [0.0, -level]);
+            for frames in [left, right] {
+                let found = Envelope::of(&frames).unwrap();
+                assert_eq!(found.peak, peak as u64);
+                let found = [found.onset, found.top, found.decay_end];
+                assert_eq!(found, [1, 2, 3], "peak {peak}");
+            }
+        }
     }
 
     #[test]
