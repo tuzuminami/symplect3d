@@ -13,6 +13,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 - `audio::synthesize_sfx` makes short mono sounds at 48 kHz from an `Sfx` and its strength, size and seed: blows on stone, wood, metal and glass (`ImpactMaterial`), steps on concrete, limestone, basalt and snow, dry or wet (`FootstepGround`, also from a `surface::SurfaceKind`), a drop and a splash of water, and cloth that rustles for a chosen time at a chosen speed. Harder events are louder and larger ones are lower. The event is at the first sample, and the samples have the same bits on every platform. The effects are models that were fitted to no recording, and no person has judged them by ear for this change. No built-in scene uses them. `examples/sfx_audition.rs` writes all of them into one WAV to listen to.
 
+### Added: catalog of sounds
+
+- `symplect3d sfx list`, `sfx inspect <id>` and `sfx render <id>` offer the 11 sound effects and the four ambiences of `audio` with their uses, tags, settings and measured values: length, onset, peak, end of the decay, loudness, true peak and spectrum. `sfx render` writes a WAV. The values are measured from the samples of that file each time and are not stored. With `--json` each command prints one document with a `schema_version`, described by `docs/sound-catalog.schema.json`. Wrong arguments exit with status 2. The `audio` command does not change.
+- Library: `audio::SoundEntry` for the catalog, `audio::Sound` with `with_setting`, `measure` and `save_wav`, and `audio::measure_catalog`, `audio::SoundReport` and `audio::sound_catalog_json` for the JSON. The bytes are the same on every platform and at any number of threads.
+
 ## [0.5.0] - 2026-12-31
 
 The default output of the CPU has the same bytes as in v0.4.0. New behavior comes from new commands, options and library APIs. The GPU preview needs the cargo feature `wgpu`, which is off by default. The default build gains no dependency. No built-in scene uses the new snow, sea water, wet stone, gait or surface blocks.

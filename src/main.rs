@@ -14,7 +14,8 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use symplect3d::audio::{
-    audio_frame_count, synthesize_asmr, synthesize_wav_with, AsmrAmbience, AudioProfile,
+    audio_frame_count, measure_catalog, sound_catalog_json, synthesize_asmr, synthesize_wav_with,
+    AsmrAmbience, AudioProfile, ParameterValues, SoundEntry, SoundReport, BRIEF_WINDOW_MS,
 };
 use symplect3d::backend::{ComputeBackend, CpuRayonBackend};
 use symplect3d::motion::{try_render_motion_with, MotionOptions, MotionOutput};
@@ -26,9 +27,10 @@ use symplect3d::render::{
 use symplect3d::scenes::BuiltinScene;
 
 use crate::device::is_windows_device;
-use crate::machine::Json;
+use crate::json::Json;
 
 mod device;
+mod json;
 mod machine;
 mod output;
 mod proof;
@@ -61,6 +63,9 @@ USAGE:
   symplect3d render [OPTIONS]
   symplect3d verify <proof.json> [--threads <n>] [--max-work <n>]
   symplect3d audio [OPTIONS]
+  symplect3d sfx list [--json]    List sound effects and ambiences with measured values
+  symplect3d sfx inspect <id> [OPTIONS]
+  symplect3d sfx render <id> [OPTIONS]
   symplect3d benchmark [OPTIONS]  Time small frames, and estimate the time of a planned one
   symplect3d autotune [OPTIONS]   Find a good number of threads. This changes no setting
   symplect3d parity [OPTIONS]     Compare the GPU renderer with the CPU: speed and pictures
@@ -121,6 +126,19 @@ AUDIO OPTIONS:
                        asmr-snow (hushed snowfall on leaves) | asmr-surf (gentle waves on
                        pebbles) are places of their own and take no --scene
   --out <path.wav>     48 kHz 24-bit stereo WAV (default ./out/ambience.wav)
+
+SFX OPTIONS (inspect measures a sound, render also writes it):
+  --json               Print the same facts as JSON (docs/sound-catalog.schema.json)
+  --out <path.wav>     For render only (default ./out/<id>.wav), 48 kHz 24-bit stereo. Effects
+                       keep their levels relative to each other
+  --strength <s>       For effects: above 0, up to 1 (default 0.7)
+  --size <ratio>       For effects: 0.25 to 4 times the usual size (default 1)
+  --seed <n>           For effects: another sound of the same kind (default 0)
+  --wetness <w>        For footsteps: 0 (dry, default) to 1
+  --seconds <sec>      For cloth_rustle: 0.1 to 10 (default 0.6)
+  --speed <m/s>        For cloth_rustle: 0.05 to 3 (default 0.8)
+  --scene <name>       For legacy and balanced, as in audio
+  --duration <sec>     For ambiences: up to 60 (default 5)
 
 BENCHMARK AND AUTOTUNE OPTIONS:
   --width <px>         Width of the small frames of both scenes (default 640)
@@ -313,10 +331,12 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
     // `--proof` of render may come without a path, `verify` takes its path on its own.
     let mut proof = None;
     let mut proof_to_verify = None;
+    // The action of `sfx` and the sound.
+    let mut words = Vec::new();
     while let Some(flag) = args.next() {
         match (command, flag) {
             (_, "--help" | "-h") => return print_usage(),
-            ("info", "--json")
+            ("info" | "sfx", "--json")
             | (
                 "render",
                 "--progress"
@@ -331,6 +351,7 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
             ("verify", path) if !path.starts_with('-') && proof_to_verify.is_none() => {
                 proof_to_verify = Some(path);
             }
+            ("sfx", word) if !word.starts_with('-') => words.push(word),
             // Only `main` needs it.
             (_, "--errors") => match args.next() {
                 Some("json") => {}
@@ -377,6 +398,7 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
         "render" => cmd_render(options, &switches, proof)?,
         "verify" => cmd_verify(proof_to_verify, options)?,
         "audio" => cmd_audio(options)?,
+        "sfx" => cmd_sfx(&words, options, switch)?,
         "benchmark" | "autotune" => cmd_measure(command, options)?,
         "parity" => cmd_parity(options, switch)?,
         other => return Err(invalid(format!("unknown subcommand {other:?}, try --help"))),
@@ -1185,6 +1207,176 @@ fn cmd_audio(args: &[&str]) -> io::Result<()> {
         name, metrics.sample_rate, metrics.bit_depth, metrics.channels,
         t0.elapsed().as_secs_f64() * 1000.0, metrics.rms_dbfs, metrics.peak_dbfs, path.display()
     ))
+}
+
+fn cmd_sfx(words: &[&str], args: &[&str], json: bool) -> io::Result<()> {
+    let (action, id) = match *words {
+        ["list"] if args.is_empty() => return list_sounds(json),
+        ["list", ..] => return Err(invalid("sfx list takes no options but --json")),
+        [action @ ("inspect" | "render"), id] => (action, id),
+        [action @ ("inspect" | "render")] => {
+            return Err(invalid(format!(
+                "sfx {action} needs the id of a sound, see: symplect3d sfx list"
+            )))
+        }
+        ["inspect" | "render", _, other, ..] => {
+            return Err(invalid(format!("unexpected argument {other:?}")))
+        }
+        [] => return Err(invalid("sfx needs an action: list, inspect or render")),
+        [other, ..] => {
+            return Err(invalid(format!(
+                "unknown action {other:?} of sfx, use list, inspect or render"
+            )))
+        }
+    };
+    let entry = SoundEntry::from_id(id)
+        .ok_or_else(|| invalid(format!("unknown sound {id:?}, see: symplect3d sfx list")))?;
+    let mut sound = entry.sound;
+    let mut path = PathBuf::from(format!("out/{id}.wav"));
+    for pair in option_values(args) {
+        let (flag, value) = pair?;
+        match flag.strip_prefix("--") {
+            Some("out") if action == "render" => path = value.into(),
+            Some("out") => return Err(invalid("--out belongs to sfx render")),
+            Some(name) => sound = sound.with_setting(name, value)?,
+            None => return Err(invalid(format!("unknown sfx option {flag:?}"))),
+        }
+    }
+    let measured = if action == "render" {
+        create_parent(&path)?;
+        let saved = sound.save_wav(&path);
+        saved.map_err(|e| name_file(e, "write", &path))?
+    } else {
+        sound.measure()?
+    };
+    let report = SoundReport::new(sound, measured);
+    if json {
+        return print_line(format_args!("{}", report.to_json()));
+    }
+    print_sound(&report)?;
+    if action == "render" {
+        print_line(format_args!("Written to     : {}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// A measurement for people, or a dash if there is none.
+fn shown(value: Option<f64>, decimals: usize) -> String {
+    value.map_or_else(|| "-".into(), |value| format!("{value:.decimals$}"))
+}
+
+fn list_sounds(json: bool) -> io::Result<()> {
+    start_threads(None)?;
+    let reports = measure_catalog()?;
+    if json {
+        return print_line(format_args!("{}", sound_catalog_json(&reports)));
+    }
+    print_line(format_args!(
+        "{:<19} {:>8} {:>10} {:>9} {:>12}  SOUND",
+        "ID", "LENGTH s", "PEAK dBTP", "LUFS max", "CENTROID Hz"
+    ))?;
+    for report in &reports {
+        let (entry, measured) = (report.sound.entry(), &report.measured);
+        print_line(format_args!(
+            "{:<19} {:>8.3} {:>10} {:>9} {:>12}  {}",
+            entry.id,
+            measured.duration_s,
+            shown(measured.loudness.true_peak_dbtp, 2),
+            shown(measured.loudness.max_brief_lufs, 2),
+            shown(measured.spectral_centroid_hz, 0),
+            entry.summary
+        ))?;
+    }
+    print_line(format_args!(
+        "LUFS max is the loudest window of {BRIEF_WINDOW_MS} ms. More: symplect3d sfx inspect <id>"
+    ))
+}
+
+fn print_sound(report: &SoundReport) -> io::Result<()> {
+    let (entry, measured) = (report.sound.entry(), &report.measured);
+    let loudness = &measured.loudness;
+    let line = |name: &str, value: &str| print_line(format_args!("{name:<15}: {value}"));
+    line(
+        "Sound",
+        &format!("{} ({})", entry.id, entry.category.name()),
+    )?;
+    line("Summary", entry.summary)?;
+    line("Good for", &entry.good_for.join("; "))?;
+    line("Avoid for", &entry.avoid.join("; "))?;
+    line("Tags", &entry.tags.join(", "))?;
+    line("Goes with", &entry.layers.join(", "))?;
+    for (parameter, (_, value)) in entry.parameters().iter().zip(report.sound.settings()) {
+        let range = match &parameter.values {
+            ParameterValues::Number {
+                min,
+                max,
+                min_included,
+            } => {
+                if *min_included {
+                    format!("from {min} to {max}")
+                } else {
+                    format!("above {min}, up to {max}")
+                }
+            }
+            ParameterValues::Integer { min, max } => format!("from {min} to {max}"),
+            ParameterValues::Choice(names) => names.join(" or "),
+            _ => String::new(),
+        };
+        let unit = parameter
+            .unit
+            .map_or_else(String::new, |unit| format!(" {unit}"));
+        line(
+            &format!("--{}", parameter.name),
+            &format!("{value}{unit} ({range})"),
+        )?;
+    }
+    line("Length", &format!("{:.3} s", measured.duration_s))?;
+    if let Some(meaning) = entry.sync_point {
+        line(
+            "Sync point",
+            &format!("{} s. {meaning}", shown(measured.sync_s, 3)),
+        )?;
+    }
+    line(
+        "Starts, peaks",
+        &format!(
+            "{} s, {} s",
+            shown(measured.start_s, 3),
+            shown(measured.peak_s, 3)
+        ),
+    )?;
+    line(
+        "Decayed 60 dB",
+        &format!("{} s", shown(measured.decay_end_s, 3)),
+    )?;
+    line(
+        "Peak",
+        &format!(
+            "{} dBFS, {} dBTP",
+            shown(measured.sample_peak_dbfs, 2),
+            shown(loudness.true_peak_dbtp, 2)
+        ),
+    )?;
+    line(
+        "Loudness",
+        &format!(
+            "{} LUFS integrated, at most {} in 3 s, {} in 400 ms, {} in {BRIEF_WINDOW_MS} ms",
+            shown(loudness.integrated_lufs, 2),
+            shown(loudness.max_short_term_lufs, 2),
+            shown(loudness.max_momentary_lufs, 2),
+            shown(loudness.max_brief_lufs, 2)
+        ),
+    )?;
+    line("RMS", &format!("{} dBFS", shown(measured.rms_dbfs, 2)))?;
+    line(
+        "Spectrum",
+        &format!(
+            "centroid {} Hz, 95 % below {} Hz, {} % below 200 Hz",
+            shown(measured.spectral_centroid_hz, 0),
+            shown(measured.spectral_rolloff_hz, 0),
+            shown(measured.energy_below_200_hz.map(|share| 100.0 * share), 1)
+        ),
+    )
 }
 
 /// `benchmark` and `autotune`.

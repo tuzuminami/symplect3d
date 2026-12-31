@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use symplect3d::audio::measure_loudness;
+
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
     Null,
@@ -550,6 +552,7 @@ fn errors_can_be_json() {
         &["info", "--json", "report.json"],
         &["info", "--unknown"],
         &["list-scenes", "--json"],
+        &["sfx", "inspect", "名前", "--json"],
         &["名前"],
     ] {
         let (code, message) = fail(&dir, args, 2);
@@ -718,4 +721,309 @@ fn arguments_that_are_not_utf8_also_fail_with_json() {
         error["message"],
         Text("arguments must be valid UTF-8".into())
     );
+}
+
+/// The rules of JSON Schema that `docs/sound-catalog.schema.json` uses. Returns what is wrong
+/// with a value. A field that the schema does not describe is wrong here, although readers
+/// should ignore one.
+fn problems(value: &Value, rule: &Value, schema: &Value, at: &str, found: &mut Vec<String>) {
+    let Object(rules) = rule else {
+        panic!("{rule:?} is not a rule")
+    };
+    let mut fail = |what: String| found.push(format!("{at}: {what}"));
+    let is = |kind: &str| match (value, kind) {
+        (Null, "null") | (Number(_), "number") | (Text(_), "string") => true,
+        (Bool(_), "boolean") | (List(_), "array") | (Object(_), "object") => true,
+        (Number(x), "integer") => x.fract() == 0.0,
+        _ => false,
+    };
+    for (name, rule) in rules {
+        match (name.as_str(), value) {
+            ("$schema" | "$defs" | "title" | "description", _) => {}
+            ("$ref", _) => {
+                let name = rule.text().strip_prefix("#/$defs/").unwrap();
+                problems(value, &schema["$defs"][name], schema, at, found);
+                return;
+            }
+            ("type", _) => {
+                let fits = match rule {
+                    List(kinds) => kinds.iter().any(|kind| is(kind.text())),
+                    kind => is(kind.text()),
+                };
+                if !fits {
+                    fail(format!("{value:?} is not {rule:?}"));
+                }
+            }
+            ("const", _) if value != rule => fail(format!("{value:?} is not {rule:?}")),
+            ("enum", _) if !rule.items().contains(value) => {
+                fail(format!("{value:?} is not in {rule:?}"));
+            }
+            ("minimum", Number(x)) if *x < rule.number() => fail(format!("{x} is low")),
+            ("exclusiveMinimum", Number(x)) if *x <= rule.number() => fail(format!("{x} is low")),
+            ("maximum", Number(x)) if *x > rule.number() => fail(format!("{x} is high")),
+            ("minLength", Text(text)) if (text.len() as f64) < rule.number() => {
+                fail("too short".into());
+            }
+            ("minItems", List(items)) if (items.len() as f64) < rule.number() => {
+                fail("too few items".into());
+            }
+            ("uniqueItems", List(items)) => {
+                if (1..items.len()).any(|i| items[..i].contains(&items[i])) {
+                    fail("an item twice".into());
+                }
+            }
+            ("required", Object(fields)) => {
+                for name in rule.items() {
+                    if !fields.contains_key(name.text()) {
+                        fail(format!("no {name:?}"));
+                    }
+                }
+            }
+            ("oneOf", _) => {
+                let fits = |rule: &&Value| {
+                    let mut found = Vec::new();
+                    problems(value, rule, schema, at, &mut found);
+                    found.iter().all(|problem| problem.ends_with(UNKNOWN))
+                };
+                if rule.items().iter().filter(fits).count() != 1 {
+                    fail("not one of the kinds".into());
+                }
+            }
+            ("properties" | "items", _) => {}
+            (
+                "const" | "enum" | "minimum" | "exclusiveMinimum" | "maximum" | "minLength"
+                | "minItems" | "required",
+                _,
+            ) => {}
+            (other, _) => panic!("this test does not know the rule {other:?}"),
+        }
+    }
+    match (value, rules.get("properties"), rules.get("items")) {
+        (Object(fields), Some(Object(known)), _) => {
+            for (name, value) in fields {
+                let at = format!("{at}/{name}");
+                match known.get(name) {
+                    Some(rule) => problems(value, rule, schema, &at, found),
+                    None => found.push(format!("{at}{UNKNOWN}")),
+                }
+            }
+        }
+        (List(items), _, Some(rule)) => {
+            for (i, item) in items.iter().enumerate() {
+                problems(item, rule, schema, &format!("{at}/{i}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+const UNKNOWN: &str = " is not in the schema";
+
+fn sound_schema() -> Value {
+    parse(include_str!("../docs/sound-catalog.schema.json")).unwrap()
+}
+
+/// What is wrong with a document of the `sfx` command.
+fn sound_problems(document: &Value) -> Vec<String> {
+    let schema = sound_schema();
+    let mut found = Vec::new();
+    problems(document, &schema, &schema, "", &mut found);
+    found
+}
+
+fn sfx(dir: &Scratch, args: &[&str]) -> Value {
+    let output = dir.run(&[&["sfx"], args, &["--json"]].concat(), 0);
+    assert!(output.stderr.is_empty());
+    let value = parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    assert_eq!(sound_problems(&value), Vec::<String>::new(), "{args:?}");
+    value
+}
+
+#[test]
+fn the_schema_of_the_sounds_finds_wrong_documents() {
+    let dir = Scratch::new();
+    let good = sfx(&dir, &["inspect", "cloth_rustle"]);
+    /// The field behind a path such as `sound/measured/frames`.
+    fn field<'a>(value: &'a mut Value, path: &str) -> &'a mut BTreeMap<String, Value> {
+        let steps = path.split('/').filter(|step| !step.is_empty());
+        let end = steps.fold(value, |value, step| match value {
+            Object(fields) => fields.get_mut(step).unwrap(),
+            List(items) => &mut items[step.parse::<usize>().unwrap()],
+            _ => panic!("no {step}"),
+        });
+        match end {
+            Object(fields) => fields,
+            _ => panic!("{path} is no object"),
+        }
+    }
+    let text = |s: &str| Some(Text(s.into()));
+    for (path, name, value) in [
+        ("", "schema_version", Some(Number(2.0))),
+        ("", "sample_rate_hz", None),
+        ("", "type", text("sound_catalog")),
+        ("sound", "category", text("noise")),
+        ("sound", "summary", text("")),
+        ("sound", "tags", Some(List(vec![]))),
+        (
+            "sound",
+            "layers",
+            Some(List(vec![Text("a".into()), Text("a".into())])),
+        ),
+        ("sound", "extra", Some(Null)),
+        ("sound/settings", "strength", Some(Number(0.0))),
+        ("sound/settings", "seed", Some(Number(0.5))),
+        ("sound/settings", "size", Some(Number(4.5))),
+        ("sound/parameters/0", "max", None),
+        ("sound/parameters/0", "unit", text("m")),
+        ("sound/measured", "frames", Some(Number(0.0))),
+        ("sound/measured", "peak_s", text("0.1")),
+        ("sound/measured", "true_peak_dbtp", None),
+        ("sound/measured", "energy_below_200_hz", Some(Number(1.1))),
+    ] {
+        let mut bad = good.clone();
+        let fields = field(&mut bad, path);
+        match value {
+            Some(value) => fields.insert(name.into(), value),
+            None => fields.remove(name),
+        };
+        assert!(!sound_problems(&bad).is_empty(), "{path}/{name}");
+    }
+}
+
+/// The samples of a 24-bit stereo file as `measure_loudness` takes them.
+fn samples_of(wav: &[u8]) -> Vec<[f32; 2]> {
+    let sample =
+        |b: &[u8]| (f64::from(i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) / 8_388_607.0) as f32;
+    let frames = wav[44..].chunks_exact(6);
+    frames.map(|b| [sample(&b[..3]), sample(&b[3..])]).collect()
+}
+
+#[test]
+// Only compared with a tolerance.
+#[allow(clippy::disallowed_methods)]
+fn the_listed_sounds_are_those_of_the_files() {
+    let dir = Scratch::new();
+    let list = sfx(&dir, &["list"]);
+    assert_eq!(list["type"], Text("sound_catalog".into()));
+    let ids: Vec<_> = list["sounds"]
+        .items()
+        .iter()
+        .map(|s| s["id"].text())
+        .collect();
+    let wanted = [
+        "impact_stone",
+        "impact_wood",
+        "impact_metal",
+        "impact_glass",
+        "footstep_concrete",
+        "footstep_limestone",
+        "footstep_basalt",
+        "footstep_snow",
+        "water_drop",
+        "water_splash",
+        "cloth_rustle",
+        "legacy",
+        "balanced",
+        "asmr-snow",
+        "asmr-surf",
+    ];
+    assert_eq!(ids, wanted);
+    for listed in list["sounds"].items() {
+        let id = listed["id"].text();
+        for parameter in listed["parameters"].items() {
+            let name = parameter["name"].text();
+            assert_eq!(
+                listed["settings"][name], parameter["default"],
+                "{id} {name}"
+            );
+        }
+        assert_eq!(
+            listed["settings"].names().len(),
+            listed["parameters"].items().len()
+        );
+        // All three actions say the same.
+        let file = format!("sounds/{id}.wav");
+        let rendered = sfx(&dir, &["render", id, "--out", &file]);
+        assert_eq!(rendered["type"], Text("sound".into()));
+        assert_eq!(&rendered["sound"], listed, "{id}");
+        let wav = fs::read(dir.0.join(&file)).unwrap();
+        if listed["category"].text() == "ambience" {
+            // The defaults of `audio` as well.
+            dir.run(&["audio", "--profile", id, "--out", "audio.wav"], 0);
+            assert!(wav == fs::read(dir.0.join("audio.wav")).unwrap(), "{id}");
+        } else {
+            assert_eq!(&sfx(&dir, &["inspect", id])["sound"], listed, "{id}");
+        }
+
+        let samples = samples_of(&wav);
+        let measured = &listed["measured"];
+        assert_eq!(measured["frames"].number(), samples.len() as f64);
+        let near = |name: &str, wanted: Option<f64>, tolerance: f64| match wanted {
+            None => assert_eq!(measured[name], Null, "{id} {name}"),
+            Some(wanted) => {
+                let found = measured[name].number();
+                assert!(
+                    (found - wanted).abs() <= tolerance,
+                    "{id} {name}: {found} {wanted}"
+                );
+            }
+        };
+        // Half of the last digit, and a little for the rounding to f32.
+        let loudness = measure_loudness(&samples).unwrap();
+        near("true_peak_dbtp", loudness.true_peak_dbtp, 6e-4);
+        near("integrated_lufs", loudness.integrated_lufs, 6e-4);
+        near("max_short_term_lufs", loudness.max_short_term_lufs, 6e-4);
+        near("max_momentary_lufs", loudness.max_momentary_lufs, 6e-4);
+        near("max_brief_lufs", loudness.max_brief_lufs, 6e-4);
+        near("duration_s", Some(samples.len() as f64 / 48_000.0), 6e-7);
+        let levels = samples.iter().map(|[l, r]| l.abs().max(r.abs()));
+        let peak = levels.clone().fold(0.0, f32::max);
+        near(
+            "sample_peak_dbfs",
+            Some(20.0 * f64::from(peak).log10()),
+            6e-4,
+        );
+        let at = levels.clone().position(|level| level == peak).unwrap();
+        near("peak_s", Some(at as f64 / 48_000.0), 6e-7);
+    }
+}
+
+#[test]
+fn the_settings_of_a_sound_reach_its_json_and_its_file() {
+    let dir = Scratch::new();
+    let settings = [
+        "--strength",
+        "0.3",
+        "--size",
+        "2",
+        "--seed",
+        "5",
+        "--wetness",
+        "1",
+    ];
+    let args = [&["render", "footstep_basalt"], &settings[..]].concat();
+    let wet = sfx(&dir, &args);
+    let found = &wet["sound"]["settings"];
+    assert_eq!(found.names(), ["seed", "size", "strength", "wetness"]);
+    for pair in settings.chunks(2) {
+        let wanted: f64 = pair[1].parse().unwrap();
+        assert_eq!(found[&pair[0][2..]], Number(wanted));
+    }
+    // The defaults in `parameters` stay, and the file has the usual name.
+    let dry = sfx(&dir, &["inspect", "footstep_basalt"]);
+    assert_eq!(dry["sound"]["parameters"], wet["sound"]["parameters"]);
+    assert_ne!(dry["sound"]["measured"], wet["sound"]["measured"]);
+    let wav = fs::read(dir.0.join("out/footstep_basalt.wav")).unwrap();
+    let frames = wet["sound"]["measured"]["frames"].number() as usize;
+    assert_eq!(wav.len(), 44 + 6 * frames);
+
+    let args = ["inspect", "legacy", "--scene", "shore", "--duration", "0.3"];
+    let surf = sfx(&dir, &args);
+    let found = &surf["sound"];
+    assert_eq!(found["settings"]["scene"], Text("snow_shore_macro".into()));
+    assert_eq!(found["measured"]["frames"], Number(14_400.0));
+    assert_eq!(found["measured"]["integrated_lufs"], Null);
+    // Nothing but the one file.
+    assert_eq!(fs::read_dir(dir.0.join("out")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
 }

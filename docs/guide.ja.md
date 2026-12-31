@@ -567,6 +567,7 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 | `render` | `--scene`, `--pass`, `--width`, `--height`, `--region`, `--frame`, `--frames`, `--fps`, `--samples`, `--shutter`, `--out`, `--qa-json`, `--motion`, `--motion-background`, `--motion-backward`, `--motion-masks`, `--threads`, `--progress`, `--proof`, `--gpu`, `--gpu-allow-software` | PNG 連番、任意の QA レポート、動き、証明ファイル |
 | `verify` | `<proof.json>`, `--threads`, `--max-work` | ファイルごとに 1 行、証明とビット単位で一致するかを表示 |
 | `audio` | `--scene`, `--duration`, `--profile`, `--out` | 48 kHz / 24-bit / stereo WAV |
+| `sfx` | `list`、`inspect <id>`、`render <id>` のいずれか。`--json`、`--out` と、`--strength`、`--size`、`--seed` など各音の設定 | 効果音と環境音の測定値（テキストまたは JSON）と WAV |
 | `benchmark` | `--width`, `--height`, `--runs`, `--threads`, `--estimate`, `--json` | このコンピューターでの描画時間と、予定しているフレームの見積もり |
 | `autotune` | `--width`, `--height`, `--runs`, `--json` | スレッド数の目安。設定は変えない |
 | `parity` | `--scene`, `--width`, `--height`, `--frame`, `--samples`, `--runs`, `--threads`, `--json`, `--gpu-allow-software` | 同じフレームの CPU と GPU の所要時間と、画像の差。feature `wgpu` が必要 |
@@ -1225,6 +1226,17 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 
 `audio::synthesize_sfx` は、シミュレーションなしで 1 つの出来事の音を作ります。石・木・金属・ガラスへの衝突、コンクリート・石灰岩・玄武岩・雪の上の足音、水滴と小さな水しぶき、衣擦れの音です。`SfxParams` で強さ、大きさ、シードを指定します。強いほど音が大きく、大きいほど音が低くなり、シードを変えると少しずつ違う音になります。`FootstepGround::from_surface` は `surface::SurfaceKind` に対応する地面を返します。出来事は先頭のサンプルで起こるので、そのサンプルを映像で接触が起こる時刻に合わせてください。音量も結果に含まれるため、保存には `save_wav_unscaled` を使います。`cargo run --release --example sfx_audition` は全種類の効果音を 1 つの WAV に書き出し、それぞれの開始時刻を表示します。どの音もモデルによる合成で、録音に合わせた調整はしていません。人の耳による確認もまだ行っていません。
 
+`symplect3d sfx` は、これらの効果音と `audio` コマンドの環境音をカタログとして提供します。`sfx list` は全体の一覧、`sfx inspect` は 1 つの音の用途・設定・測定値を表示し、`sfx render` は WAV も書き出します。
+
+```bash
+./target/release/symplect3d sfx list
+./target/release/symplect3d sfx inspect footstep_snow --strength 0.4 --wetness 0.5
+./target/release/symplect3d sfx render impact_stone --size 2 --seed 7 --out ./out/stone.wav
+./target/release/symplect3d sfx list --json > ./out/sounds.json
+```
+
+`--json` を付けると、`schema_version` を持つ 1 つの JSON 文書を出力します。各項目の意味は [`sound-catalog.schema.json`](sound-catalog.schema.json) にあります。`good_for`、`avoid`、`tags`、`layers` などの説明文は固定です。`measured` の値は、同じ設定で `sfx render` が書き出すファイルのサンプルから求めます。長さ、立ち上がり、ピーク、減衰の終わり、ラウドネス、トゥルーピーク、スペクトルが含まれます。例外は出来事の時刻 `sync_s` で、これは合成の定義から決まります。効果音ではすべて 0、環境音では `null` です。`start_s` は音そのものが始まる時刻で、水の音では数ミリ秒遅れます。ライブラリからは `audio::SoundEntry::all`、`Sound::measure`、`Sound::save_wav`、`audio::measure_catalog` を使います。数値だけでは聞こえ方は分からないため、選ぶ前に実際に聴いて確かめてください。
+
 ### モジュール構成
 
 <p><picture>
@@ -1276,6 +1288,7 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 | `src/render.rs` | ロックステップ `try_render_dual` / `render_dual`、`TimelineSchedule`（1 フレーム Beauty⇔Clay ハードカット）、PNG＆分割出力 |
 | `src/audio.rs` | 自然環境音と共鳴モードによる打音の合成、48 kHz 24-bit ステレオ WAV 出力 |
 | `src/audio/asmr.rs` | 降る雪と岩場の波を近くで聞く環境音 `synthesize_asmr` |
+| `src/audio/catalog.rs` | すべての効果音と環境音のカタログ `SoundEntry` と `Sound`。測定値と JSON 出力を含む |
 | `src/audio/loudness.rs` | ITU-R BS.1770-4 に沿ったラウドネスとトゥルーピークの測定 `measure_loudness`、音量を変えない WAV 出力 `save_wav_unscaled`、目標音量での WAV 出力 `save_wav_at_loudness` |
 | `src/audio/sfx.rs` | 1 つの出来事の効果音（衝突、足音、水、衣擦れ）を作る `synthesize_sfx` |
 | `src/qa.rs` | Rust ネイティブの整合性／色ズレ／輝度検証と JSON レポート出力 |

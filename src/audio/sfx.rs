@@ -5,6 +5,7 @@
 //! arguments give the same bits on any platform.
 
 use std::io;
+use std::ops::RangeInclusive;
 
 use super::asmr::{random, step, Filter};
 use super::{invalid, noise_from, ring, Blow, Mode, SAMPLE_RATE};
@@ -163,14 +164,19 @@ pub struct SfxParams {
     pub seed: u32,
 }
 
+impl SfxParams {
+    /// The value of [SfxParams::default], for constants.
+    pub(super) const USUAL: Self = Self {
+        strength: 0.7,
+        size: 1.0,
+        seed: 0,
+    };
+}
+
 impl Default for SfxParams {
     /// Strength 0.7, size 1 and seed 0.
     fn default() -> Self {
-        Self {
-            strength: 0.7,
-            size: 1.0,
-            seed: 0,
-        }
+        Self::USUAL
     }
 }
 
@@ -198,16 +204,12 @@ impl Default for SfxParams {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn synthesize_sfx(sfx: Sfx, params: SfxParams) -> io::Result<Vec<f32>> {
+    check_sfx(sfx, params)?;
     let SfxParams {
         strength,
         size,
         seed,
     } = params;
-    if !(strength > 0.0 && strength <= 1.0 && (0.25..=4.0).contains(&size)) {
-        return Err(invalid(
-            "a sound effect needs 0 < strength <= 1 and a size from 0.25 to 4",
-        ));
-    }
     let event = Event {
         strength: f64::from(strength),
         size: f64::from(size),
@@ -218,25 +220,47 @@ pub fn synthesize_sfx(sfx: Sfx, params: SfxParams) -> io::Result<Vec<f32>> {
     };
     let sound = match sfx {
         Sfx::Impact(material) => impact(material, event)?,
-        Sfx::Footstep { ground, wetness } => {
-            if !(0.0..=1.0).contains(&wetness) {
-                return Err(invalid("the wetness of the ground must be from 0 to 1"));
-            }
-            footstep(ground, f64::from(wetness), event)?
-        }
+        Sfx::Footstep { ground, wetness } => footstep(ground, f64::from(wetness), event)?,
         Sfx::WaterDrop => water_drop(event),
         Sfx::WaterSplash => water_splash(event),
         Sfx::ClothRustle { seconds, speed } => {
-            if !((0.1..=10.0).contains(&seconds) && (0.05..=3.0).contains(&speed)) {
-                return Err(invalid(
-                    "a rustle needs 0.1 to 10 seconds and a speed from 0.05 to 3 m/s",
-                ));
-            }
             cloth_rustle(f64::from(seconds), f64::from(speed), event)
         }
     };
     let peak = sfx.level() * f64::from(strength) * f64::from(size).sqrt();
     Ok(finish(sound, peak))
+}
+
+/// The frame of the event in every sound of [synthesize_sfx].
+pub(super) const EVENT_FRAME: usize = 0;
+/// Greatest [SfxParams::strength]. The strength must be above 0.
+pub(super) const MAX_STRENGTH: f32 = 1.0;
+pub(super) const SIZES: RangeInclusive<f32> = 0.25..=4.0;
+pub(super) const WETNESS: RangeInclusive<f32> = 0.0..=1.0;
+pub(super) const CLOTH_SECONDS: RangeInclusive<f32> = 0.1..=10.0;
+pub(super) const CLOTH_SPEEDS: RangeInclusive<f32> = 0.05..=3.0;
+
+/// Returns the error of [synthesize_sfx] for settings outside their ranges.
+pub(super) fn check_sfx(sfx: Sfx, params: SfxParams) -> io::Result<()> {
+    let SfxParams { strength, size, .. } = params;
+    if !(strength > 0.0 && strength <= MAX_STRENGTH && SIZES.contains(&size)) {
+        return Err(invalid(
+            "a sound effect needs 0 < strength <= 1 and a size from 0.25 to 4",
+        ));
+    }
+    match sfx {
+        Sfx::Footstep { wetness, .. } if !WETNESS.contains(&wetness) => {
+            Err(invalid("the wetness of the ground must be from 0 to 1"))
+        }
+        Sfx::ClothRustle { seconds, speed }
+            if !(CLOTH_SECONDS.contains(&seconds) && CLOTH_SPEEDS.contains(&speed)) =>
+        {
+            Err(invalid(
+                "a rustle needs 0.1 to 10 seconds and a speed from 0.05 to 3 m/s",
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 const RATE: f64 = SAMPLE_RATE as f64;

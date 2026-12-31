@@ -19,84 +19,18 @@ use symplect3d::render::{try_render_dual, RenderConfig, Scene};
 use symplect3d::render::{DualRenderOutput, RenderOptions};
 use symplect3d::scenes::BuiltinScene;
 
+use crate::json::Json;
 use crate::{cannot_start, print_line, QaFailure};
 
 /// The version of the fields in all JSON objects. Later releases may add fields to a version,
 /// but do not remove, rename or redefine any.
 const SCHEMA: u32 = 1;
 
-/// A JSON value as text.
-pub struct Json(String);
-
-impl fmt::Display for Json {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl From<&str> for Json {
-    fn from(text: &str) -> Self {
-        let mut json = String::from('"');
-        for c in text.chars() {
-            match c {
-                '"' | '\\' => json.extend(['\\', c]),
-                '\n' => json.push_str("\\n"),
-                '\0'..='\x1f' => json.push_str(&format!("\\u{:04x}", u32::from(c))),
-                _ => json.push(c),
-            }
-        }
-        json.push('"');
-        Self(json)
-    }
-}
-
-macro_rules! json_from_display {
-    ($($kind:ty),*) => {$(
-        impl From<$kind> for Json {
-            fn from(value: $kind) -> Self {
-                Self(value.to_string())
-            }
-        }
-    )*};
-}
-json_from_display!(bool, u32, u64, usize);
-
-impl<T: Into<Json>> From<Option<T>> for Json {
-    fn from(value: Option<T>) -> Self {
-        value.map_or_else(|| Self("null".into()), Into::into)
-    }
-}
-
 impl Json {
-    /// A number with this many decimals, or `null` if it is not finite.
-    pub fn number(value: f64, decimals: usize) -> Self {
-        let finite = value.is_finite();
-        finite.then(|| Self(format!("{value:.decimals$}"))).into()
-    }
-
-    pub fn list(items: impl IntoIterator<Item = Self>) -> Self {
-        Self::block(['[', ']'], items.into_iter().map(|item| item.0))
-    }
-
-    pub fn object(fields: impl IntoIterator<Item = (&'static str, Self)>) -> Self {
-        let fields = fields.into_iter();
-        Self::block(
-            ['{', '}'],
-            fields.map(|(name, value)| format!("\"{name}\": {value}")),
-        )
-    }
-
-    fn block([open, close]: [char; 2], items: impl Iterator<Item = String>) -> Self {
-        let items: Vec<_> = items.map(|item| item.replace('\n', "\n  ")).collect();
-        if items.is_empty() {
-            return Self(format!("{open}{close}"));
-        }
-        Self(format!("{open}\n  {}\n{close}", items.join(",\n  ")))
-    }
-
     /// The same value on one line. Strings hold no line breaks, so only the layout has some.
     pub fn line(&self) -> String {
-        let lines: Vec<_> = self.0.lines().map(str::trim_start).collect();
+        let text = self.to_string();
+        let lines: Vec<_> = text.lines().map(str::trim_start).collect();
         lines.join(" ")
     }
 }
@@ -812,7 +746,7 @@ mod tests {
     fn json_keeps_every_character_of_a_string() {
         let text = "\"名前\"\\é😀\n\r\t\0\u{1f}\u{7f}";
         let json = "\"\\\"名前\\\"\\\\é😀\\n\\u000d\\u0009\\u0000\\u001f\u{7f}\"";
-        assert_eq!(Json::from(text).0, json);
+        assert_eq!(Json::from(text).to_string(), json);
         // On one line as well.
         assert_eq!(Json::from(text).line(), json);
     }
@@ -848,7 +782,7 @@ mod tests {
   ],
   "none": null
 }"#;
-        assert_eq!(value.0, text);
+        assert_eq!(value.to_string(), text);
         let line = r#"{ "list": [ 1, [], "a\n  b" ], "object": { "yes": true }, "third": 0.333, "infinite": [ null, null ], "none": null }"#;
         assert_eq!(value.line(), line);
     }

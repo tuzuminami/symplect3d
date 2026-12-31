@@ -125,6 +125,15 @@ pub fn measure_loudness(samples: &[[f32; 2]]) -> io::Result<Loudness> {
     Ok(Meter::hear(samples).loudness())
 }
 
+/// [measure_loudness] for the frames of a file, as `write_pcm` reports them.
+pub(super) fn loudness_of(frames: &[[f64; 2]]) -> Loudness {
+    let mut meter = Meter::default();
+    for frame in frames {
+        meter.push(*frame);
+    }
+    meter.finish().loudness()
+}
+
 /// Writes finite stereo samples as a WAV without any normalization, so that several sounds keep
 /// their levels relative to each other. [save_wav](super::save_wav) instead brings every sound
 /// to the same level.
