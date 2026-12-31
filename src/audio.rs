@@ -328,6 +328,11 @@ fn write_wav<I: Iterator<Item = [f32; 2]>>(
     write_pcm(w, total_frames, gain, samples(), |_| {})
 }
 
+/// The value of a sample in the file, for a gain in PCM steps.
+fn pcm_of(sample: f32, gain: f64) -> i32 {
+    (f64::from(sample) * gain).round() as i32
+}
+
 /// Writes samples times `gain`, in PCM steps, which must stay within full scale. `heard` gets
 /// every frame of the file, from -1 to 1.
 fn write_pcm(
@@ -365,7 +370,7 @@ fn write_pcm(
     for frame in samples {
         let mut written = [0.0; 2];
         for (s, sample) in frame.into_iter().zip(&mut written) {
-            let pcm = (f64::from(s) * gain).round() as i32;
+            let pcm = pcm_of(s, gain);
             w.write_all(&pcm.to_le_bytes()[..3])?;
             *sample = f64::from(pcm) / PCM_MAX;
             sum_sq += *sample * *sample;

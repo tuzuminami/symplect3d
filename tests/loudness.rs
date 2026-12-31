@@ -414,6 +414,62 @@ fn a_faint_sound_reaches_its_integrated_target() {
     near(report.loudness.integrated_lufs, -62.0, 1e-3);
 }
 
+/// Bursts of 50 ms at 12 kHz in the left channel, each with its first frame and its amplitude.
+fn bursts(frames: usize, bursts: &[(usize, f32)]) -> Sound {
+    let mut sound = vec![[0.0; 2]; frames];
+    for &(start, amplitude) in bursts {
+        for (i, frame) in sound[start..start + 2_400].iter_mut().enumerate() {
+            frame[0] = if i % 4 < 2 { amplitude } else { -amplitude };
+        }
+    }
+    sound
+}
+
+/// Checks a file with an integrated target and the report on it.
+fn check_target(lufs: f64, limit: f64, sound: &Sound) {
+    let (report, wav) = at(LoudnessMeasure::Integrated, lufs, limit, sound);
+    let context = format!("{lufs} {limit}: {report:?}");
+    let found = report.loudness.integrated_lufs.unwrap();
+    assert!(found <= lufs + 0.01, "{context}");
+    assert!(report.peak_limited || found >= lufs - 0.01, "{context}");
+    let peak = report.loudness.true_peak_dbtp.unwrap();
+    assert!(peak <= limit, "{context}");
+    let peak_of_file = measure_loudness(&read(&wav)).unwrap().true_peak_dbtp;
+    near(peak_of_file, peak, 1e-5);
+}
+
+#[test]
+fn rounding_to_pcm_cannot_push_a_block_across_a_gate() {
+    // The soft burst has a gating block of its own, which lies at the relative gate within 1e-7
+    // of its power. Whether it counts moves the loudness by 2.8 LU or more, and the rounding of
+    // the samples can decide that.
+    for ulps in -4..=4 {
+        let soft = f32::from_bits(0.229_415_74_f32.to_bits().wrapping_add_signed(ulps));
+        let sound = bursts(24_000, &[(0, 1.0), (19_200, soft)]);
+        for (lufs, limit) in [
+            (-24.0, -1.0),
+            (-31.7, -1.0),
+            (-24.0, -12.45),
+            (-24.0, -20.0),
+        ] {
+            check_target(lufs, limit, &sound);
+        }
+    }
+}
+
+#[test]
+fn several_blocks_at_a_gate_reach_the_target_together() {
+    // Three soft bursts at the gate round on their own. No gain near the first one makes all of
+    // them count or none, so the search has to go on around another gain.
+    let mut parts = Vec::new();
+    for i in 0..3 {
+        let soft = f32::from_bits(0x3e60_86dd + hash_u32(i as u32) % 5);
+        parts.push((48_000 * i + 4_800, 1.0));
+        parts.push((48_000 * i + 28_800, soft));
+    }
+    check_target(-30.0, 0.0, &bursts(158_400, &parts));
+}
+
 #[test]
 fn the_true_peak_never_exceeds_its_limit() {
     // One loud sample makes the wave between the samples decide.
@@ -495,6 +551,13 @@ fn threads_and_platforms_do_not_change_a_bit() {
     let mut sounds = vec![knock(), noise(11, 0.4, 30_000)];
     sounds.extend((1..=6).map(|i| noise(i, 0.1 * i as f32, 1_000 * i as usize)));
     let serial: Vec<_> = sounds.iter().map(everything).collect();
+    // The first gain for this sound fails after rounding.
+    let edge = bursts(24_000, &[(0, 1.0), (19_200, 0.229_415_74)]);
+    let settle = |_| {
+        let (report, wav) = at(LoudnessMeasure::Integrated, -24.0, -1.0, &edge);
+        (report.gain_db.to_bits(), wav)
+    };
+    let settled = settle(0);
     for threads in [1, 2, 4, 8] {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -502,6 +565,11 @@ fn threads_and_platforms_do_not_change_a_bit() {
             .unwrap();
         let parallel: Vec<_> = pool.install(|| sounds.par_iter().map(everything).collect());
         assert!(parallel == serial, "{threads} threads");
+        let same = |_| settle(0) == settled;
+        assert!(
+            pool.install(|| (0..8).into_par_iter().all(same)),
+            "{threads} threads"
+        );
     }
     let mut values = crc32fast::Hasher::new();
     let mut files = crc32fast::Hasher::new();
@@ -514,4 +582,5 @@ fn threads_and_platforms_do_not_change_a_bit() {
     let found = [values.finalize(), files.finalize()];
     println!("values {:#010x}, files {:#010x}", found[0], found[1]);
     assert_eq!(found, [0xe1fa_cf03, 0x3312_eb0c], "{found:#010x?}");
+    assert_eq!(crc32fast::hash(&settled.1), 0x2bca_05ff, "{:#x}", settled.0);
 }

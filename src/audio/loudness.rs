@@ -9,7 +9,7 @@ use std::io;
 use std::path::Path;
 
 use super::asmr::Filter;
-use super::{check_samples, invalid, write_pcm, AudioMetrics, PCM_MAX, SAMPLE_RATE};
+use super::{check_samples, invalid, pcm_of, write_pcm, AudioMetrics, PCM_MAX, SAMPLE_RATE};
 use crate::math::portable::{exp_f64, log10_f64};
 use crate::output::replace_file;
 
@@ -58,7 +58,8 @@ pub struct Loudness {
     /// with the filter of BS.1770-4, Annex 2, and never below the greatest sample. According to
     /// that annex, four points per sample can miss up to 0.55 dB of a peak at 21.6 kHz. The
     /// filter also falls off above 20 kHz, by 3 dB at 22 kHz between the samples, so sound that
-    /// is as strong there as anywhere else reads lower: white noise by up to 2 dB.
+    /// is strong there reads lower than with a longer filter. The difference was 1.8 dB for one
+    /// white noise and 3.3 dB for samples of alternating sign, and there is no general bound.
     pub true_peak_dbtp: Option<f64>,
 }
 
@@ -162,8 +163,14 @@ pub fn save_wav_unscaled<P: AsRef<Path>>(
 /// less if the true peak would exceed its limit. Nothing is compressed or clipped.
 ///
 /// The true peak of the file, as [measure_loudness] finds it, never exceeds the limit. Meters
-/// with a longer filter agree within 0.2 dB for most sounds, but can read up to 2 dB more for
-/// sound that is strong above 20 kHz, such as white noise. Lower the limit for such sounds.
+/// with a longer filter can read more for sound that is strong above 20 kHz, such as white noise,
+/// so lower the limit for it. [Loudness::true_peak_dbtp] gives examples.
+///
+/// The loudness of the file is within 0.01 LU of the target unless the peaks limit it. For an
+/// integrated loudness the gain can move by a few PCM steps or more, because rounding to 24 bits
+/// can move a block of the sound across a gate of BS.1770. If no gain tried reaches the target,
+/// the file gets the closest one. [WavReport::loudness] always has the loudness of the file.
+/// Another meter can judge a block so close to a gate differently.
 ///
 /// Silence stays silence with a gain of 0 dB. Returns an error if the target is out of range or
 /// if a sound without a whole block of 400 ms is to get an
@@ -220,11 +227,80 @@ pub fn save_wav_at_loudness<P: AsRef<Path>>(
     let wanted = (wanted_power / power).sqrt();
     let limit = exp_f64(target.max_true_peak_dbtp * (LN_10 / 20.0)) - ROUNDING_PEAK / PCM_MAX;
     let most = limit / heard.peak;
-    let report = write(wanted.min(most))?;
+    let gain = match target.measure {
+        LoudnessMeasure::Integrated => settle(samples, &heard.blocks(), wanted.min(most), most),
+        // The greatest value of a window follows the gain smoothly. Rounding moves it by less
+        // than 0.003 LU at any loudness above -70 LUFS.
+        _ => wanted.min(most),
+    };
+    let report = write(gain)?;
     Ok(WavReport {
         peak_limited: most < wanted,
         ..report
     })
+}
+
+/// Greatest distance in LU from the integrated loudness asked for.
+const TOLERANCE: f64 = 0.01;
+/// Gains to try on each side of a gain, half a PCM step of the greatest sample apart.
+const NUDGES: usize = 16;
+const ROUNDS: usize = 4;
+
+/// Returns a gain close to `gain`, and at most `most`, with which the sound still has its
+/// integrated loudness after rounding to PCM.
+///
+/// Rounding changes the power of a block by very little, but that can move a block across a gate
+/// and the loudness by several LU. The first gain nearly always passes. Otherwise a gain a few
+/// steps away rounds differently. If none of them passes, the search goes on around a gain that
+/// makes up for the difference. `blocks` are those of the sound before the gain.
+fn settle(samples: &[[f32; 2]], blocks: &[f64], gain: f64, most: f64) -> f64 {
+    let expected = integrated(blocks, gain * gain);
+    // How far the file would be above the loudness expected, in LU.
+    let excess = |gain: f64| {
+        let mut meter = Meter::default();
+        for frame in samples {
+            meter.weigh(frame.map(|s| f64::from(pcm_of(s, gain * PCM_MAX)) / PCM_MAX));
+        }
+        let found = integrated(&meter.finish().blocks(), 1.0);
+        if found == expected {
+            0.0
+        } else {
+            10.0 * (log10_f64(found.max(1e-30)) - log10_f64(expected.max(1e-30)))
+        }
+    };
+    let greatest = samples
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |most, s| most.max(f64::from(s.abs())));
+    let half_step = 0.5 / (PCM_MAX * greatest);
+    let mut center = gain;
+    let mut best = (f64::INFINITY, gain);
+    for _ in 0..ROUNDS {
+        let mut first = None;
+        for i in 0..=2 * NUDGES {
+            // 0, 1, -1, 2, -2 and so on.
+            let distance = i.div_ceil(2) as f64 * half_step;
+            let near = if i % 2 == 1 {
+                center + distance
+            } else {
+                center - distance
+            };
+            if near <= 0.0 || near > most {
+                continue;
+            }
+            let excess = excess(near);
+            if excess.abs() <= TOLERANCE {
+                return near;
+            }
+            if excess.abs() < best.0 {
+                best = (excess.abs(), near);
+            }
+            first.get_or_insert(excess);
+        }
+        let correction = exp_f64(-first.unwrap_or(0.0) * (LN_10 / 20.0));
+        center = (center * correction).min(most);
+    }
+    best.1
 }
 
 /// Writes samples with a gain that keeps them within full scale and measures what is in the
@@ -421,9 +497,16 @@ impl Meter {
 
     fn push(&mut self, frame: [f64; 2]) {
         for (ear, sample) in self.ears.iter_mut().zip(frame) {
+            self.peak = self.peak.max(ear.peak(sample));
+        }
+        self.weigh(frame);
+    }
+
+    /// Listens to the loudness but not to the true peak, which takes longer.
+    fn weigh(&mut self, frame: [f64; 2]) {
+        for (ear, sample) in self.ears.iter_mut().zip(frame) {
             let sound = ear.weigh(sample);
             self.step += sound * sound;
-            self.peak = self.peak.max(ear.peak(sample));
         }
         self.frames += 1;
         if self.frames % STEP == 0 {
@@ -459,7 +542,7 @@ struct Heard {
 impl Heard {
     fn loudness(&self) -> Loudness {
         Loudness {
-            integrated_lufs: lufs_of(gated(&self.blocks(), power_of(ABSOLUTE_GATE_LUFS))),
+            integrated_lufs: lufs_of(integrated(&self.blocks(), 1.0)),
             max_short_term_lufs: lufs_of(self.loudest(3000)),
             max_momentary_lufs: lufs_of(self.loudest(400)),
             max_brief_lufs: lufs_of(self.loudest(BRIEF_WINDOW_MS)),
@@ -514,6 +597,11 @@ impl Heard {
             }
         }
     }
+}
+
+/// Integrated loudness as a mean square, after a gain that multiplies the power by `gain`.
+fn integrated(blocks: &[f64], gain: f64) -> f64 {
+    gain * gated(blocks, power_of(ABSOLUTE_GATE_LUFS) / gain)
 }
 
 /// Mean of the blocks above the absolute gate and above the relative gate that follows from
