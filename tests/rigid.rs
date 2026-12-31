@@ -883,14 +883,69 @@ fn the_window_and_the_bodies_separate_impacts() {
     impacts(&[good], 1e9, f64::NAN).unwrap_err();
     impacts(&[good], 1e9, f64::INFINITY).unwrap_err();
     let nan = f32::NAN;
-    let mut bad = [good; 6];
+    let mut bad = [good; 9];
     bad[0].0 = f64::NAN;
     bad[1].1.position.y = nan;
     bad[2].1.normal.y = nan;
     bad[3].1.slip.y = nan;
     bad[4].1.impulse = nan;
     bad[5].1.impulse = 0.0;
+    bad[6].1.friction_impulse.z = nan;
+    bad[7].1.friction_impulse.x = f32::INFINITY;
+    // Finite, but the speed is not.
+    bad[8].1.slip = Vec3::splat(f32::MIN);
+    bad[8].1.normal = Vec3::ONE;
     for (i, contact) in bad.into_iter().enumerate() {
         assert!(impacts(&[good, contact], 1e9, 0.1).is_err(), "{i}");
+    }
+}
+
+#[test]
+fn merged_impulses_are_finite_or_refused() {
+    let contact = |impulse| ContactEvent {
+        bodies: (0, None),
+        position: Vec3::X,
+        normal: Vec3::Y,
+        slip: Vec3::NEG_Y,
+        impulse,
+        friction_impulse: Vec3::ZERO,
+    };
+    let twice = |impulse| [0.1, 0.11].map(|time| (time, contact(impulse)));
+    // The sum of two is beyond an f32. Apart, or half as large, they are fine.
+    impacts(&twice(f32::MAX), 1e9, 0.02).unwrap_err();
+    assert_eq!(impacts(&twice(f32::MAX), 1e9, 0.0).unwrap().len(), 2);
+    let hits = impacts(&twice(f32::MAX / 2.0), 1e9, 0.02).unwrap();
+    assert_eq!((hits.len(), hits[0].blow.impulse), (1, f32::MAX));
+    assert_eq!(hits[0].position, Vec3::X);
+    assert!(ring(&[], &[hits[0].blow], 480).is_ok());
+}
+
+#[test]
+fn contacts_of_one_step_may_come_in_any_order() {
+    let contact = |body, x: f32, impulse| {
+        let event = ContactEvent {
+            bodies: (body, None),
+            position: Vec3::X * x,
+            normal: Vec3::Y,
+            slip: Vec3::NEG_Y,
+            impulse,
+            friction_impulse: Vec3::ZERO,
+        };
+        (0.5, event)
+    };
+    // Rounding makes the mean place of the first three depend on the order of the sum.
+    let contacts = [
+        contact(1, 1e9, 1e9),
+        contact(1, 1.0, 1.0),
+        contact(1, -1e9, 1e9),
+        contact(0, 2.0, 1.0),
+    ];
+    for window in [0.0, 0.02] {
+        let hits = impacts(&contacts, 1e9, window).unwrap();
+        assert!(hits.is_sorted_by_key(|hit| hit.bodies), "{hits:?}");
+        for order in [[3, 2, 1, 0], [1, 0, 2, 3], [0, 2, 3, 1]] {
+            let other = order.map(|i| contacts[i]);
+            assert_eq!(impacts(&other, 1e9, window).unwrap(), hits, "{order:?}");
+        }
     }
 }

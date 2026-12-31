@@ -217,7 +217,7 @@ struct Voice {
     start: i64,
     sound: Vec<f32>,
     gains: [f64; 2],
-    /// Its peak at the listener, for the comparison with other voices.
+    /// The peak of what the mix gets from it, for the comparison with other voices.
     peak: f64,
 }
 
@@ -226,10 +226,11 @@ impl Voice {
         self.start + self.sound.len() as i64
     }
 
-    fn add_to(&self, mix: &mut [[f64; 2]]) -> PlacedSound {
-        let total = mix.len() as i64;
-        let (early, late) = (self.start < 0, self.end() > total);
-        for frame in self.start.max(0)..self.end().min(total) {
+    /// The frames within a mix of `total` frames and their samples, with a ramp at each end of the
+    /// mix that cuts the sound, before the gains.
+    fn within(&self, total: i64) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let (early, late) = self.cuts(total);
+        (self.start.max(0)..self.end().min(total)).map(move |frame| {
             let mut edge = 1.0_f64;
             if early {
                 edge = edge.min(frame as f64 / RAMP);
@@ -237,18 +238,29 @@ impl Voice {
             if late {
                 edge = edge.min((total - 1 - frame) as f64 / RAMP);
             }
-            let sample = f64::from(self.sound[(frame - self.start) as usize]) * edge;
-            for (sum, gain) in mix[frame as usize].iter_mut().zip(self.gains) {
+            let sample = f64::from(self.sound[(frame - self.start) as usize]);
+            (frame as usize, sample * edge)
+        })
+    }
+
+    /// Whether the start and the end of the mix cut the sound.
+    fn cuts(&self, total: i64) -> (bool, bool) {
+        (self.start < 0, self.end() > total)
+    }
+
+    fn add_to(&self, mix: &mut [[f64; 2]]) -> PlacedSound {
+        let total = mix.len() as i64;
+        for (frame, sample) in self.within(total) {
+            for (sum, gain) in mix[frame].iter_mut().zip(self.gains) {
                 *sum += sample * gain;
             }
         }
         PlacedSound {
             frame: self.start + EVENT_FRAME as i64,
             gains: self.gains,
-            status: if early || late {
-                EventStatus::Cut
-            } else {
-                EventStatus::Whole
+            status: match self.cuts(total) {
+                (false, false) => EventStatus::Whole,
+                _ => EventStatus::Cut,
             },
         }
     }
@@ -275,9 +287,9 @@ impl SoundTimeline {
     ///   sample away. The time that sound takes through the air is left out.
     /// - Direction is a matter of the levels of the two channels at constant power. Front and back
     ///   sound the same, and a place closer than [Self::reference_distance] moves to the middle.
-    /// - If more than [Self::max_voices] effects overlap, the one with the lowest peak at the
-    ///   listener is left out from its start, so that no sound breaks off. Of equal ones the later
-    ///   one goes.
+    /// - If more than [Self::max_voices] effects overlap, one is left out from its start, so that
+    ///   no sound breaks off: the one with the lowest peak in the mix, in the louder channel and
+    ///   after the cuts at the ends of the mix. Of equal ones the later one goes.
     /// - The order of the events and the beds does not matter.
     ///
     /// The effects are synthesized in parallel and added in a fixed order, so the samples have the
@@ -340,16 +352,18 @@ impl SoundTimeline {
             });
             let sounds: Vec<_> = sounds.collect::<io::Result<_>>()?;
             for (&event, sound) in batch.iter().zip(sounds) {
-                let peak = sound.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
                 let (near, sides) = heard[event];
                 let gain = gain_of(self.events[event].gain_db) * near;
-                let voice = Voice {
+                let mut voice = Voice {
                     event,
                     start: start(event),
                     sound,
                     gains: sides.map(|side| gain * side),
-                    peak: f64::from(peak) * gain,
+                    peak: 0.0,
                 };
+                let samples = voice.within(total as i64);
+                let peak = samples.fold(0.0_f64, |peak, (_, s)| peak.max(s.abs()));
+                voice.peak = peak * voice.gains[0].max(voice.gains[1]);
                 if voice.end() <= 0 {
                     continue;
                 }

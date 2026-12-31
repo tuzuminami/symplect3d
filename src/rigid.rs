@@ -803,17 +803,18 @@ impl Impact {
     }
 }
 
-/// Sums up contacts into collisions, in the order of their first contacts.
+/// Sums up contacts into collisions, in the order of their first contacts and then of the bodies.
 ///
-/// `contacts` are the events of [RigidWorld::step] with the times of their steps in s, in any
-/// order. A box that lands flat touches the ground with four corners and often again in the next
-/// steps, which is one sound. All contacts of the same two bodies in less than `window` s from
-/// the first one are therefore one collision, for which 0.02 is a good start. The next contact
+/// `contacts` are the events of [RigidWorld::step] with the times of their steps in s. Their order
+/// does not matter. A box that lands flat touches the ground with four corners and often again in
+/// the next steps, which is one sound. All contacts of the same two bodies in less than `window` s
+/// from the first one are therefore one collision, for which 0.02 is a good start. The next contact
 /// after that starts another one. Contacts without a [ContactEvent::blow] at this `stiffness`,
 /// such as those of resting and rolling bodies, are left out.
 ///
 /// Returns an error if a time, the stiffness or the window is not finite, if the stiffness is not
-/// above 0, if the window is negative or if a contact is not finite or has no impulse above 0.
+/// above 0, if the window is negative, if a contact or its speed is not finite or has no impulse
+/// above 0, or if the impulses of a collision add up to more than an `f32` holds.
 ///
 /// ```
 /// use symplect3d::audio::{ImpactMaterial, Listener, SoundTimeline};
@@ -852,10 +853,11 @@ pub fn impacts(
     let finite = |(time, c): &(f64, ContactEvent)| {
         time.is_finite()
             && c.position.is_finite()
-            && c.normal.is_finite()
-            && c.slip.is_finite()
+            // The speed. It is not finite if any part of the two is not, or if they are too large.
+            && c.slip.dot(c.normal).is_finite()
             && c.impulse.is_finite()
             && c.impulse > 0.0
+            && c.friction_impulse.is_finite()
     };
     if !contacts.iter().all(finite) {
         return Err("contacts must be finite and have an impulse above 0");
@@ -864,7 +866,15 @@ pub fn impacts(
         .iter()
         .filter_map(|(time, contact)| Some((contact, contact.blow(*time, stiffness)?)))
         .collect();
-    blows.sort_by(|(_, a), (_, b)| a.time.total_cmp(&b.time));
+    // The contacts of one step in an order that depends on nothing but their values.
+    let key = |c: &ContactEvent| {
+        let vectors = [c.position, c.normal, c.slip].map(|v| v.to_array().map(f32::to_bits));
+        (c.bodies, c.impulse.to_bits(), vectors)
+    };
+    blows.sort_by(|(c, a), (d, b)| {
+        let times = a.time.total_cmp(&b.time);
+        times.then_with(|| key(c).cmp(&key(d)))
+    });
 
     // Each with the sum of its impulses and that of the places times the impulses.
     let mut found: Vec<(Impact, f64, DVec3)> = Vec::new();
@@ -893,14 +903,15 @@ pub fn impacts(
             }
         }
     }
-    Ok(found
-        .into_iter()
-        .map(|(mut impact, sum, places)| {
-            impact.blow.impulse = sum as f32;
-            impact.position = (places / sum).as_vec3();
-            impact
-        })
-        .collect())
+    let merge = |(mut impact, sum, places): (Impact, f64, DVec3)| {
+        impact.blow.impulse = sum as f32;
+        impact.position = (places / sum).as_vec3();
+        let finite = impact.blow.impulse.is_finite();
+        finite
+            .then_some(impact)
+            .ok_or("the impulses of a collision add up to more than an f32 holds")
+    };
+    found.into_iter().map(merge).collect()
 }
 
 /// Bodies on a ground, stepped together.

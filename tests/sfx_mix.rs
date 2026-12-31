@@ -410,6 +410,59 @@ fn the_quietest_voices_over_the_limit_are_left_out_whole() {
 }
 
 #[test]
+fn the_limit_compares_what_is_heard_in_the_mix() {
+    let at = |frame: i32, sound| SoundEvent::new(f64::from(frame) / RATE, sound);
+    let limited = |events: &[SoundEvent]| {
+        let mut timeline = timeline(1.0, events.iter().copied());
+        timeline.max_voices = 1;
+        mix(&timeline)
+    };
+    let peak = |event| {
+        let alone = limited(&[event]).samples;
+        alone
+            .iter()
+            .flatten()
+            .fold(0.0_f32, |max, s| max.max(s.abs()))
+    };
+
+    // The end of the mix silences a louder copy that starts at the last frame.
+    let stone = ambience("impact_stone");
+    let events = [at(47_520, stone), at(47_999, stone).with_gain(6.0)];
+    let mixed = limited(&events);
+    assert_eq!(mixed.events[0].status, EventStatus::Cut);
+    assert_eq!(mixed.events[1].status, EventStatus::OverLimit);
+    assert!(bits(&mixed.samples) == bits(&limited(&events[..1]).samples));
+    let heard = mixed.samples.iter().filter(|s| **s != [0.0; 2]).count();
+    assert!(heard > 400, "{heard}");
+
+    // The peak of each sound alone in the mix decides, with its cut, its ramp and its side.
+    let metal = blow(ImpactMaterial::Metal, 0.9, 1);
+    let soft = blow(ImpactMaterial::Metal, 0.4, 1);
+    for [quiet, loud] in [
+        // The loud start of the first one is before the mix.
+        [at(-9_600, metal), at(0, soft)],
+        // Both start before it, and the ramp takes most of one.
+        [at(-10, stone), at(-2_400, metal)],
+        // The ramp at the end takes most of the later one.
+        [at(47_900, metal), at(47_000, soft)],
+        // The same distance ahead and to the side.
+        [
+            at(100, soft).at(Vec3::NEG_Z * 2.0),
+            at(100, soft).at(Vec3::X * 2.0),
+        ],
+    ] {
+        assert!(peak(quiet) < 0.9 * peak(loud), "{quiet:?} {loud:?}");
+        for events in [[quiet, loud], [loud, quiet]] {
+            let mixed = limited(&events);
+            for (event, placed) in events.iter().zip(&mixed.events) {
+                let left_out = placed.status == EventStatus::OverLimit;
+                assert_eq!(left_out, *event == quiet, "{event:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_bed_is_the_file_of_its_ambience_for_the_whole_mix() {
     let seconds = 1.3;
     let path = scratch("bed.wav");
@@ -696,7 +749,7 @@ fn the_mix_has_the_same_bits_for_any_number_of_threads() {
         for sample in mixed.unwrap().samples.iter().flatten() {
             hash.update(&sample.to_bits().to_le_bytes());
         }
-        assert_eq!(hash.finalize(), 838_524_962, "{threads} threads");
+        assert_eq!(hash.finalize(), 3_704_061_202, "{threads} threads");
     };
     std::thread::scope(|scope| {
         for threads in [1, 2, 4, 8] {
