@@ -18,6 +18,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - `symplect3d sfx list`, `sfx inspect <id>` and `sfx render <id>` offer the 11 sound effects and the four ambiences of `audio` with their uses, tags, settings and measured values: length, onset, peak, end of the decay, loudness, true peak and spectrum. `sfx render` writes a WAV. The values are measured from the samples of that file each time and are not stored. With `--json` each command prints one document with a `schema_version`, described by `docs/sound-catalog.schema.json`. Wrong arguments exit with status 2. The `audio` command does not change.
 - Library: `audio::SoundEntry` for the catalog, `audio::Sound` with `with_setting`, `measure` and `save_wav`, and `audio::measure_catalog`, `audio::SoundReport` and `audio::sound_catalog_json` for the JSON. The bytes are the same on every platform and at any number of threads.
 
+### Added: skeletons and garments that follow a body
+
+- `skinning::Skeleton` poses a tree of bones, and `Skeleton::deform` moves vertices and normals with them by linear blend skinning. `SkinWeights::normalize` checks the weights and limits the bones per vertex. The bits are the same on every platform and at any thread count. (#168)
+- `SkinWeights::transfer` gives a garment the weights of the body beneath it. It copies them where the body is close and faces the same way, and fills in the rest smoothly. `TransferredWeights::matched` tells which vertices were copied. `bvh::TriangleBvh::closest_point` finds the nearest point of a mesh. Both meshes have to overlap in the same bind pose, and the vertices of seams have to be merged. (#169)
+- `cloth::SkinnedClothWorld` moves a body and its garments as layered cloth from one pose to the next. `SkinFollow` fixes a vertex to the skeleton, pulls it there or leaves it free, and `LayeredClothWorld::pull` offers the same pull without a skeleton. A `PinTarget` may now also name a pulled vertex. (#170)
+- `examples/dressed_mannequin.rs` dresses a procedural mannequin and compares copied weights, transferred weights and cloth with raised arms and with the legs apart.
+
 ## [0.5.0] - 2026-12-31
 
 The default output of the CPU has the same bytes as in v0.4.0. New behavior comes from new commands, options and library APIs. The GPU preview needs the cargo feature `wgpu`, which is off by default. The default build gains no dependency. No built-in scene uses the new snow, sea water, wet stone, gait or surface blocks.

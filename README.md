@@ -106,6 +106,7 @@ Run these in a clone of the repository ([how to get one](#draw-your-first-pictur
 | Watch a water balloon burst | `cargo run --release --example water_balloon -- --scene burst 960 540 4 out/balloon` |
 | See a slug and the trail it leaves | `cargo run --release --example garden_slug -- 1 960 540 4 out/slug` |
 | Try a lens with depth of field, bloom and HDR files | `cargo run --release --example lens_and_light` |
+| See clothes follow a skeleton | `cargo run --release --example dressed_mannequin` |
 | Learn how long a render takes on your computer | `cargo run --release -- benchmark` |
 
 ## One calculation, two pictures
@@ -245,6 +246,16 @@ The command draws the frame with the strongest outflow and also writes the knock
 
 ```bash
 cargo run --release --example shishi_odoshi -- 20 1280 720 4 out/shishi_odoshi
+```
+
+### Clothes on a mannequin
+
+<p><img src="docs/images/examples/dressed-mannequin.jpg" width="100%" alt="Two rows of three mannequins in a jacket and a skirt, with their arms raised above and their legs apart below. On the left the jacket stretches into webs under the arms and the skirt bends at sharp edges. In the middle both are smooth. On the right the cloth hangs in folds."></p>
+
+On the left, every point of the clothes copies the weights of the nearest point of the body, and webs form under the arms. In the middle the weights spread smoothly, and on the right the clothes also move as cloth.
+
+```bash
+cargo run --release --example dressed_mannequin -- 1280 480 4 out/dressed_mannequin
 ```
 
 ## The ideas behind the pictures
@@ -390,7 +401,7 @@ Waves on rocks, one frame in Beauty and Clay. A work by the owner, made with Gro
 - **Other people's models.** It does not load 3D model or scene files such as glTF, OBJ or USD, or photo textures. Shapes are written in Rust. Light can come from outside: in your own scenes, `envmap::EnvMap` reads an HDRI environment map from a Radiance `.hdr` or OpenEXR file.
 - **Final pictures from a GPU.** The processor draws the final pictures, with the same bytes everywhere. An optional build can draw quick previews of the two built-in scenes on a GPU. They are close to the final pictures but not the same bytes, and this has been tested on one Mac only. Your own scenes are drawn by the processor.
 
-Refraction in water, the sea, clouds and smoke, air flow, rocks, meshes of triangles, cloth, threads and ropes, leaves, skin, soap films, lather, drops, water balloons, whitewater on rocks, a slug and the bamboo fountain are parts for your own scenes, and each has an example program. A path tracer, environment maps, a new material model, adaptive sampling, a denoiser and layered cloth are parts of the library without an example of their own. The two built-in scenes use none of these.
+Refraction in water, the sea, clouds and smoke, air flow, rocks, meshes of triangles, cloth, clothes on a skeleton, threads and ropes, leaves, skin, soap films, lather, drops, water balloons, whitewater on rocks, a slug and the bamboo fountain are parts for your own scenes, and each has an example program. A path tracer, environment maps, a new material model, adaptive sampling and a denoiser are parts of the library without an example of their own. The two built-in scenes use none of these.
 
 ## Credits
 
