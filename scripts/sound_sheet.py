@@ -31,7 +31,7 @@ WIDTH, LEFT, RIGHT = 1600, 96, 28
 PLOT = WIDTH - LEFT - RIGHT
 MAX_SECONDS = 600
 MAX_EVENTS = 100_000
-STATUSES = {"whole", "cut", "outside", "over_limit"}
+STATUSES = "whole", "cut", "outside", "over_limit"
 WINDOW = 2048
 LOW_HZ, HIGH_HZ, RANGE_DB = 50.0, 20_000.0, 80.0
 BEFORE_S, AFTER_S = 0.010, 0.040
@@ -59,11 +59,11 @@ def read_wav(path):
     return samples.reshape(frames, channels), rate
 
 
-def number(value, what, low=-math.inf, high=math.inf):
+def number(value, what, low, high):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{what} must be a number")
-    if not (math.isfinite(value) and low <= value <= high):
-        raise ValueError(f"{what} is out of range: {value}")
+    if not low <= value <= high:  # NaN fails too, and integers of any size can be compared.
+        raise ValueError(f"{what} is out of range, expected {low:g} to {high:g}")
     return value
 
 
@@ -71,7 +71,7 @@ def read_events(path, frames, rate):
     """The events, after checking that they belong to a file of this length."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+    except (ValueError, RecursionError) as error:
         raise ValueError(f"invalid JSON file {path}: {error}") from error
     if not isinstance(data, dict) or data.get("schema_version") != 1:
         raise ValueError(f"expected an object with schema_version 1: {path}")
@@ -85,21 +85,23 @@ def read_events(path, frames, rate):
         if not isinstance(event, dict):
             raise ValueError(f"{what} must be an object")
         time = number(event.get("time_s"), f"{what}: time_s", -1e6, 1e6)
-        frame = number(event.get("audio_frame"), f"{what}: audio_frame")
+        frame = number(event.get("audio_frame"), f"{what}: audio_frame", -1e12, 1e12)
         number(event.get("strength"), f"{what}: strength", 0, 1)
         number(event.get("size"), f"{what}: size", 0.25, 4)
         gains = event.get("gains")
         if not isinstance(gains, list) or len(gains) != 2:
             raise ValueError(f"{what}: gains must be two numbers")
         for gain in gains:
-            number(gain, f"{what}: gains", 0)
+            number(gain, f"{what}: gains", 0, 1e12)
         if not isinstance(event.get("sound"), str) or event.get("status") not in STATUSES:
             raise ValueError(f"{what} needs a sound and a known status")
         # Half a sample, and a little for the rounding of the decimal numbers.
         if not isinstance(frame, int) or abs(frame - time * rate) > 0.5 + 1e-6 * rate:
             raise ValueError(f"{what}: audio_frame {frame} is not the one closest to {time} s")
-        if event["status"] == "whole" and not 0 <= frame < frames:
-            raise ValueError(f"{what} is whole but lies outside of the sound")
+        # A sound that is cut or left out can start before the mix, but not after it.
+        inside, status = 0 <= frame < frames, event["status"]
+        if {"whole": not inside, "outside": inside}.get(status, frame >= frames):
+            raise ValueError(f"{what} is {status}, which does not fit audio_frame {frame} of {frames}")
     return events
 
 
@@ -114,10 +116,10 @@ def loudest(events, count, rate):
     chosen = []
     level = lambda e: e["strength"] * math.sqrt(e["size"]) * max(e["gains"])
     for event in sorted(events, key=level, reverse=True):
-        if all(abs(event["audio_frame"] - c["audio_frame"]) >= 0.1 * rate for c in chosen):
-            chosen.append(event)
         if len(chosen) == count:
             break
+        if all(abs(event["audio_frame"] - c["audio_frame"]) >= 0.1 * rate for c in chosen):
+            chosen.append(event)
     return sorted(chosen, key=lambda e: e["audio_frame"])
 
 
@@ -269,6 +271,10 @@ def main(argv=None):
         events = read_events(args.events, len(samples), rate)
         image = draw(samples, rate, events, args.wav.name, args.zoom)
         args.out.parent.mkdir(parents=True, exist_ok=True)
+        # The file system tells whether links or spellings lead to an input.
+        for source in (args.wav, args.events):
+            if args.out.exists() and args.out.samefile(source):
+                raise ValueError(f"the output {args.out} is the input {source}")
         args.out.write_bytes(cv2.imencode(".png", image)[1].tobytes())
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)

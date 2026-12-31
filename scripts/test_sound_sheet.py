@@ -112,12 +112,50 @@ class SoundSheetTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("1 of 4 events", out)
 
+    def test_zoom_sets_the_number_of_panels(self):
+        # So many panels would not fit side by side.
+        events = [event(0.125 * i) for i in range(50)]
+        self.save(np.full((7 * RATE, 2), 0.1), events)
+        heights, lines = [], []
+        for count in (0, 1, 6):
+            self.assertEqual(len(sheet.loudest(events, count, RATE)), count)
+            status, _, err = self.cli("--zoom", str(count))
+            self.assertEqual((status, err), (0, ""))
+            image = cv2.imread(str(self.out))
+            heights.append(image.shape[0])
+            # The lines to the panels start above the strengths.
+            lines.append(int((image[81] == sheet.HAIRLINE).all(axis=1).sum()))
+        self.assertLess(heights[0], heights[1])
+        self.assertEqual(heights[1], heights[2])
+        self.assertEqual(lines, [0, 1, 6])
+
+    def test_output_that_is_an_input_is_refused(self):
+        self.save(np.full((RATE, 2), 0.1), [event(0.5)])
+        links = {"symbolic": lambda source: self.out.symlink_to(source),
+                 "hard": lambda source: self.out.hardlink_to(source)}
+        for source in (self.wav, self.json):
+            before = source.read_bytes()
+            for kind, link in links.items():
+                with self.subTest(source=source.name, kind=kind):
+                    link(source)
+                    status, _, err = self.cli()
+                    self.assertEqual(source.read_bytes(), before)
+                    self.assertEqual(status, 2)
+                    self.assertIn("is the input", err)
+                    self.out.unlink()
+        # The same file by its own name.
+        self.wav = self.wav.rename(self.out)
+        before = self.wav.read_bytes()
+        status, _, err = self.cli()
+        self.assertEqual(self.wav.read_bytes(), before)
+        self.assertEqual(status, 2)
+        self.assertIn("is the input", err)
+
     def test_silence_mono_and_no_events_can_be_drawn(self):
         for samples, events in ((np.zeros((RATE, 1)), []), (np.zeros((3, 2)), [event(0.0)])):
             self.save(samples, events)
             self.assertEqual(self.cli()[0], 0)
             self.assertEqual(cv2.imread(str(self.out)).shape[1], sheet.WIDTH)
-            self.assertEqual(self.cli("--zoom", "0")[0], 0)
 
     def test_same_input_gives_the_same_picture(self):
         self.save(np.full((RATE, 2), 0.1), [event(0.5)])
@@ -133,7 +171,18 @@ class SoundSheetTests(unittest.TestCase):
         for bad, message in (
             (late, "not the one closest"),
             (event(0.5, audio_frame=24_000.0), "not the one closest"),
-            (event(1.5), "outside of the sound"),
+            (event(1.5), "is whole"),
+            (event(-0.1), "is whole"),
+            (event(0.5, status="outside"), "is outside"),
+            (event(0.0, status="outside"), "is outside"),
+            (event(1.0, status="cut"), "is cut"),
+            (event(1.0, status="over_limit"), "is over_limit"),
+            (event(0.5, time_s=10**400), "out of range"),
+            (event(0.5, audio_frame=10**400), "out of range"),
+            (event(0.5, gains=[10**400, 0]), "out of range"),
+            (event(0.5, gains=[float("inf"), 0]), "out of range"),
+            (event(0.5, status=["whole"]), "known status"),
+            (event(0.5, status={}), "known status"),
             (event(0.5, time_s="0.5"), "must be a number"),
             (event(0.5, strength=1.5), "out of range"),
             (event(0.5, size=0), "out of range"),
@@ -151,6 +200,9 @@ class SoundSheetTests(unittest.TestCase):
         self.reject("another length")
         self.json.write_text("{")
         self.reject("invalid JSON")
+        # Newer versions of Python refuse to read so many digits.
+        self.json.write_text('{"schema_version": ' + "9" * 5000 + "}")
+        self.reject("events.json")
 
     def test_broken_sounds_are_refused(self):
         self.save(np.zeros((100, 2)), [])

@@ -57,7 +57,7 @@
 | `cargo test --locked --features adult-motion` | **1086 passed, 0 failed**，11 ignored |
 | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1118 passed, 0 failed**，11 ignored · 包含在 Apple M3 Pro 上通过 Metal 运行的 `tests/gpu.rs` 中 13 项和 `tests/gpu_render.rs` 中 6 项测试 |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy 在 `--features wgpu`、`--features adult-motion`、`--all-features` 下同样通过，rustdoc 在 `--features wgpu` 和 `--all-features` 下同样通过 |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` 同样通过 |
 | 风声 · `sunset_pole_clouds` · 3.00 秒 | `9.7 ms`（9 次的中位数） · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | 风声 · `snow_shore_macro` · 3.00 秒 | `7.9 ms`（9 次的中位数） · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |
@@ -422,11 +422,11 @@ ffmpeg -n -framerate 30 -i ./out/falling_stones/beauty_%04d.png -i ./out/falling
 
 六块石头落到石灰岩铺成的斜坡上，滚下来并互相碰撞。每个声音的时刻和位置都来自模拟中的接触：`rigid::impacts` 在 8 秒内找到 83 次碰撞，`Impact::sound` 把每次碰撞变成敲击石头的声音，`audio::SoundTimeline` 再把它们叠加在轻柔的海浪声上，混合成在相机位置听到的声音。碰撞速度决定强度，石头的长度决定大小（`size`），因此石头越大，声音越低。本例中只有碰撞会发声，只滚动而不弹跳的石头没有声音。
 
-参数依次是输出目录、宽、高、每像素采样数和渲染帧的间隔。间隔为 0 时只写出声音和事件列表，编译后不到一秒即可完成；否则还会以 30 fps 的 PNG 序列写出 Beauty 和 Clay。`mix.wav` 为 48 kHz、24 位、−28 LUFS。`events.json` 带有 `schema_version`，为每个事件记录时刻、音频帧、视频帧、声音及其强度、大小和种子、相撞的物体、速度、位置、左右声道的增益和状态。无论使用多少线程，这些文件都逐字节相同。
+参数依次是输出目录、宽、高、每像素采样数和渲染帧的间隔。间隔为 0 时只写出声音和事件列表，编译后不到一秒即可完成；否则还会以 30 fps 的 PNG 序列写出 Beauty 和 Clay。`mix.wav` 为 48 kHz、24 位、−28 LUFS。`events.json` 带有 `schema_version`，为每个事件记录时刻、音频帧、视频帧、声音及其强度、大小和种子、相撞的物体、速度、位置、左右声道的增益和状态。无论使用多少线程，这些文件都逐字节相同。再次运行会替换上一次的文件，但如果输出路径是链接，程序会拒绝写入并报错退出。
 
 <p><img src="images/examples/falling-stones-sound.webp" width="100%" alt="混音的检查图。从上到下依次是 83 个事件的强度、左右声道的波形、频谱图，以及声音最响的四个事件的放大图。每条事件线都与声音的起点重合。"></p>
 
-`scripts/sound_sheet.py` 根据 WAV 和事件列表绘制这张图，便于用眼睛检查声音与事件的时刻是否一致。下方的小图放大了声音最响的几个事件，范围从事件前 10 ms 到事件后 40 ms。只要提供相同格式的列表，也可以用于您自己场景的 WAV。如果列表与文件不符，工具会报错退出。图中能看出声音何时开始，但看不出实际听感。这些声音由模型合成，没有根据任何录音进行拟合，这个混音也尚未经过人耳评判。
+`scripts/sound_sheet.py` 根据 WAV 和事件列表绘制这张图，便于用眼睛检查声音与事件的时刻是否一致。下方的小图放大了声音最响的几个事件，范围从事件前 10 ms 到事件后 40 ms。只要提供相同格式的列表，也可以用于您自己场景的 WAV。如果列表与文件不符，或者输出就是两个输入文件之一，工具会报错退出。图中能看出声音何时开始，但看不出实际听感。这些声音由模型合成，没有根据任何录音进行拟合，这个混音也尚未经过人耳评判。
 
 ### 让泡沫沿墙滑落
 

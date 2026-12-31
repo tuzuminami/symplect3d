@@ -57,7 +57,7 @@
 | `cargo test --locked --features adult-motion` | **1086 passed, 0 failed**、11 ignored |
 | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1118 passed, 0 failed**、11 ignored · Apple M3 Pro（Metal）で実行する `tests/gpu.rs` の 13 件と `tests/gpu_render.rs` の 6 件を含む |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy は `--features wgpu`、`--features adult-motion`、`--all-features` でも、rustdoc は `--features wgpu` と `--all-features` でも同じ |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` も同じ |
 | 風の音 · `sunset_pole_clouds` · 3.00 秒 | `9.7 ms`（9 回の中央値） · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | 風の音 · `snow_shore_macro` · 3.00 秒 | `7.9 ms`（9 回の中央値） · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |
@@ -422,11 +422,11 @@ ffmpeg -n -framerate 30 -i ./out/falling_stones/beauty_%04d.png -i ./out/falling
 
 6 個の石が石灰岩の舗装の坂に落ち、転がり、互いにぶつかります。音の位置と時刻は、すべてシミュレーションの接触から決まります。`rigid::impacts` が 8 秒間に 83 回の衝突を見つけ、`Impact::sound` がそれぞれを石の打撃音に変え、`audio::SoundTimeline` が静かな波の音に重ねて、カメラの位置で聞こえる音にミックスします。衝突の速さが音の強さを、石の長さが音の大きさ（`size`）を決めるため、大きな石ほど低く鳴ります。この例で音が出るのは衝突だけで、弾まずに転がる石は音を立てません。
 
-引数は出力先、幅、高さ、画素あたりのサンプル数、描画するフレームの間隔です。間隔を 0 にすると音と一覧だけを書き出し、ビルド後は 1 秒もかかりません。それ以外では、Beauty と Clay も 30 fps の連番 PNG で書き出します。`mix.wav` は 48 kHz、24 ビット、−28 LUFS です。`events.json` は `schema_version` を持ち、出来事ごとに時刻、音声のフレーム、映像のフレーム、音の種類と強さ・大きさ・シード、ぶつかった物体、速さ、位置、左右のゲイン、状態を記録します。これらのファイルは、どのスレッド数でもバイト単位で一致します。
+引数は出力先、幅、高さ、画素あたりのサンプル数、描画するフレームの間隔です。間隔を 0 にすると音と一覧だけを書き出し、ビルド後は 1 秒もかかりません。それ以外では、Beauty と Clay も 30 fps の連番 PNG で書き出します。`mix.wav` は 48 kHz、24 ビット、−28 LUFS です。`events.json` は `schema_version` を持ち、出来事ごとに時刻、音声のフレーム、映像のフレーム、音の種類と強さ・大きさ・シード、ぶつかった物体、速さ、位置、左右のゲイン、状態を記録します。これらのファイルは、どのスレッド数でもバイト単位で一致します。もう一度実行すると前回のファイルを置き換えますが、書き出し先がリンクの場合は書き込まずにエラーで終了します。
 
 <p><img src="images/examples/falling-stones-sound.webp" width="100%" alt="ミックスの確認図。上から順に、83 件の出来事の強さ、左右のチャンネルの波形、スペクトログラム、特に大きく鳴る 4 件の拡大図。どの出来事の線も、音の立ち上がりと重なっている。"></p>
 
-`scripts/sound_sheet.py` は、WAV と一覧からこの図を描き、音と出来事の時刻が合っているかを目で確かめられるようにします。下段は、特に大きく鳴る出来事を、その時刻の 10 ms 前から 40 ms 後まで拡大したものです。同じ形式の一覧を用意すれば、ご自身のシーンの WAV にも使えます。一覧がファイルと合わない場合はエラーで終了します。図から分かるのは音が始まる時刻で、聞こえ方ではありません。音はモデルによる合成で、録音に合わせた調整はしていません。このミックスを人の耳で確認する作業は、まだ行っていません。
+`scripts/sound_sheet.py` は、WAV と一覧からこの図を描き、音と出来事の時刻が合っているかを目で確かめられるようにします。下段は、特に大きく鳴る出来事を、その時刻の 10 ms 前から 40 ms 後まで拡大したものです。同じ形式の一覧を用意すれば、ご自身のシーンの WAV にも使えます。一覧がファイルと合わない場合や、出力先が入力ファイルのどちらかと同じ場合は、エラーで終了します。図から分かるのは音が始まる時刻で、聞こえ方ではありません。音はモデルによる合成で、録音に合わせた調整はしていません。このミックスを人の耳で確認する作業は、まだ行っていません。
 
 ### 泡を壁に滑らせる
 

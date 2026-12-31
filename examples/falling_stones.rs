@@ -15,7 +15,7 @@
 use std::f32::consts::{PI, TAU};
 use std::fmt::Write as _;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use symplect3d::audio::{
@@ -532,8 +532,37 @@ fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
     })
 }
 
+fn picture(dir: &Path, pass: &str, frame: u32) -> PathBuf {
+    dir.join(format!("{pass}_{frame:04}.png"))
+}
+
+/// Refuses outputs that are symbolic links, Unix hard links or no files. Writing to one of
+/// them could replace another output, or a file outside of the directory.
+fn refuse_links<'a>(outputs: impl IntoIterator<Item = &'a PathBuf>) -> io::Result<()> {
+    for path in outputs {
+        let found = match std::fs::symlink_metadata(path) {
+            Ok(found) => found,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        #[cfg(unix)]
+        let shared = std::os::unix::fs::MetadataExt::nlink(&found) > 1;
+        // The standard library cannot tell here. A write replaces the name, not the contents.
+        #[cfg(not(unix))]
+        let shared = false;
+        if !found.is_file() || shared {
+            let message = format!("the output {} is a link or no file", path.display());
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, message));
+        }
+    }
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    run(&std::env::args().skip(1).collect::<Vec<_>>())
+}
+
+fn run(args: &[String]) -> io::Result<()> {
     let number = |i: usize, default: u32| match args.get(i) {
         Some(a) => a.parse().map_err(io::Error::other),
         None => Ok(default),
@@ -542,7 +571,16 @@ fn main() -> io::Result<()> {
     let (width, height) = (number(1, 640)?, number(2, 360)?);
     let samples = number(3, 4)?;
     let every = number(4, 1)?;
+    let frames: Vec<u32> = match every {
+        0 => Vec::new(),
+        _ => (0..FRAMES).step_by(every as usize).collect(),
+    };
     std::fs::create_dir_all(&dir)?;
+    let (wav_path, json_path) = (dir.join("mix.wav"), dir.join("events.json"));
+    refuse_links([&wav_path, &json_path])?;
+    for &frame in &frames {
+        refuse_links(&["beauty", "clay"].map(|pass| picture(&dir, pass, frame)))?;
+    }
 
     let start = Instant::now();
     let film = Film::simulate()?;
@@ -557,10 +595,9 @@ fn main() -> io::Result<()> {
         lufs: -28.0,
         max_true_peak_dbtp: -1.0,
     };
-    let path = dir.join("mix.wav");
-    let wav = save_wav_at_loudness(&mix.samples, target, &path)?;
+    let wav = save_wav_at_loudness(&mix.samples, target, &wav_path)?;
     let json = events_json(&collisions, &timeline, &mix, wav.gain_db, &wav.loudness);
-    std::fs::write(dir.join("events.json"), &json)?;
+    std::fs::write(&json_path, &json)?;
     println!(
         "{} collisions, state {:016x}, simulated in {simulated:.2} s",
         collisions.len(),
@@ -569,7 +606,7 @@ fn main() -> io::Result<()> {
     println!(
         "mix.wav {:016x}, events.json {:016x}, gain {:.2} dB, {:.2} LUFS, {:.2} dBTP, peak \
          limited {}, mixed in {:.2} s",
-        fnv(std::fs::read(&path)?),
+        fnv(std::fs::read(&wav_path)?),
         fnv(json.bytes()),
         wav.gain_db,
         wav.loudness.integrated_lufs.unwrap_or(f64::NEG_INFINITY),
@@ -583,7 +620,7 @@ fn main() -> io::Result<()> {
 
     let (start, mut geometry, mut failed) = (Instant::now(), Vec::new(), 0);
     let mut drawn = 0;
-    for frame in (0..FRAMES).step_by(every as usize) {
+    for frame in frames {
         let cfg = RenderConfig {
             width,
             height,
@@ -592,10 +629,8 @@ fn main() -> io::Result<()> {
             samples,
         };
         let out = try_render_dual(&View(&film), &CpuRayonBackend, cfg)?;
-        out.beauty
-            .save_png(dir.join(format!("beauty_{frame:04}.png")))?;
-        out.clay
-            .save_png(dir.join(format!("clay_{frame:04}.png")))?;
+        out.beauty.save_png(picture(&dir, "beauty", frame))?;
+        out.clay.save_png(picture(&dir, "clay", frame))?;
         geometry.extend(out.geometry_hash.to_le_bytes());
         let report = QaReport::evaluate("falling_stones", frame, &out);
         if !report.pass {
@@ -750,6 +785,74 @@ mod tests {
             assert_eq!(fields["status"], "\"whole\"");
             assert_eq!(fields.len(), 12);
         }
+    }
+
+    /// Every case has a file that a write through the link would replace.
+    #[cfg(unix)]
+    #[test]
+    fn outputs_that_are_links_are_refused_before_anything_is_written() {
+        use std::fs;
+        type Link = fn(&Path, &Path) -> io::Result<()>;
+        let links: [Link; 2] = [
+            |a, b| std::os::unix::fs::symlink(a, b),
+            |a, b| fs::hard_link(a, b),
+        ];
+        let root = std::env::temp_dir().join(format!("symplect3d-stones-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let cases = [
+            ("mix.wav", "events.json", "0"),
+            ("events.json", "mix.wav", "0"),
+            ("mix.wav", "beauty_0000.png", "300"),
+            ("events.json", "clay_0000.png", "300"),
+            ("../kept", "events.json", "0"),
+        ];
+        for (i, (target, name, every)) in cases.into_iter().enumerate() {
+            for (j, link) in links.iter().enumerate() {
+                let dir = root.join(format!("{i}-{j}"));
+                fs::create_dir(&dir).unwrap();
+                fs::write(dir.join(target), "kept").unwrap();
+                // A hard link needs the path from here, a symbolic one takes it too.
+                link(&dir.join(target), &dir.join(name)).unwrap();
+                let entries = || fs::read_dir(&dir).unwrap().count();
+                let before = entries();
+                let args = [dir.to_str().unwrap(), "8", "8", "1", every].map(String::from);
+                let error = run(&args).unwrap_err();
+                assert_eq!(
+                    error.kind(),
+                    io::ErrorKind::AlreadyExists,
+                    "{target} {name}"
+                );
+                assert!(error.to_string().contains("is a link"), "{error}");
+                assert_eq!(fs::read(dir.join(target)).unwrap(), b"kept");
+                assert_eq!(entries(), before);
+            }
+        }
+        // The list would replace the mix that the same run has written before.
+        let dir = root.join("dangling");
+        fs::create_dir(&dir).unwrap();
+        std::os::unix::fs::symlink("mix.wav", dir.join("events.json")).unwrap();
+        let args = [dir.to_str().unwrap(), "8", "8", "1", "0"].map(String::from);
+        assert!(run(&args).is_err());
+        assert!(!dir.join("mix.wav").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_second_run_replaces_the_files_of_the_first() {
+        let name = format!("symplect3d-stones-again-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        let outputs = ["mix.wav", "events.json", "beauty_0000.png", "clay_0000.png"];
+        for name in outputs {
+            std::fs::write(dir.join(name), "old").unwrap();
+        }
+        let args = [dir.to_str().unwrap(), "8", "8", "1", "300"].map(String::from);
+        run(&args).unwrap();
+        for name in outputs {
+            assert!(std::fs::read(dir.join(name)).unwrap().len() > 3, "{name}");
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), outputs.len());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The bits of the motion, the mix and the list are the same on every platform and at any
