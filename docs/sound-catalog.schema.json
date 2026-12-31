@@ -1,0 +1,458 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sounds of symplect3d",
+  "description": "The output of `symplect3d sfx list --json` (type sound_catalog) and of `symplect3d sfx inspect` and `render` with --json (type sound). Later releases may add fields to a schema version, so readers should ignore unknown ones.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "type",
+    "sample_rate_hz",
+    "brief_window_ms"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "type": {
+      "enum": [
+        "sound_catalog",
+        "sound"
+      ]
+    },
+    "sample_rate_hz": {
+      "const": 48000
+    },
+    "brief_window_ms": {
+      "description": "Length of the window of max_brief_lufs.",
+      "const": 100
+    },
+    "sounds": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/sound"
+      }
+    },
+    "sound": {
+      "$ref": "#/$defs/sound"
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "sounds"
+      ],
+      "properties": {
+        "type": {
+          "const": "sound_catalog"
+        }
+      }
+    },
+    {
+      "required": [
+        "sound"
+      ],
+      "properties": {
+        "type": {
+          "const": "sound"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "sound": {
+      "description": "A sound, the words for choosing it and its measurements.",
+      "type": "object",
+      "required": [
+        "id",
+        "category",
+        "summary",
+        "good_for",
+        "avoid",
+        "tags",
+        "parameters",
+        "sync_point",
+        "layers",
+        "settings",
+        "measured"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "category": {
+          "enum": [
+            "impact",
+            "footstep",
+            "water",
+            "cloth",
+            "ambience"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "good_for": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "description": "Moments that the sound was made for."
+        },
+        "avoid": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "description": "Moments that another sound or setting suits better."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "parameters": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/parameter"
+          }
+        },
+        "sync_point": {
+          "description": "What happens at sync_s. null for an ambience.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "description": "The id of sounds that go well with this one."
+        },
+        "settings": {
+          "$ref": "#/$defs/settings"
+        },
+        "measured": {
+          "$ref": "#/$defs/measured"
+        }
+      }
+    },
+    "parameter": {
+      "description": "A setting that can be changed. On the command line it is an option of this name after two dashes.",
+      "type": "object",
+      "required": [
+        "name",
+        "description",
+        "unit",
+        "kind",
+        "default"
+      ],
+      "properties": {
+        "name": {
+          "enum": [
+            "strength",
+            "size",
+            "seed",
+            "wetness",
+            "seconds",
+            "speed",
+            "scene",
+            "duration"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unit": {
+          "description": "null for ratios, names and seeds.",
+          "enum": [
+            "s",
+            "m/s",
+            null
+          ]
+        },
+        "kind": {
+          "enum": [
+            "number",
+            "integer",
+            "choice"
+          ]
+        },
+        "default": {
+          "description": "The value that the catalog measures.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "min_included": {
+          "description": "Whether min itself is accepted. max always is.",
+          "type": "boolean"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "min",
+            "max",
+            "min_included"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "number",
+                "integer"
+              ]
+            },
+            "default": {
+              "type": "number"
+            }
+          }
+        },
+        {
+          "required": [
+            "choices"
+          ],
+          "properties": {
+            "kind": {
+              "const": "choice"
+            },
+            "default": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "settings": {
+      "description": "The value of every parameter in this measurement.",
+      "type": "object",
+      "properties": {
+        "strength": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "size": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 4
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "wetness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 10
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 3
+        },
+        "scene": {
+          "enum": [
+            "sunset_pole_clouds",
+            "snow_shore_macro"
+          ]
+        },
+        "duration": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 60
+        }
+      }
+    },
+    "measured": {
+      "description": "What is in the 24-bit WAV file of the sound. Times are in seconds from its start. null means that the file is silent, unless a field says otherwise.",
+      "type": "object",
+      "required": [
+        "frames",
+        "duration_s",
+        "sync_s",
+        "start_s",
+        "onset_s",
+        "peak_s",
+        "decay_end_s",
+        "sample_peak_dbfs",
+        "true_peak_dbtp",
+        "rms_dbfs",
+        "integrated_lufs",
+        "max_short_term_lufs",
+        "max_momentary_lufs",
+        "max_brief_lufs",
+        "spectral_centroid_hz",
+        "spectral_rolloff_hz",
+        "energy_below_200_hz"
+      ],
+      "properties": {
+        "frames": {
+          "description": "Samples of each channel.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "duration_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sync_s": {
+          "description": "Time of the event that sync_point names. It is the time at which the synthesizer puts the event and is not detected in the samples. null for an ambience only.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "start_s": {
+          "description": "First sample that is not zero.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "onset_s": {
+          "description": "First sample of at least a tenth of the peak.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "peak_s": {
+          "description": "First sample at the peak.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "decay_end_s": {
+          "description": "Last sample of at least a thousandth of the peak, which is 60 dB below it.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "sample_peak_dbfs": {
+          "description": "Greatest sample of either channel.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "true_peak_dbtp": {
+          "description": "Peak between the samples, after ITU-R BS.1770-4, Annex 2.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rms_dbfs": {
+          "description": "Root mean square of all samples.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "integrated_lufs": {
+          "description": "Gated loudness after ITU-R BS.1770-4. Also null for a sound shorter than 400 ms or below -70 LUFS.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max_short_term_lufs": {
+          "description": "Loudest window of 3 s, with silence around the sound.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max_momentary_lufs": {
+          "description": "Loudest window of 400 ms, with silence around the sound.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max_brief_lufs": {
+          "description": "Loudest window of brief_window_ms, with silence around the sound. Not part of BS.1770.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "spectral_centroid_hz": {
+          "description": "Mean frequency, weighted by the energy.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 24000
+        },
+        "spectral_rolloff_hz": {
+          "description": "Frequency below which 95% of the energy lies.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 24000
+        },
+        "energy_below_200_hz": {
+          "description": "Share of the energy below 200 Hz.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    }
+  }
+}

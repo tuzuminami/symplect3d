@@ -7,7 +7,7 @@
 
 use std::array::from_fn;
 use std::f64::consts::{FRAC_PI_2, TAU};
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 use super::{
@@ -53,14 +53,32 @@ pub fn synthesize_asmr<P: AsRef<Path>>(
     out_path: P,
 ) -> io::Result<AudioMetrics> {
     let total_frames = audio_frame_count(duration_sec)?;
-    replace_file(out_path.as_ref(), |writer| match ambience {
-        AsmrAmbience::WinterSnow => {
-            write_wav(writer, total_frames, || samples(Snow::new(), total_frames))
-        }
-        AsmrAmbience::RockyShore => {
-            write_wav(writer, total_frames, || samples(Shore::new(), total_frames))
-        }
+    replace_file(out_path.as_ref(), |writer| {
+        write_place(writer, ambience, total_frames, |_| {})
     })
+}
+
+/// The file of [synthesize_asmr]. `heard` gets every frame of it, from -1 to 1.
+pub(super) fn write_place(
+    w: &mut impl Write,
+    ambience: AsmrAmbience,
+    total_frames: usize,
+    heard: impl FnMut([f64; 2]),
+) -> io::Result<AudioMetrics> {
+    match ambience {
+        AsmrAmbience::WinterSnow => write_wav(
+            w,
+            total_frames,
+            || samples(Snow::new(), total_frames),
+            heard,
+        ),
+        AsmrAmbience::RockyShore => write_wav(
+            w,
+            total_frames,
+            || samples(Shore::new(), total_frames),
+            heard,
+        ),
+    }
 }
 
 /// A source of stereo samples in order.

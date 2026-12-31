@@ -102,7 +102,8 @@
     "history": {
       "docs/images/": "Project illustrations, diagrams and render examples described in README.md. See prompts/README.md for the gallery and prompts/owner-works/README.md for works from separate projects.",
       "benchmarks/results/": "Project measurements documented in benchmarks/README.md.",
-      "src/gpu/": "Project shaders for the optional GPU kernels."
+      "src/gpu/": "Project shaders for the optional GPU kernels.",
+      "docs/sound-catalog.schema.json": "Project schema for the JSON of the sfx command, described in docs/guide.md."
     },
     "files": {
       "benchmarks/results/m3-pro-145e664-examples.csv": "c39212e08bdfc3b8192fde45235b02bd544d5b944d82fee319eaf3059ff1bade",
@@ -228,6 +229,7 @@
       "docs/images/work-snow-edge.jpg": "01a2db39f1dcf0120e004bebc0e20297c9d7adcb8e36e9001db63c6efe91f306",
       "docs/images/work-winter-shore-clay.jpg": "a4143973015cab770496ae378993abf6d90c4ec34c60fc2b5fcdab8937b7b976",
       "docs/images/work-winter-shore.jpg": "ff5407d6c2d358efe16e5f8d971149e0f9531d2ae8b099efa12c2f083cf5cd02",
+      "docs/sound-catalog.schema.json": "612882dd014bae7aa77713849d0e3a6f12f504298f5122ce9560ae4188b07871",
       "src/gpu/exact.wgsl": "103947cb592b03e445f37aa83a6773a214d14928c0c162418d24db5a6813e96d",
       "src/gpu/frame.wgsl": "8895681c52e954cb802945d2b219b2eded68118a0d9a54459ea9d477c9d025eb",
       "src/gpu/native.wgsl": "cbfcd531881a788202fdff80e09f8ad40a761efe91d7a72cbe777cf1bd8615cd",

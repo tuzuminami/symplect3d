@@ -27,7 +27,7 @@ use symplect3d::scenes::BuiltinScene;
 use self::json::Value;
 use self::sha256::Sha256;
 use crate::device::is_windows_device;
-use crate::machine::Json;
+use crate::json::Json;
 use crate::{context, invalid, name_file, output, print_line, QaFailure, RenderJob, PASSES};
 
 mod json;

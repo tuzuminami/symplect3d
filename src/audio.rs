@@ -14,12 +14,20 @@
 //! [measure_loudness] finds the loudness and the true peak of a sound. [save_wav] brings every
 //! sound to the same level, while [save_wav_unscaled] keeps the levels as they are and
 //! [save_wav_at_loudness] sets a loudness.
+//!
+//! [SoundEntry] is a catalog of the effects and ambiences for choosing a [Sound]. It describes
+//! them, [measure_catalog] measures them, and [sound_catalog_json] writes both as JSON.
 
 mod asmr;
+mod catalog;
 mod loudness;
 mod sfx;
 
 pub use asmr::{synthesize_asmr, AsmrAmbience};
+pub use catalog::{
+    measure_catalog, sound_catalog_json, ParameterValues, SettingValue, Sound, SoundCategory,
+    SoundEntry, SoundMeasurements, SoundParameter, SoundReport, MAX_CATALOG_SECONDS,
+};
 pub use loudness::{
     measure_loudness, save_wav_at_loudness, save_wav_unscaled, Loudness, LoudnessMeasure,
     LoudnessTarget, WavReport, BRIEF_WINDOW_MS,
@@ -273,14 +281,33 @@ pub fn synthesize_wav_with<P: AsRef<Path>>(
     out_path: P,
 ) -> io::Result<AudioMetrics> {
     let total_frames = audio_frame_count(duration_sec)?;
-    replace_file(out_path.as_ref(), |writer| match profile {
-        AudioProfile::Legacy => write_wav(writer, total_frames, || {
-            stereo_samples(preset, total_frames)
-        }),
-        AudioProfile::Balanced => write_wav(writer, total_frames, || {
-            balanced_samples(preset, total_frames)
-        }),
+    replace_file(out_path.as_ref(), |writer| {
+        write_ambience(writer, preset, profile, total_frames, |_| {})
     })
+}
+
+/// The file of [synthesize_wav_with]. `heard` gets every frame of it, from -1 to 1.
+fn write_ambience(
+    w: &mut impl Write,
+    preset: AmbiencePreset,
+    profile: AudioProfile,
+    total_frames: usize,
+    heard: impl FnMut([f64; 2]),
+) -> io::Result<AudioMetrics> {
+    match profile {
+        AudioProfile::Legacy => write_wav(
+            w,
+            total_frames,
+            || stereo_samples(preset, total_frames),
+            heard,
+        ),
+        AudioProfile::Balanced => write_wav(
+            w,
+            total_frames,
+            || balanced_samples(preset, total_frames),
+            heard,
+        ),
+    }
 }
 
 /// Writes finite stereo samples as a WAV at the levels of [synthesize_wav]: -17 dBFS RMS, or
@@ -289,7 +316,7 @@ pub fn synthesize_wav_with<P: AsRef<Path>>(
 pub fn save_wav<P: AsRef<Path>>(samples: &[[f32; 2]], out_path: P) -> io::Result<AudioMetrics> {
     check_samples(samples)?;
     replace_file(out_path.as_ref(), |writer| {
-        write_wav(writer, samples.len(), || samples.iter().copied())
+        write_wav(writer, samples.len(), || samples.iter().copied(), |_| {})
     })
 }
 
@@ -308,11 +335,13 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
-/// Reads the same samples twice, first to find the gain.
+/// Reads the same samples twice, first to find the gain. `heard` gets every frame of the file,
+/// from -1 to 1.
 fn write_wav<I: Iterator<Item = [f32; 2]>>(
     w: &mut impl Write,
     total_frames: usize,
     samples: impl Fn() -> I,
+    heard: impl FnMut([f64; 2]),
 ) -> io::Result<AudioMetrics> {
     let count = 2.0 * total_frames as f64;
     let mut sum_sq = 0.0;
@@ -328,7 +357,7 @@ fn write_wav<I: Iterator<Item = [f32; 2]>>(
         (TARGET_RMS * PCM_MAX / rms).min(PEAK_LIMIT / peak)
     };
 
-    write_pcm(w, total_frames, gain, samples(), |_| {})
+    write_pcm(w, total_frames, gain, samples(), heard)
 }
 
 /// The value of a sample in the file, for a gain in PCM steps.
@@ -607,7 +636,7 @@ mod tests {
         for preset in [AmbiencePreset::SunsetWind, AmbiencePreset::SnowShoreSurf] {
             let mut wav = Vec::new();
             let frames = audio_frame_count(0.25).unwrap();
-            let m = write_wav(&mut wav, frames, || stereo_samples(preset, frames)).unwrap();
+            let m = write_wav(&mut wav, frames, || stereo_samples(preset, frames), |_| {}).unwrap();
             assert_eq!((m.sample_rate, m.channels, m.bit_depth), (48_000, 2, 24));
             assert_eq!(m.total_frames, 12_000);
             assert!(m.peak_dbfs <= -3.0);
@@ -701,8 +730,13 @@ mod tests {
     fn normalization_preserves_silence_and_scales_even_tiny_samples() {
         let encode = |value: f32| {
             let mut wav = Vec::new();
-            let levels =
-                write_wav(&mut wav, 2, || [[value, -value], [0.0; 2]].into_iter()).unwrap();
+            let levels = write_wav(
+                &mut wav,
+                2,
+                || [[value, -value], [0.0; 2]].into_iter(),
+                |_| {},
+            )
+            .unwrap();
             (wav, levels)
         };
         assert!(encode(0.0).0[44..].iter().all(|&s| s == 0));

@@ -595,6 +595,7 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 | `render` | `--scene`, `--pass`, `--width`, `--height`, `--region`, `--frame`, `--frames`, `--fps`, `--samples`, `--shutter`, `--out`, `--qa-json`, `--motion`, `--motion-background`, `--motion-backward`, `--motion-masks`, `--threads`, `--progress`, `--proof`, `--gpu`, `--gpu-allow-software` | PNG 序列、可选的 QA 报告、运动数据与证明文件 |
 | `verify` | `<proof.json>`, `--threads`, `--max-work` | 每个文件一行，显示是否与证明逐比特一致 |
 | `audio` | `--scene`, `--duration`, `--profile`, `--out` | 48 kHz / 24-bit / stereo WAV |
+| `sfx` | `list`、`inspect <id>` 或 `render <id>`，可加 `--json`、`--out` 以及该声音的设置，例如 `--strength`、`--size` 和 `--seed` | 音效与环境音的测量值（文本或 JSON），以及 WAV |
 | `benchmark` | `--width`, `--height`, `--runs`, `--threads`, `--estimate`, `--json` | 本机的渲染耗时，以及计划画面的估算 |
 | `autotune` | `--width`, `--height`, `--runs`, `--json` | 推荐线程数；不修改任何设置 |
 | `parity` | `--scene`, `--width`, `--height`, `--frame`, `--samples`, `--runs`, `--threads`, `--json`, `--gpu-allow-software` | 同一帧在 CPU 和 GPU 上的耗时，以及两幅画面的差距。需要特性 `wgpu` |
@@ -1253,6 +1254,17 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 
 `audio::synthesize_sfx` 无需模拟即可生成单个事件的声音：撞击石头、木头、金属或玻璃，踩在混凝土、石灰岩、玄武岩或雪地上的脚步，水滴和小水花，以及布料的摩擦声。`SfxParams` 指定强度、大小和种子。强度越大声音越响，尺寸越大声音越低，不同的种子会得到略有差异的声音。`FootstepGround::from_surface` 返回与 `surface::SurfaceKind` 对应的地面。事件发生在第一个采样处，请将该采样对准画面中接触发生的时刻。电平也是结果的一部分，因此请用 `save_wav_unscaled` 保存。`cargo run --release --example sfx_audition` 把所有音效写入一个 WAV，并打印每个音效的开始时间。这些音效均由模型合成，没有根据任何录音进行拟合，也尚未经过人耳评判。
 
+`symplect3d sfx` 把这些音效和 `audio` 命令的环境音作为目录提供。`sfx list` 列出全部声音，`sfx inspect` 显示某个声音的用途、设置和测量值，`sfx render` 还会写出 WAV。
+
+```bash
+./target/release/symplect3d sfx list
+./target/release/symplect3d sfx inspect footstep_snow --strength 0.4 --wetness 0.5
+./target/release/symplect3d sfx render impact_stone --size 2 --seed 7 --out ./out/stone.wav
+./target/release/symplect3d sfx list --json > ./out/sounds.json
+```
+
+加上 `--json` 后，输出为一个带有 `schema_version` 的 JSON 文档，各字段的说明见 [`sound-catalog.schema.json`](sound-catalog.schema.json)。`good_for`、`avoid`、`tags`、`layers` 等说明文字是固定的。`measured` 下的值都取自 `sfx render` 以相同设置写出的文件中的采样：时长、起音、峰值、衰减结束时刻、响度、真峰值和频谱。唯一的例外是事件时刻 `sync_s`，它由合成方式决定：音效一律为 0，环境音为 `null`。`start_s` 是声音本身开始的时刻，对水声来说会晚几毫秒。在库中可使用 `audio::SoundEntry::all`、`Sound::measure`、`Sound::save_wav` 和 `audio::measure_catalog`。仅凭数值无法得知实际听感，选用前请先试听。
+
 ### 模块地图
 
 <p><picture>
@@ -1304,6 +1316,7 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 | `src/render.rs` | 锁步双通道 `try_render_dual` / `render_dual`、`TimelineSchedule`（1 帧 Beauty⇔Clay 硬切）、PNG 与分屏输出 |
 | `src/audio.rs` | 自然环境音合成、敲击声模态合成与 48 kHz 24-bit 立体声 WAV 输出 |
 | `src/audio/asmr.rs` | `synthesize_asmr`：近距离聆听的降雪和岩石海岸环境音 |
+| `src/audio/catalog.rs` | `SoundEntry` 与 `Sound`：全部音效和环境音的目录，附测量值，可输出 JSON |
 | `src/audio/loudness.rs` | 按 ITU-R BS.1770-4 测量响度与真峰值（`measure_loudness`），按原有电平（`save_wav_unscaled`）或目标响度（`save_wav_at_loudness`）输出 WAV |
 | `src/audio/sfx.rs` | `synthesize_sfx`：单个事件的音效（撞击、脚步、水和布料） |
 | `src/qa.rs` | Rust 原生对齐/色偏/亮度校验器与 JSON 报告导出 |

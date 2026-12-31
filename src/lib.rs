@@ -71,6 +71,7 @@ pub mod gait;
 pub mod gpu;
 pub mod hdr;
 pub mod heightmap;
+mod json;
 pub mod leaf;
 pub mod material;
 pub mod math;

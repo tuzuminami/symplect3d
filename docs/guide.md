@@ -595,6 +595,7 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 | `render` | `--scene`, `--pass`, `--width`, `--height`, `--region`, `--frame`, `--frames`, `--fps`, `--samples`, `--shutter`, `--out`, `--qa-json`, `--motion`, `--motion-background`, `--motion-backward`, `--motion-masks`, `--threads`, `--progress`, `--proof`, `--gpu`, `--gpu-allow-software` | PNG frames, optional reports, motion and proof |
 | `verify` | `<proof.json>`, `--threads`, `--max-work` | One line per file and whether it matches its proof bit for bit |
 | `audio` | `--scene`, `--duration`, `--profile`, `--out` | 48 kHz / 24-bit / stereo WAV |
+| `sfx` | `list`, `inspect <id>` or `render <id>`, with `--json`, `--out` and the settings of the sound, such as `--strength`, `--size` and `--seed` | Measured values of the sound effects and ambiences, as text or JSON, and a WAV |
 | `benchmark` | `--width`, `--height`, `--runs`, `--threads`, `--estimate`, `--json` | Render times on this computer and an estimate for a planned frame |
 | `autotune` | `--width`, `--height`, `--runs`, `--json` | A recommended number of threads; no setting is changed |
 | `parity` | `--scene`, `--width`, `--height`, `--frame`, `--samples`, `--runs`, `--threads`, `--json`, `--gpu-allow-software` | Times of the CPU and the GPU for the same frame, and the distance between their pictures. Needs the feature `wgpu` |
@@ -1253,6 +1254,17 @@ Use `angle()`, `water_level()` and `outflow()` for drawing. `poured()` counts th
 
 `audio::synthesize_sfx` makes the sound of a single event without a simulation: a blow on stone, wood, metal or glass, a step on concrete, limestone, basalt or snow, a drop or a splash of water, or cloth that rustles. `SfxParams` holds the strength, the size and the seed. Harder events are louder, larger ones are lower, and each seed gives a slightly different sound. `FootstepGround::from_surface` finds the ground for a `surface::SurfaceKind`. The event is at the first sample, so put that sample at the time of the contact in the picture. The level is part of the result, so save it with `save_wav_unscaled`. `cargo run --release --example sfx_audition` writes every effect into one WAV and prints when each one starts. The effects are models that were fitted to no recording, and no person has judged them by ear yet.
 
+`symplect3d sfx` offers these effects and the ambiences of the `audio` command as a catalog. `sfx list` shows all of them, `sfx inspect` shows one with its uses, its settings and its values, and `sfx render` also writes the WAV.
+
+```bash
+./target/release/symplect3d sfx list
+./target/release/symplect3d sfx inspect footstep_snow --strength 0.4 --wetness 0.5
+./target/release/symplect3d sfx render impact_stone --size 2 --seed 7 --out ./out/stone.wav
+./target/release/symplect3d sfx list --json > ./out/sounds.json
+```
+
+With `--json` the output is one JSON document with a `schema_version`. [`sound-catalog.schema.json`](sound-catalog.schema.json) describes its fields. The words, such as `good_for`, `avoid`, `tags` and `layers`, are fixed. Everything under `measured` comes from the samples of the file that `sfx render` writes with the same settings: the length, the onset, the peak, the end of the decay, the loudness, the true peak and the spectrum. The exception is `sync_s`, the time of the event, which is known from the synthesis. It is 0 for every effect and `null` for the ambiences. `start_s` is where the sound itself begins, which for water is some milliseconds later. In a library use `audio::SoundEntry::all`, `Sound::measure`, `Sound::save_wav` and `audio::measure_catalog`. The numbers do not show how a sound is heard: listen before you choose.
+
 ### Module Map
 
 <p><picture>
@@ -1304,6 +1316,7 @@ Rows use columns. Read a row to see what a module depends on. The figure shows t
 | `src/render.rs` | Lockstep `try_render_dual` / `render_dual`, `TimelineSchedule` (1-frame Beauty⇔Clay hard cuts), PNG & split output |
 | `src/audio.rs` | 48 kHz 24-bit stereo procedural natural ASMR synthesizer, impact sounds (`ring`) & WAV writer |
 | `src/audio/asmr.rs` | `synthesize_asmr`: close ambiences of falling snow and of a rocky shore |
+| `src/audio/catalog.rs` | `SoundEntry` and `Sound`: the catalog of all effects and ambiences with measured values, also as JSON |
 | `src/audio/loudness.rs` | Loudness and true peak after ITU-R BS.1770-4 (`measure_loudness`), WAV files at their own level (`save_wav_unscaled`) or at a target (`save_wav_at_loudness`) |
 | `src/audio/sfx.rs` | `synthesize_sfx`: sound effects of single events (impacts, footsteps, water and cloth) |
 | `src/qa.rs` | Rust-native parity/chroma/luminance verifier & JSON report exporter |

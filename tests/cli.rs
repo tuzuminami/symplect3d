@@ -70,6 +70,10 @@ fn help_version_info_and_scene_list() {
         (vec!["info"], "CUDA required  : false"),
         (vec!["info"], "GPU adapters   : "),
         (vec!["list-scenes"], "snow_shore_macro"),
+        (vec!["--help"], "symplect3d sfx list [--json]"),
+        (vec!["--help"], "symplect3d sfx inspect <id> [OPTIONS]"),
+        (vec!["--help"], "symplect3d sfx render <id> [OPTIONS]"),
+        (vec!["sfx", "--help"], "--wetness <w>"),
     ] {
         let result = dir.run(&args, 0);
         assert!(String::from_utf8_lossy(&result.stdout).contains(text));
@@ -1072,4 +1076,128 @@ fn the_gpu_renders_files_and_reports_its_distance_from_the_cpu() {
     for part in ["\"type\": \"parity\"", "\"psnr_db\": ", "\"speedup\": "] {
         assert!(json.contains(part), "{part}: {json}");
     }
+}
+
+#[test]
+fn sounds_can_be_listed_inspected_and_rendered() {
+    let dir = Scratch::new();
+    let text = |args: &[&str]| String::from_utf8(dir.run(args, 0).stdout).unwrap();
+    let list = text(&["sfx", "list"]);
+    for id in ["impact_stone", "cloth_rustle", "legacy", "asmr-surf"] {
+        assert!(
+            list.lines().any(|line| line.starts_with(&format!("{id} "))),
+            "{list}"
+        );
+    }
+    let glass = text(&["sfx", "inspect", "impact_glass", "--seed", "3"]);
+    assert!(
+        glass.starts_with("Sound          : impact_glass (impact)\n"),
+        "{glass}"
+    );
+    for line in [
+        "--strength     : 0.7 (above 0, up to 1)",
+        "--seed         : 3 (from 0 to 4294967295)",
+        "Sync point     : 0.000 s. The two bodies touch.",
+    ] {
+        assert!(glass.lines().any(|found| found == line), "{glass}");
+    }
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+    // Options may stand before the words.
+    let args = [
+        "sfx",
+        "--seed",
+        "3",
+        "render",
+        "--out",
+        "a/glass.wav",
+        "impact_glass",
+    ];
+    let rendered = text(&args);
+    let path = "Written to     : a/glass.wav\n";
+    assert_eq!(rendered, glass + path);
+    assert_eq!(&dir.read("a/glass.wav")[..4], b"RIFF");
+    // The seed of the file is the one asked for.
+    dir.run(&["sfx", "render", "impact_glass"], 0);
+    assert_ne!(dir.read("a/glass.wav"), dir.read("out/impact_glass.wav"));
+
+    fs::write(dir.0.join("file"), "").unwrap();
+    let output = dir.run(
+        &["sfx", "render", "water_drop", "--out", "file/drop.wav"],
+        1,
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot create the directory file"));
+}
+
+#[test]
+fn wrong_arguments_of_sfx_write_nothing() {
+    let dir = Scratch::new();
+    for (args, reason) in [
+        ("", "needs an action"),
+        ("play", "unknown action \"play\""),
+        ("impact_stone", "unknown action"),
+        ("list impact_stone", "takes no options"),
+        ("list --seed 1", "takes no options"),
+        ("list --out a.json", "takes no options"),
+        ("inspect", "needs the id"),
+        ("render --json", "needs the id"),
+        ("render splash", "unknown sound \"splash\""),
+        (
+            "render impact_stone impact_wood",
+            "unexpected argument \"impact_wood\"",
+        ),
+        (
+            "inspect impact_stone --out a.wav",
+            "--out belongs to sfx render",
+        ),
+        ("render impact_stone --out", "missing value for --out"),
+        (
+            "render impact_stone --seed --json",
+            "missing value for --seed",
+        ),
+        (
+            "render impact_stone --profile legacy",
+            "no setting \"profile\"",
+        ),
+        ("render impact_stone --wetness 1", "no setting \"wetness\""),
+        (
+            "render impact_stone --duration 1",
+            "no setting \"duration\"",
+        ),
+        ("render water_drop -s 1", "unknown sfx option \"-s\""),
+        ("render legacy --strength 1", "no setting \"strength\""),
+        ("render asmr-snow --scene pole", "no setting \"scene\""),
+        (
+            "render impact_stone --strength 0",
+            "strength expects a number above 0, up to 1",
+        ),
+        ("render impact_stone --strength 1.01", "strength expects"),
+        ("render impact_stone --strength NaN", "strength expects"),
+        (
+            "render impact_stone --size 0.2",
+            "size expects a number from 0.25 to 4",
+        ),
+        ("render impact_stone --size -1", "size expects"),
+        (
+            "render impact_stone --seed 1.5",
+            "seed expects a whole number",
+        ),
+        ("render impact_stone --seed 4294967296", "seed expects"),
+        ("render footstep_snow --wetness 2", "wetness expects"),
+        ("render cloth_rustle --seconds 11", "seconds expects"),
+        ("render cloth_rustle --speed 0", "speed expects"),
+        ("render legacy --duration 0", "duration expects"),
+        ("render legacy --duration 61", "duration expects"),
+        (
+            "render legacy --scene moon",
+            "scene expects one of sunset_pole_clouds",
+        ),
+    ] {
+        let words = args.split_whitespace();
+        let args: Vec<_> = ["sfx"].into_iter().chain(words).collect();
+        let output = dir.run(&args, 2);
+        let message = String::from_utf8(output.stderr).unwrap();
+        assert!(message.contains(reason), "{args:?}: {message}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
 }
