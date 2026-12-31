@@ -246,10 +246,20 @@ pub struct GaitSample {
     pub stride_phase: f32,
     /// Place in the step in `0..1`, 0 at either foot strike.
     pub step_phase: f32,
-    /// Number of the step since time zero. A change marks a foot strike, so it can trigger
-    /// footstep sounds or prints.
+    /// Number of the step since time zero. A change marks a foot strike. [Gait::strikes] lists
+    /// them with their times.
     pub step_index: i64,
     /// The foot of the latest strike.
+    pub foot: Foot,
+}
+
+/// A foot that meets the ground, from [Gait::strikes].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FootStrike {
+    /// Time in s. [Gait::sample] at this time has the same step index and foot.
+    pub time: f64,
+    /// [GaitSample::step_index] of the step that starts.
+    pub step_index: i64,
     pub foot: Foot,
 }
 
@@ -273,6 +283,50 @@ impl Gait {
     /// The configuration in use.
     pub fn config(&self) -> &GaitConfig {
         &self.config
+    }
+
+    /// The foot strikes from `from_s` up to but not including `to_s` in order, for footstep
+    /// sounds or prints. Intervals that follow each other share no strike and leave none out.
+    /// If `to_s` is not after `from_s`, there are none.
+    ///
+    /// ```
+    /// use symplect3d::gait::{Foot, Gait, GaitConfig};
+    /// let gait = Gait::new(GaitConfig::brisk_walk())?;
+    /// let strikes: Vec<_> = gait.strikes(0.0, 1.0)?.collect();
+    /// assert_eq!(strikes.len(), 3);
+    /// assert_eq!((strikes[1].time, strikes[1].foot), (0.46875, Foot::Right));
+    /// # Ok::<(), symplect3d::gait::GaitError>(())
+    /// ```
+    pub fn strikes(
+        &self,
+        from_s: f64,
+        to_s: f64,
+    ) -> Result<impl Iterator<Item = FootStrike>, GaitError> {
+        let times = -MAX_TIME_S..=MAX_TIME_S;
+        if !(times.contains(&from_s) && times.contains(&to_s)) {
+            return Err(GaitError::InvalidTime);
+        }
+        // The same operations as in `sample`, so that both agree on the last bit.
+        let stride_hz = f64::from(self.config.cadence_spm) / 120.0;
+        let steps = move |time: f64| time * stride_hz * 2.0;
+        let strike = move |step_index: i64| {
+            let step = step_index as f64;
+            let mut time = step / 2.0 / stride_hz;
+            // Rounding can put the time just before the step. Only step 0 is at zero.
+            while steps(time) < step {
+                let bits = time.to_bits();
+                time = f64::from_bits(if time > 0.0 { bits + 1 } else { bits - 1 });
+            }
+            FootStrike {
+                time,
+                step_index,
+                foot: foot_of(step_index),
+            }
+        };
+        let (first, last) = (steps(from_s).floor() as i64, steps(to_s).ceil() as i64);
+        Ok((first..=last)
+            .map(strike)
+            .filter(move |strike| (from_s..to_s).contains(&strike.time)))
     }
 
     /// The walker `time_s` seconds after a left foot strike at the origin.
@@ -354,12 +408,17 @@ impl Gait {
             stride_phase: phase,
             step_phase,
             step_index,
-            foot: if step_index.rem_euclid(2) == 0 {
-                Foot::Left
-            } else {
-                Foot::Right
-            },
+            foot: foot_of(step_index),
         })
+    }
+}
+
+/// The foot whose strike starts a step.
+fn foot_of(step_index: i64) -> Foot {
+    if step_index.rem_euclid(2) == 0 {
+        Foot::Left
+    } else {
+        Foot::Right
     }
 }
 

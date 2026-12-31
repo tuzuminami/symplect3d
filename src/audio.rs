@@ -15,12 +15,16 @@
 //! sound to the same level, while [save_wav_unscaled] keeps the levels as they are and
 //! [save_wav_at_loudness] sets a loudness.
 //!
+//! [SoundTimeline] puts effects at the times and places of the events in a scene, over ambiences,
+//! and mixes them for a [Listener].
+//!
 //! [SoundEntry] is a catalog of the effects and ambiences for choosing a [Sound]. It describes
 //! them, [measure_catalog] measures them, and [sound_catalog_json] writes both as JSON.
 
 mod asmr;
 mod catalog;
 mod loudness;
+mod mix;
 mod sfx;
 
 pub use asmr::{synthesize_asmr, AsmrAmbience};
@@ -32,6 +36,7 @@ pub use loudness::{
     measure_loudness, save_wav_at_loudness, save_wav_unscaled, Loudness, LoudnessMeasure,
     LoudnessTarget, WavReport, BRIEF_WINDOW_MS,
 };
+pub use mix::{EventStatus, Listener, PlacedSound, SoundBed, SoundEvent, SoundMix, SoundTimeline};
 pub use sfx::{synthesize_sfx, FootstepGround, ImpactMaterial, Sfx, SfxParams};
 
 use std::array::from_fn;
@@ -294,19 +299,18 @@ fn write_ambience(
     total_frames: usize,
     heard: impl FnMut([f64; 2]),
 ) -> io::Result<AudioMetrics> {
+    let samples = || ambience(preset, profile, total_frames);
+    write_wav(w, total_frames, samples, heard)
+}
+
+/// Stereo samples in order.
+type Samples = Box<dyn Iterator<Item = [f32; 2]>>;
+
+/// An ambience before its gain.
+fn ambience(preset: AmbiencePreset, profile: AudioProfile, total_frames: usize) -> Samples {
     match profile {
-        AudioProfile::Legacy => write_wav(
-            w,
-            total_frames,
-            || stereo_samples(preset, total_frames),
-            heard,
-        ),
-        AudioProfile::Balanced => write_wav(
-            w,
-            total_frames,
-            || balanced_samples(preset, total_frames),
-            heard,
-        ),
+        AudioProfile::Legacy => Box::new(stereo_samples(preset, total_frames)),
+        AudioProfile::Balanced => Box::new(balanced_samples(preset, total_frames)),
     }
 }
 
@@ -343,21 +347,25 @@ fn write_wav<I: Iterator<Item = [f32; 2]>>(
     samples: impl Fn() -> I,
     heard: impl FnMut([f64; 2]),
 ) -> io::Result<AudioMetrics> {
+    let gain = usual_gain(total_frames, samples());
+    write_pcm(w, total_frames, gain, samples(), heard)
+}
+
+/// The gain in PCM steps that brings samples to the levels of [synthesize_wav].
+fn usual_gain(total_frames: usize, samples: impl Iterator<Item = [f32; 2]>) -> f64 {
     let count = 2.0 * total_frames as f64;
     let mut sum_sq = 0.0;
     let mut peak: f64 = 0.0;
-    for s in samples().flatten().map(f64::from) {
+    for s in samples.flatten().map(f64::from) {
         sum_sq += s * s;
         peak = peak.max(s.abs());
     }
-    let gain = if peak == 0.0 {
+    if peak == 0.0 {
         0.0
     } else {
         let rms = (sum_sq / count).sqrt();
         (TARGET_RMS * PCM_MAX / rms).min(PEAK_LIMIT / peak)
-    };
-
-    write_pcm(w, total_frames, gain, samples(), heard)
+    }
 }
 
 /// The value of a sample in the file, for a gain in PCM steps.

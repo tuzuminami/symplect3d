@@ -1265,6 +1265,10 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 
 加上 `--json` 后，输出为一个带有 `schema_version` 的 JSON 文档，各字段的说明见 [`sound-catalog.schema.json`](sound-catalog.schema.json)。`good_for`、`avoid`、`tags`、`layers` 等说明文字是固定的。`measured` 下的值都取自 `sfx render` 以相同设置写出的文件中的采样：时长、起音、峰值、衰减结束时刻、响度、真峰值和频谱。唯一的例外是事件时刻 `sync_s`，它由合成方式决定：音效一律为 0，环境音为 `null`。`start_s` 是声音本身开始的时刻，对水声来说会晚几毫秒。在库中可使用 `audio::SoundEntry::all`、`Sound::measure`、`Sound::save_wav` 和 `audio::measure_catalog`。仅凭数值无法得知实际听感，选用前请先试听。
 
+`audio::SoundTimeline` 把音效放在事件发生的时刻，叠加在环境音之上，并混合成立体声。`SoundEvent` 包含时刻、`Sound`、增益，以及可选的世界坐标位置。`SoundBed` 是贯穿全长的环境音。`mix` 会向调用方询问每个事件时刻的 `Listener`，可以用 `Listener::from(&camera)` 从相机得到。超过 `reference_distance` 后，距离每增加一倍，电平下降 6 dB。方向由总功率不变的左右声道电平差表示。混响、声音在空气中传播的延迟以及前后方向的听感差异均不处理。每个声音都从最接近事件时刻的帧开始。`SoundMix::events` 给出每个事件的帧、左右增益和状态：完整、被混音的端点截断、位于范围之外，或因同时发声数会超过 `max_voices` 而被省略。混音可能超过满刻度，因此请用会限制真峰值的 `save_wav_at_loudness` 写出。
+
+`rigid::impacts` 从 `RigidWorld` 的接触中找出碰撞。平着落地的箱子的四个角只产生一个 `Impact`，`Impact::sound` 再把它变成强度取决于速度的 `SoundEvent`。`Gait::strikes` 列出某个区间内每次落脚的时刻和左右脚。水滴、水花和布料的时刻由调用方传入。事件的顺序不影响结果，无论使用多少线程，采样都逐位相同。混音尚未经过人耳评判。
+
 ### 模块地图
 
 <p><picture>
@@ -1304,10 +1308,10 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 | `src/sea.rs` | 用 FFT 生成的多种波长的波浪 `Sea` |
 | `src/shore.rs` | `Whitewater`，用数量有上限的示踪粒子表示水撞击岩石处的气泡、泡沫和飞沫，并计算岩石的湿润程度 |
 | `src/soft_tissue.rs`、`src/soft_tissue/` | 特性 `adult-motion`：仅用于成人虚拟形象的次级运动 `SwayModel` |
-| `src/gait.rs` | `Gait`，合成步行与慢跑时胸廓和骨盆的运动以及落脚时刻 |
+| `src/gait.rs` | `Gait`，合成步行与慢跑时胸廓和骨盆的运动以及落脚时刻，`Gait::strikes` 可列出这些时刻 |
 | `src/medium.rs` | `DensityGrid` 与 `Medium`：带单次散射和阴影的烟、尘与云 |
 | `src/fluid.rs` | `FluidGrid`，盒中保持体积、携带颗粒的空气 |
-| `src/rigid.rs` | `RigidWorld`，带接触、摩擦和反弹的凸刚体 |
+| `src/rigid.rs` | `RigidWorld`，带接触、摩擦和反弹的凸刚体，`impacts` 从接触中找出碰撞 |
 | `src/bvh.rs` | 包围盒树 `Bvh` 与无缝隙的 `ray_triangle` |
 | `src/foam.rs` | 液膜颜色 `FilmReflectance` 与墙面泡沫 `Lather` |
 | `src/motion.rs` | 每个像素到下一帧的精确运动，含可见性和表面 ID |
@@ -1318,6 +1322,7 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 | `src/audio/asmr.rs` | `synthesize_asmr`：近距离聆听的降雪和岩石海岸环境音 |
 | `src/audio/catalog.rs` | `SoundEntry` 与 `Sound`：全部音效和环境音的目录，附测量值，可输出 JSON |
 | `src/audio/loudness.rs` | 按 ITU-R BS.1770-4 测量响度与真峰值（`measure_loudness`），按原有电平（`save_wav_unscaled`）或目标响度（`save_wav_at_loudness`）输出 WAV |
+| `src/audio/mix.rs` | `SoundTimeline`：按事件的时刻和位置放置音效，叠加环境音，并为 `Listener` 混音 |
 | `src/audio/sfx.rs` | `synthesize_sfx`：单个事件的音效（撞击、脚步、水和布料） |
 | `src/qa.rs` | Rust 原生对齐/色偏/亮度校验器与 JSON 报告导出 |
 | `src/qa/parity.rs` | `ParityReport`：同一帧两次渲染的 PSNR、SSIM、最大差值、表面和深度比较 |

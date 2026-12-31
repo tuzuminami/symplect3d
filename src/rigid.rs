@@ -5,6 +5,7 @@
 //! convex hull of its vertices. A [RigidWorld] owns the [RigidBody] list and advances it by
 //! one step of the caller's choice, about 1/960 s for falling rocks. Each step reports a
 //! [ContactEvent] for every point that pushed, so that dust, tracks and sound can follow.
+//! [impacts] sums up those that one collision makes.
 //!
 //! # Contacts
 //! - Against the ground, only hull vertices are tested, so a sharp crest can enter a face.
@@ -48,13 +49,14 @@
 //!
 //! [math::portable]: crate::math::portable
 
+use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 use std::io::{self, Error, ErrorKind};
 
 use glam::{DMat3, DQuat, DVec3, Mat3, Quat, Vec2, Vec3};
 
-use crate::audio::Blow;
-use crate::math::{portable::powf, sin_cos};
+use crate::audio::{Blow, ImpactMaterial, Sfx, SfxParams, Sound, SoundEvent};
+use crate::math::{hash_u32, portable::powf, sin_cos};
 
 /// Approach speed in m/s below which a contact does not bounce.
 pub const BOUNCE_SPEED: f32 = 0.5;
@@ -755,6 +757,162 @@ impl ContactEvent {
             duration: (2.943_275 * depth / speed).min(1.0),
         })
     }
+}
+
+/// One collision of two bodies or of a body with the ground, from [impacts].
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct Impact {
+    /// Indices of the bodies. `None` is the ground.
+    pub bodies: (u32, Option<u32>),
+    /// Mean place of the contacts, weighted by their impulses.
+    pub position: Vec3,
+    /// Greatest speed in m/s at which the surfaces approached each other at a contact.
+    pub speed: f32,
+    /// The time of the first contact, the sum of the impulses and the length of the longest
+    /// contact, for [audio::ring](crate::audio::ring).
+    pub blow: Blow,
+}
+
+impl Impact {
+    /// The sound of this collision at its time and place, for a
+    /// [SoundTimeline](crate::audio::SoundTimeline).
+    ///
+    /// The strength is [Self::speed] divided by `full_speed`, the speed in m/s of the hardest blow
+    /// in the scene, and at most 1. `size` is that of [SfxParams]. The seed follows from the time
+    /// and the bodies, so that repeated blows do not sound the same. The timeline refuses the
+    /// event if `full_speed` is not finite and above 0.
+    pub fn sound(&self, material: ImpactMaterial, size: f32, full_speed: f32) -> SoundEvent {
+        let time = self.blow.time.to_bits();
+        let (a, b) = self.bodies;
+        let parts = [time as u32, (time >> 32) as u32, a, b.unwrap_or(u32::MAX)];
+        let strength = if full_speed > 0.0 {
+            (self.speed / full_speed).min(1.0)
+        } else {
+            0.0
+        };
+        let params = SfxParams {
+            strength,
+            size,
+            seed: parts
+                .into_iter()
+                .fold(0, |seed, part| hash_u32(seed ^ part)),
+        };
+        SoundEvent::new(self.blow.time, Sound::Effect(Sfx::Impact(material), params))
+            .at(self.position)
+    }
+}
+
+/// Sums up contacts into collisions, in the order of their first contacts and then of the bodies.
+///
+/// `contacts` are the events of [RigidWorld::step] with the times of their steps in s. Their order
+/// does not matter. A box that lands flat touches the ground with four corners and often again in
+/// the next steps, which is one sound. All contacts of the same two bodies in less than `window` s
+/// from the first one are therefore one collision, for which 0.02 is a good start. The next contact
+/// after that starts another one. Contacts without a [ContactEvent::blow] at this `stiffness`,
+/// such as those of resting and rolling bodies, are left out.
+///
+/// Returns an error if a time, the stiffness or the window is not finite, if the stiffness is not
+/// above 0, if the window is negative, if a contact or its speed is not finite or has no impulse
+/// above 0, or if the impulses of a collision add up to more than an `f32` holds.
+///
+/// ```
+/// use symplect3d::audio::{ImpactMaterial, Listener, SoundTimeline};
+/// use symplect3d::glam::{Vec2, Vec3};
+/// use symplect3d::rigid::{impacts, RigidBody, RigidShape, RigidWorld};
+///
+/// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
+/// let triangles = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+/// let shape = RigidShape::from_mesh(&corners, &triangles)?;
+/// let mut world = RigidWorld::default();
+/// world.add(RigidBody::new(&shape, 2600.0, Vec3::Y)?)?;
+/// let (mut contacts, mut events) = (Vec::new(), Vec::new());
+/// for step in 0..960 {
+///     world.step(&|_: Vec2| (0.0, Vec3::Y), 1.0 / 960.0, &mut events)?;
+///     let time = f64::from(step) / 960.0;
+///     contacts.extend(events.drain(..).map(|event| (time, event)));
+/// }
+///
+/// let mut timeline = SoundTimeline::new(2.0);
+/// for impact in impacts(&contacts, 1e9, 0.02)? {
+///     timeline.events.push(impact.sound(ImpactMaterial::Stone, 1.0, 5.0));
+/// }
+/// let ears = Listener { position: Vec3::new(0.0, 1.6, 4.0), ..Default::default() };
+/// let mix = timeline.mix(|_| ears)?;
+/// assert!(!mix.events.is_empty() && mix.samples.iter().any(|s| s[0] != 0.0));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn impacts(
+    contacts: &[(f64, ContactEvent)],
+    stiffness: f32,
+    window: f64,
+) -> Result<Vec<Impact>, &'static str> {
+    if !(stiffness > 0.0 && stiffness.is_finite() && window >= 0.0 && window.is_finite()) {
+        return Err("impacts need a stiffness above 0 and a window of 0 or more, both finite");
+    }
+    let finite = |(time, c): &(f64, ContactEvent)| {
+        time.is_finite()
+            && c.position.is_finite()
+            // The speed. It is not finite if any part of the two is not, or if they are too large.
+            && c.slip.dot(c.normal).is_finite()
+            && c.impulse.is_finite()
+            && c.impulse > 0.0
+            && c.friction_impulse.is_finite()
+    };
+    if !contacts.iter().all(finite) {
+        return Err("contacts must be finite and have an impulse above 0");
+    }
+    let mut blows: Vec<_> = contacts
+        .iter()
+        .filter_map(|(time, contact)| Some((contact, contact.blow(*time, stiffness)?)))
+        .collect();
+    // The contacts of one step in an order that depends on nothing but their values.
+    let key = |c: &ContactEvent| {
+        let vectors = [c.position, c.normal, c.slip].map(|v| v.to_array().map(f32::to_bits));
+        (c.bodies, c.impulse.to_bits(), vectors)
+    };
+    blows.sort_by(|(c, a), (d, b)| {
+        let times = a.time.total_cmp(&b.time);
+        times.then_with(|| key(c).cmp(&key(d)))
+    });
+
+    // Each with the sum of its impulses and that of the places times the impulses.
+    let mut found: Vec<(Impact, f64, DVec3)> = Vec::new();
+    let mut latest = HashMap::new();
+    for (contact, blow) in blows {
+        let speed = -contact.slip.dot(contact.normal);
+        let weight = f64::from(blow.impulse);
+        let place = contact.position.as_dvec3() * weight;
+        let open = latest.get(&contact.bodies).copied();
+        match open.map(|i: usize| &mut found[i]) {
+            Some((impact, sum, places)) if blow.time - impact.blow.time < window => {
+                impact.speed = impact.speed.max(speed);
+                impact.blow.duration = impact.blow.duration.max(blow.duration);
+                *sum += weight;
+                *places += place;
+            }
+            _ => {
+                latest.insert(contact.bodies, found.len());
+                let impact = Impact {
+                    bodies: contact.bodies,
+                    position: contact.position,
+                    speed,
+                    blow,
+                };
+                found.push((impact, weight, place));
+            }
+        }
+    }
+    let merge = |(mut impact, sum, places): (Impact, f64, DVec3)| {
+        // Before the cast, which rounds a sum just above f32::MAX down to it.
+        if sum > f64::from(f32::MAX) {
+            return Err("the impulses of a collision add up to more than an f32 holds");
+        }
+        impact.blow.impulse = sum as f32;
+        impact.position = (places / sum).as_vec3();
+        Ok(impact)
+    };
+    found.into_iter().map(merge).collect()
 }
 
 /// Bodies on a ground, stepped together.

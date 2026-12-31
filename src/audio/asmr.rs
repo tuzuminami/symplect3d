@@ -12,7 +12,7 @@ use std::path::Path;
 
 use super::{
     audio_frame_count, fade, noise_from, noise_seed, replace_file, write_wav, AudioMetrics,
-    SAMPLE_RATE,
+    Samples, SAMPLE_RATE,
 };
 use crate::math::portable::{exp_f64, sin};
 use crate::math::{hash_u32, sin_cos};
@@ -65,19 +65,14 @@ pub(super) fn write_place(
     total_frames: usize,
     heard: impl FnMut([f64; 2]),
 ) -> io::Result<AudioMetrics> {
+    write_wav(w, total_frames, || place(ambience, total_frames), heard)
+}
+
+/// A place before its gain.
+pub(super) fn place(ambience: AsmrAmbience, total_frames: usize) -> Samples {
     match ambience {
-        AsmrAmbience::WinterSnow => write_wav(
-            w,
-            total_frames,
-            || samples(Snow::new(), total_frames),
-            heard,
-        ),
-        AsmrAmbience::RockyShore => write_wav(
-            w,
-            total_frames,
-            || samples(Shore::new(), total_frames),
-            heard,
-        ),
+        AsmrAmbience::WinterSnow => Box::new(samples(Snow::new(), total_frames)),
+        AsmrAmbience::RockyShore => Box::new(samples(Shore::new(), total_frames)),
     }
 }
 

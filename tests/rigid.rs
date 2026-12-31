@@ -1,10 +1,12 @@
 // Expected values come from the C math library, independently of the solver.
 #![allow(clippy::disallowed_methods)]
 
-use symplect3d::audio::ring;
+use symplect3d::audio::{ring, ImpactMaterial, Sfx, Sound};
 use symplect3d::glam::{DVec3, Mat3, Quat, Vec2, Vec3};
 use symplect3d::math::hash_u32;
-use symplect3d::rigid::{ContactEvent, ContactMaterial, RigidBody, RigidShape, RigidWorld};
+use symplect3d::rigid::{
+    impacts, ContactEvent, ContactMaterial, RigidBody, RigidShape, RigidWorld,
+};
 
 const G: f32 = 9.81;
 const DT: f32 = 1.0 / 960.0;
@@ -746,4 +748,209 @@ fn impacts_become_blows_and_resting_contacts_do_not() {
     assert!(events[0].blow(0.0, 0.0).is_none());
     let blows: Vec<_> = events.iter().filter_map(|e| e.blow(0.0, 1e9)).collect();
     assert!(ring(&[], &blows, 480).is_ok());
+}
+
+/// Steps a world and keeps the times of its contacts.
+fn timed(w: &mut RigidWorld, steps: u32) -> Vec<(f64, ContactEvent)> {
+    let mut contacts = Vec::new();
+    for step in 0..steps {
+        let time = f64::from(step) * f64::from(DT);
+        contacts.extend(run(w, &flat, 1).into_iter().map(|event| (time, event)));
+    }
+    contacts
+}
+
+#[test]
+fn a_collision_with_many_contacts_is_one_impact() {
+    let shape = cuboid(Vec3::new(0.1, 0.05, 0.1));
+    let drop = |height: f32| {
+        let dead = material(0.0, 0.5, 0.0);
+        let bodies = [-1.0, 1.0].map(|x| {
+            let height = if x > 0.0 { 2.0 * height } else { height };
+            let body = RigidBody::new(&shape, ROCK, Vec3::new(x, height + 0.05, 0.0));
+            body.unwrap().with_material(dead).unwrap()
+        });
+        let mut w = world(G, bodies);
+        w.ground = dead;
+        timed(&mut w, 1_200)
+    };
+    let contacts = drop(0.5);
+    // Two boxes fall flat on four corners each and then rest, which makes no sound.
+    assert!(contacts.len() > 1_000);
+    let hits = impacts(&contacts, 1e9, 0.02).unwrap();
+    assert_eq!(hits.len(), 2, "{hits:#?}");
+    for (i, hit) in hits.iter().enumerate() {
+        assert_eq!(hit.bodies, (i as u32, None));
+        let fallen = 0.5 * (i + 1) as f32;
+        let speed = (2.0 * G * fallen).sqrt();
+        assert!((hit.speed / speed - 1.0).abs() < 0.02, "{}", hit.speed);
+        let time = f64::from(speed / G);
+        assert!((hit.blow.time - time).abs() < 3.0 / 960.0, "{:?}", hit.blow);
+        // All of the momentum in the middle of the box.
+        let momentum = 0.004 * ROCK * speed;
+        assert!(
+            (hit.blow.impulse / momentum - 1.0).abs() < 0.05,
+            "{:?}",
+            hit.blow
+        );
+        let middle = Vec3::new(i as f32 * 2.0 - 1.0, 0.0, 0.0);
+        assert!((hit.position - middle).length() < 0.01, "{}", hit.position);
+        let own: Vec<_> = contacts
+            .iter()
+            .filter(|(_, c)| c.bodies == hit.bodies)
+            .filter_map(|(t, c)| c.blow(*t, 1e9))
+            .collect();
+        assert!(own.len() >= 4, "{}", own.len());
+        let longest = own.iter().fold(0.0_f32, |max, b| max.max(b.duration));
+        assert_eq!(hit.blow.duration, longest);
+    }
+    // The order of the contacts of different steps does not matter.
+    let mut backwards = contacts.clone();
+    backwards.sort_by(|a, b| b.0.total_cmp(&a.0));
+    assert_eq!(impacts(&backwards, 1e9, 0.02).unwrap(), hits);
+
+    // Faster is stronger, up to full strength, at the time and the place of the contact.
+    let sounds = [0, 1].map(|i| hits[i].sound(ImpactMaterial::Glass, 2.0, 4.0));
+    let params = sounds.map(|event| match event.sound {
+        Sound::Effect(Sfx::Impact(ImpactMaterial::Glass), params) => params,
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(params[0].strength, hits[0].speed / 4.0);
+    assert_eq!((params[1].strength, params[1].size), (1.0, 2.0));
+    assert_ne!(params[0].seed, params[1].seed);
+    // Without a usable speed to compare with, the strength is one that a timeline refuses.
+    for wrong in [0.0, -1.0, f32::NAN] {
+        match hits[0].sound(ImpactMaterial::Glass, 1.0, wrong).sound {
+            Sound::Effect(_, params) => assert_eq!(params.strength, 0.0),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(sounds[0].time, hits[0].blow.time);
+    assert_eq!(sounds[0].position, Some(hits[0].position));
+}
+
+#[test]
+fn the_window_and_the_bodies_separate_impacts() {
+    let contact = |bodies, x: f32, speed: f32, impulse| ContactEvent {
+        bodies,
+        position: Vec3::X * x,
+        normal: Vec3::Y,
+        slip: Vec3::new(3.0, -speed, 0.0),
+        impulse,
+        friction_impulse: Vec3::ZERO,
+    };
+    let (ground, pair) = ((0, None), (0, Some(1)));
+    let contacts = [
+        (0.500, contact(ground, 0.0, 2.0, 1.0)),
+        (0.510, contact(pair, 7.0, 1.0, 5.0)),
+        (0.510, contact(ground, 4.0, 5.0, 3.0)),
+        (0.519, contact(ground, 9.0, 0.4, 9.0)),
+        // Measured from the first contact and not from the latest.
+        (0.525, contact(ground, 2.0, 1.0, 1.0)),
+        (0.540, contact(ground, 2.0, 0.6, 1.0)),
+    ];
+    let found: Vec<_> = impacts(&contacts, 1e9, 0.02)
+        .unwrap()
+        .iter()
+        .map(|i| (i.bodies, i.blow.time, i.speed, i.blow.impulse, i.position.x))
+        .collect();
+    let wanted = [
+        (ground, 0.500, 5.0, 4.0, 3.0),
+        (pair, 0.510, 1.0, 5.0, 7.0),
+        (ground, 0.525, 1.0, 2.0, 2.0),
+    ];
+    assert_eq!(found, wanted);
+    assert_eq!(impacts(&contacts, 1e9, 0.0).unwrap().len(), 5);
+    assert_eq!(impacts(&[], 1e9, 0.02), Ok(vec![]));
+    // The longest contact sets the length, whether it comes first or later.
+    let [short, long] = [1.0, 8.0].map(|impulse| contact(ground, 0.0, 2.0, impulse));
+    let length = long.blow(0.0, 1e9).unwrap().duration;
+    assert!(length > short.blow(0.0, 1e9).unwrap().duration);
+    for [first, second] in [[short, long], [long, short]] {
+        let hits = impacts(&[(0.1, first), (0.11, second)], 1e9, 0.02).unwrap();
+        assert_eq!((hits.len(), hits[0].blow.duration), (1, length));
+    }
+
+    let good = contacts[0];
+    for (stiffness, window) in [
+        (0.0, 0.1),
+        (f32::NAN, 0.1),
+        (f32::INFINITY, 0.1),
+        (1e9, -0.1),
+    ] {
+        impacts(&[good], stiffness, window).unwrap_err();
+    }
+    impacts(&[good], 1e9, f64::NAN).unwrap_err();
+    impacts(&[good], 1e9, f64::INFINITY).unwrap_err();
+    let nan = f32::NAN;
+    let mut bad = [good; 9];
+    bad[0].0 = f64::NAN;
+    bad[1].1.position.y = nan;
+    bad[2].1.normal.y = nan;
+    bad[3].1.slip.y = nan;
+    bad[4].1.impulse = nan;
+    bad[5].1.impulse = 0.0;
+    bad[6].1.friction_impulse.z = nan;
+    bad[7].1.friction_impulse.x = f32::INFINITY;
+    // Finite, but the speed is not.
+    bad[8].1.slip = Vec3::splat(f32::MIN);
+    bad[8].1.normal = Vec3::ONE;
+    for (i, contact) in bad.into_iter().enumerate() {
+        assert!(impacts(&[good, contact], 1e9, 0.1).is_err(), "{i}");
+    }
+}
+
+#[test]
+fn merged_impulses_are_finite_or_refused() {
+    let contact = |impulse| ContactEvent {
+        bodies: (0, None),
+        position: Vec3::X,
+        normal: Vec3::Y,
+        slip: Vec3::NEG_Y,
+        impulse,
+        friction_impulse: Vec3::ZERO,
+    };
+    let twice = |impulse| [0.1, 0.11].map(|time| (time, contact(impulse)));
+    // The sum of two is beyond an f32. Apart, or half as large, they are fine.
+    impacts(&twice(f32::MAX), 1e9, 0.02).unwrap_err();
+    assert_eq!(impacts(&twice(f32::MAX), 1e9, 0.0).unwrap().len(), 2);
+    let hits = impacts(&twice(f32::MAX / 2.0), 1e9, 0.02).unwrap();
+    assert_eq!((hits.len(), hits[0].blow.impulse), (1, f32::MAX));
+    assert_eq!(hits[0].position, Vec3::X);
+    assert!(ring(&[], &[hits[0].blow], 480).is_ok());
+    // A sum beyond f32::MAX that a cast to f32 would round down to it.
+    let (large, small) = (f32::MAX, 2.0_f32.powi(102));
+    assert_eq!((f64::from(large) + f64::from(small)) as f32, f32::MAX);
+    let both = [large, small].map(|impulse| (0.1, contact(impulse)));
+    impacts(&both, 1e9, 0.02).unwrap_err();
+}
+
+#[test]
+fn contacts_of_one_step_may_come_in_any_order() {
+    let contact = |body, x: f32, impulse| {
+        let event = ContactEvent {
+            bodies: (body, None),
+            position: Vec3::X * x,
+            normal: Vec3::Y,
+            slip: Vec3::NEG_Y,
+            impulse,
+            friction_impulse: Vec3::ZERO,
+        };
+        (0.5, event)
+    };
+    // Rounding makes the mean place of the first three depend on the order of the sum.
+    let contacts = [
+        contact(1, 1e9, 1e9),
+        contact(1, 1.0, 1.0),
+        contact(1, -1e9, 1e9),
+        contact(0, 2.0, 1.0),
+    ];
+    for window in [0.0, 0.02] {
+        let hits = impacts(&contacts, 1e9, window).unwrap();
+        assert!(hits.is_sorted_by_key(|hit| hit.bodies), "{hits:?}");
+        for order in [[3, 2, 1, 0], [1, 0, 2, 3], [0, 2, 3, 1]] {
+            let other = order.map(|i| contacts[i]);
+            assert_eq!(impacts(&other, 1e9, window).unwrap(), hits, "{order:?}");
+        }
+    }
 }
