@@ -1219,6 +1219,8 @@ Start with `shishi_odoshi::ShishiOdoshi::new(Tube::BAMBOO)`. The closure passed 
 
 Use `angle()`, `water_level()` and `outflow()` for drawing. `poured()` counts the total volume spilled. Convert `strikes()` with `Strike::blow`, pass the blows and `Tube::modes()` to `audio::ring`, then pan its 48 kHz mono samples to stereo for `audio::save_wav`. The resonances model the wall and the air in the empty chamber. Damping is estimated. The solver and audio run on one CPU thread each.
 
+`audio::save_wav` brings every sound to the same level. To keep the levels of several sounds relative to each other, write them with `audio::save_wav_unscaled`, which applies no gain and counts the samples that it had to clip. `audio::save_wav_at_loudness` applies one gain that reaches a `LoudnessTarget` in LUFS without exceeding a true peak in dBTP. The limit takes priority, and nothing is compressed. The true peak comes from the short filter of the recommendation, which reads low for sound that is strong above 20 kHz, so set a lower limit there. White noise read 1.8 dB lower than with a long filter in one test, and other signals can differ more. The loudness is checked after rounding to 24 bits, because rounding can move a quiet part across a gate of the recommendation. `audio::measure_loudness` returns the integrated loudness of ITU-R BS.1770-4, the greatest loudness over 3 s and 400 ms and the true peak. Knocks and clicks shorter than 400 ms have no integrated loudness. For them use `LoudnessMeasure::Brief`, the loudest 100 ms, which is a measure of this library and not of the recommendation. All of this runs on one thread and gives the same bits on every platform.
+
 ### Module Map
 
 <p><picture>
@@ -1269,6 +1271,7 @@ Rows use columns. Read a row to see what a module depends on. The figure shows t
 | `src/render.rs` | Lockstep `try_render_dual` / `render_dual`, `TimelineSchedule` (1-frame Beauty⇔Clay hard cuts), PNG & split output |
 | `src/audio.rs` | 48 kHz 24-bit stereo procedural natural ASMR synthesizer, impact sounds (`ring`) & WAV writer |
 | `src/audio/asmr.rs` | `synthesize_asmr`: close ambiences of falling snow and of a rocky shore |
+| `src/audio/loudness.rs` | Loudness and true peak after ITU-R BS.1770-4 (`measure_loudness`), WAV files at their own level (`save_wav_unscaled`) or at a target (`save_wav_at_loudness`) |
 | `src/qa.rs` | Rust-native parity/chroma/luminance verifier & JSON report exporter |
 | `src/qa/parity.rs` | `ParityReport`: PSNR, SSIM, largest difference, surfaces and depths of two renders of one frame |
 | `src/balloon.rs` | `Balloon`, a rubber membrane around water that keeps its volume, and bursting |

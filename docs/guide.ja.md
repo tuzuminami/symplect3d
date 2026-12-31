@@ -1219,6 +1219,8 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 
 描画には `angle()`、`water_level()`、`outflow()` を使います。`poured()` は流出した水の累積体積です。`strikes()` の各衝突を `Strike::blow` で変換し、`Tube::modes()` とともに `audio::ring` に渡します。得られた 48 kHz のモノラル音声を左右に振り分け、`audio::save_wav` で保存します。共鳴は竹筒の壁と空の筒内の空気をモデル化し、減衰には推定値を使います。運動と音声の計算にはそれぞれ CPU の 1 スレッドを使います。
 
+`audio::save_wav` はどの音も同じ音量にそろえます。複数の音の大小関係を保つには `audio::save_wav_unscaled` で保存します。ゲインをかけず、クリップしたサンプルの数を返します。`audio::save_wav_at_loudness` は音全体に 1 つのゲインをかけ、dBTP で指定したトゥルーピークの上限を超えない範囲で `LoudnessTarget` の LUFS 値に合わせます。上限を優先し、圧縮はしません。トゥルーピークは勧告の短いフィルタで求めるため、20 kHz より上の成分が強い音では低い値になります。そのような音では上限を低めに指定してください。ある白色雑音では長いフィルタより 1.8 dB 低い値でしたが、信号によっては差がさらに大きくなります。24 ビットへの丸めで静かな部分が勧告のゲートをまたぐことがあるため、ラウドネスは丸めた後の値で確認しています。`audio::measure_loudness` は ITU-R BS.1770-4 の積分ラウドネス、3 秒と 400 ms の最大ラウドネス、トゥルーピークを返します。400 ms より短い打音やクリック音には積分ラウドネスがありません。その場合は、最も大きい 100 ms を測る `LoudnessMeasure::Brief` を使います。これは勧告にはない、本ライブラリ独自の尺度です。計算は 1 スレッドで行い、どの環境でも同じビットになります。
+
 ### モジュール構成
 
 <p><picture>
@@ -1269,6 +1271,7 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 | `src/render.rs` | ロックステップ `try_render_dual` / `render_dual`、`TimelineSchedule`（1 フレーム Beauty⇔Clay ハードカット）、PNG＆分割出力 |
 | `src/audio.rs` | 自然環境音と共鳴モードによる打音の合成、48 kHz 24-bit ステレオ WAV 出力 |
 | `src/audio/asmr.rs` | 降る雪と岩場の波を近くで聞く環境音 `synthesize_asmr` |
+| `src/audio/loudness.rs` | ITU-R BS.1770-4 に沿ったラウドネスとトゥルーピークの測定 `measure_loudness`、音量を変えない WAV 出力 `save_wav_unscaled`、目標音量での WAV 出力 `save_wav_at_loudness` |
 | `src/qa.rs` | Rust ネイティブの整合性／色ズレ／輝度検証と JSON レポート出力 |
 | `src/qa/parity.rs` | `ParityReport`：同じフレームの 2 つの描画の PSNR、SSIM、最大差、面、奥行きの比較 |
 | `src/balloon.rs` | 体積が変わらない水を包んだゴム膜 `Balloon` と破裂 |
