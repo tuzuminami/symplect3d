@@ -1,7 +1,8 @@
-//! Rigid bone hierarchies and linear blend skinning on the CPU.
+//! Rigid bone hierarchies, linear blend skinning and weight transfer on the CPU.
 //!
 //! Bind and animated poses are complete parent-local transforms in the same
 //! bone order. Always deform the original model-space positions and normals.
+//! [SkinWeights::transfer] gives a garment the weights of the body beneath it.
 //!
 //! ```
 //! use symplect3d::glam::Vec3;
@@ -21,6 +22,10 @@ use crate::math::portable;
 use glam::{DAffine3, DMat3, DVec3, Vec3};
 use rayon::prelude::*;
 use std::fmt;
+
+mod cholesky;
+mod transfer;
+pub use transfer::{SkinSurface, TransferError, TransferOptions, TransferSide, TransferredWeights};
 
 /// Invalid input or an unrepresentable result. Indices are zero-based.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -266,6 +271,25 @@ impl Skeleton {
     }
 }
 
+/// Keep the largest `max_influences` of some positive weights and divide by their sum.
+fn normalize_row(mut row: Vec<(usize, f64)>, max_influences: usize) -> Vec<(usize, f64)> {
+    row.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    row.truncate(max_influences);
+    // Accumulate small contributions first. Put the rounding residual
+    // on the largest weight so tiny positive influences are preserved.
+    row.reverse();
+    let sum: f64 = row.iter().map(|&(_, w)| w).sum();
+    let mut result = Vec::with_capacity(row.len());
+    let mut partial = 0.0;
+    for &(bone, w) in &row[..row.len() - 1] {
+        let weight = w / sum;
+        partial += weight;
+        result.push((bone, weight));
+    }
+    result.push((row[row.len() - 1].0, 1.0 - partial));
+    result
+}
+
 /// One normalized, sparse influence list per vertex.
 #[derive(Clone, Debug)]
 pub struct SkinWeights {
@@ -305,21 +329,8 @@ impl SkinWeights {
             if row.is_empty() {
                 return Err(SkinningError::ZeroWeightSum { vertex });
             }
-            row.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            row.truncate(max_influences);
-            // Accumulate small contributions first. Put the rounding residual
-            // on the largest weight so tiny positive influences are preserved.
-            row.reverse();
-            let sum: f64 = row.iter().map(|&(_, w)| f64::from(w)).sum();
-            let mut result = Vec::with_capacity(row.len());
-            let mut partial = 0.0;
-            for &(bone, w) in &row[..row.len() - 1] {
-                let weight = f64::from(w) / sum;
-                partial += weight;
-                result.push((bone, weight));
-            }
-            result.push((row[row.len() - 1].0, 1.0 - partial));
-            normalized.push(result);
+            let row = row.into_iter().map(|(b, w)| (b, f64::from(w))).collect();
+            normalized.push(normalize_row(row, max_influences));
         }
         Ok(Self {
             bones,

@@ -27,7 +27,7 @@
 //! - [`field`], [`sea`], [`shore`], [`fluid`], [`film`], [`drip`], [`foam`]
 //! - [`cloth`] (including [`cloth::LayeredClothWorld`]), [`strand`], [`rope`], [`leaf`], [`foliage`]
 //! - [`rigid`], [`balloon`], [`slug`], [`snow`], [`shishi_odoshi`], [`gait`]
-//! - [`skinning`] (bone hierarchies and linear blend skinning)
+//! - [`skinning`] (bone hierarchies, linear blend skinning and weight transfer to garments)
 //! - `soft_tissue` (feature `adult-motion`, adult avatars only)
 //!
 //! **4. Built-in scenes and verification**

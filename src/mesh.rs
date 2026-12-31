@@ -98,7 +98,7 @@ fn invalid(message: &'static str) -> io::Error {
 
 /// The unit normal of a triangle, or `None` if its corners lie on one line or nearly so.
 /// A needle with two long sides and one very short side is a triangle.
-fn face_normal([a, b, c]: [Vec3; 3]) -> Option<Vec3> {
+pub(crate) fn face_normal([a, b, c]: [Vec3; 3]) -> Option<Vec3> {
     let (ab, ac) = (b.as_dvec3() - a.as_dvec3(), c.as_dvec3() - a.as_dvec3());
     let cross = ab.cross(ac);
     let area2 = cross.length_squared();

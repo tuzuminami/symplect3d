@@ -1126,3 +1126,108 @@ fn a_capsule_hit_that_rounds_onto_the_axis_has_a_unit_normal() {
         assert_eq!(normal, Vec3::X, "{a} {b}");
     }
 }
+
+/// The distance from `p` to a triangle: to its plane if the foot lies inside, otherwise to
+/// the nearest of its edges.
+fn distance_to_triangle(p: DVec3, [a, b, c]: [DVec3; 3]) -> f64 {
+    let normal = (b - a).cross(c - a);
+    let edges = [(a, b), (b, c), (c, a)];
+    let inside = |&(from, to): &(DVec3, DVec3)| (to - from).cross(p - from).dot(normal) >= 0.0;
+    if normal != DVec3::ZERO && edges.iter().all(inside) {
+        return ((p - a).dot(normal) / normal.length()).abs();
+    }
+    let to_edge = |(from, to): (DVec3, DVec3)| {
+        let along = to - from;
+        let t = (p - from).dot(along) / along.length_squared().max(f64::MIN_POSITIVE);
+        p.distance(from + along * t.clamp(0.0, 1.0))
+    };
+    edges.into_iter().map(to_edge).fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn the_closest_point_matches_a_loop_with_ties_to_the_lower_index() {
+    let mut random = Random(11);
+    let mut triangles = triangle_soup(&mut random, 300);
+    // On a lattice many distances are equal. Some triangles are the same, some have no area.
+    let snap = |v: Vec3| (v * 2.0).round() * 0.5;
+    for _ in 0..300 {
+        triangles.push([(); 3].map(|()| snap(random.point(3.0))));
+    }
+    for i in 0..60 {
+        triangles.push(triangles[300 + i]);
+        let [a, b, _] = triangles[i];
+        triangles.push([a, b, a]);
+    }
+    // Shuffled, so that the lower index is not always met first.
+    for i in (1..triangles.len()).rev() {
+        triangles.swap(i, (random.unit() * i as f32) as usize);
+    }
+    let positions: Vec<Vec3> = triangles.iter().flatten().copied().collect();
+    let indices: Vec<[u32; 3]> = (0..triangles.len() as u32)
+        .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
+        .collect();
+    let tree = TriangleBvh::new(&positions, &indices).unwrap();
+    let alone: Vec<_> = triangles
+        .iter()
+        .map(|t| TriangleBvh::new(t, &[[0, 1, 2]]).unwrap())
+        .collect();
+    let mut ties = 0;
+    for i in 0..900 {
+        let p = match i % 3 {
+            0 => random.point(6.0),
+            1 => snap(random.point(4.0)),
+            _ => positions[(random.unit() * positions.len() as f32) as usize],
+        };
+        let near = tree.closest_point(p).unwrap();
+        let each: Vec<_> = alone.iter().map(|t| t.closest_point(p).unwrap()).collect();
+        let least = each.iter().map(|n| n.distance_squared);
+        let least = least.fold(f64::INFINITY, f64::min);
+        let first = each.iter().position(|n| n.distance_squared == least);
+        let first = first.unwrap();
+        ties += usize::from(
+            each[first + 1..]
+                .iter()
+                .any(|n| n.distance_squared == least),
+        );
+        assert_eq!(near.triangle as usize, first, "{p:?}");
+        assert_eq!(near.distance_squared.to_bits(), least.to_bits());
+        assert_eq!(near.weights, each[first].weights);
+        // Without this the result could depend on the boxes that the walk skips.
+        for (n, t) in each.iter().zip(&triangles) {
+            let [low, high] = [t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2])];
+            let p = p.as_dvec3();
+            let outside = (low.as_dvec3() - p).max(p - high.as_dvec3());
+            let bound = outside.max(DVec3::ZERO).length_squared();
+            assert!(n.distance_squared >= bound, "nearer than the box");
+        }
+
+        let corners = triangles[first].map(|v| v.as_dvec3());
+        let p = p.as_dvec3();
+        let [u, v, w] = near.weights;
+        assert!(near.weights.iter().all(|w| (0.0..=1.0).contains(w)));
+        assert!((u + v + w - 1.0).abs() < 1e-14);
+        let foot = corners[0] * u + corners[1] * v + corners[2] * w;
+        let distance = near.distance_squared.sqrt();
+        assert!((foot.distance(p) - distance).abs() < 1e-12);
+        assert!((distance_to_triangle(p, corners) - distance).abs() < 1e-12);
+        for t in &triangles {
+            let other = distance_to_triangle(p, t.map(|v| v.as_dvec3()));
+            assert!(distance <= other + 1e-12, "{distance} > {other}");
+        }
+    }
+    assert!(ties > 200, "{ties} ties");
+}
+
+#[test]
+fn the_closest_point_needs_a_mesh_and_a_finite_point() {
+    let empty = TriangleBvh::new(&[], &[]).unwrap();
+    assert_eq!(empty.closest_point(Vec3::ZERO), None);
+    let tree = TriangleBvh::new(&[Vec3::ZERO, Vec3::X, Vec3::Y], &[[0, 1, 2]]).unwrap();
+    for bad in [f32::NAN, f32::INFINITY] {
+        assert_eq!(tree.closest_point(Vec3::new(0.0, bad, 0.0)), None);
+    }
+    // The weights at a corner are exact, and there is no limit on the distance.
+    let near = tree.closest_point(Vec3::new(1e12, -1.0, 0.0)).unwrap();
+    assert_eq!(near.weights, [0.0, 1.0, 0.0]);
+    assert!(near.distance_squared > 9e23);
+}

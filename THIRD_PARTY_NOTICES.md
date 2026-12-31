@@ -59,6 +59,14 @@ Copyright 2026 Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, Anka He Ch
 
 Design reference for interleaved penetration truncation in cloth::LayeredClothWorld, after arXiv:2612.31513v2.
 
+### RSW — design credit
+
+[Robust Skin Weights Transfer Code by Rinat Abdrashitov](https://github.com/rin-23/RobustSkinWeightsTransferCode/blob/a60263c17f38625b98a62bea09c91f61f7b865f0/README.md)
+
+Copyright (c) 2024 Rinat Abdrashitov · project under MIT ([upstream license](https://github.com/rin-23/RobustSkinWeightsTransferCode/blob/a60263c17f38625b98a62bea09c91f61f7b865f0/LICENSE))
+
+Method reference for body-to-garment skin-weight transfer via inpainting. The Rust code was written for this project. It follows the method, the default settings and the smoothing rule, and one test compares with values computed by the reference. No upstream code is bundled.
+
 ## Cargo dependencies
 
 The source distribution bundles none of these crates. A compiled binary contains them

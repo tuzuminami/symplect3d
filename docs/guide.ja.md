@@ -1364,6 +1364,7 @@ Claude Opus 5.6 などのマルチモーダルモデルに、元の 2 枚、診�
 - 同一条件で `geometry_hash` を比較します。対象は各画素の最初のサンプルのサーフェス ID と、この 2 シーンでは 0.1 mm 単位に丸めた深度です。一致しても、それ以外の変化は検出できません。
 - `cargo test --test render serial_and_rayon` で、Rayon の 1、2、4 スレッドによる描画と粒子の更新を逐次実行と比較します。両パスの RGB バッファ、サーフェス ID、丸め前の深度、粒子の位置と速度がビット単位で一致することを確認します。布は `cargo test --test cloth`、重ねた布は `cargo test --test layered_cloth`、糸は `cargo test --test strand`、皮膚は `cargo test --test subsurface`、葉は `cargo test --test leaf`、液膜は `cargo test --test film`、ししおどしは `cargo test --test shishi_odoshi` で同様に確認します。
 - `cargo test --test skinning` で、骨の階層と線形ブレンドスキニングを 8 件のテストで確認します。Rayon の 1、2、4、8 スレッドで、位置、法線、三角形のインデックスがバイト単位で一致するかも調べます。
+- `cargo test --test skin_transfer` で、体から衣服へのスキンウェイト転写を 13 件のテストで確認します。エラー処理、参照実装で計算した値との比較、Rayon の 1、2、4、8 スレッドでのウェイトと変形後の頂点の CRC32 固定値を含みます。
 - `cargo test --features wgpu --test gpu` で、その環境のすべてのアダプタについて GPU カーネルの結果が CPU とビット単位で一致することを確認します。アダプタがなければスキップします。`SYMPLECT3D_REQUIRE_GPU=1` を設定すると、スキップせずに失敗します。`--test gpu_render` は同じ条件で、GPU の描画が `ParityReport` の許容範囲で CPU と一致することを確認します。
 - `NEEDS_FIX` の場合は該当フレームを特定し、回帰テストを追加して再描画します。レポートと等倍画像を確認してから `PASS` にします。
 
