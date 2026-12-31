@@ -904,12 +904,13 @@ pub fn impacts(
         }
     }
     let merge = |(mut impact, sum, places): (Impact, f64, DVec3)| {
+        // Before the cast, which rounds a sum just above f32::MAX down to it.
+        if sum > f64::from(f32::MAX) {
+            return Err("the impulses of a collision add up to more than an f32 holds");
+        }
         impact.blow.impulse = sum as f32;
         impact.position = (places / sum).as_vec3();
-        let finite = impact.blow.impulse.is_finite();
-        finite
-            .then_some(impact)
-            .ok_or("the impulses of a collision add up to more than an f32 holds")
+        Ok(impact)
     };
     found.into_iter().map(merge).collect()
 }

@@ -918,6 +918,11 @@ fn merged_impulses_are_finite_or_refused() {
     assert_eq!((hits.len(), hits[0].blow.impulse), (1, f32::MAX));
     assert_eq!(hits[0].position, Vec3::X);
     assert!(ring(&[], &[hits[0].blow], 480).is_ok());
+    // A sum beyond f32::MAX that a cast to f32 would round down to it.
+    let (large, small) = (f32::MAX, 2.0_f32.powi(102));
+    assert_eq!((f64::from(large) + f64::from(small)) as f32, f32::MAX);
+    let both = [large, small].map(|impulse| (0.1, contact(impulse)));
+    impacts(&both, 1e9, 0.02).unwrap_err();
 }
 
 #[test]
