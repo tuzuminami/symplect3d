@@ -1221,6 +1221,8 @@ Use `angle()`, `water_level()` and `outflow()` for drawing. `poured()` counts th
 
 `audio::save_wav` brings every sound to the same level. To keep the levels of several sounds relative to each other, write them with `audio::save_wav_unscaled`, which applies no gain and counts the samples that it had to clip. `audio::save_wav_at_loudness` applies one gain that reaches a `LoudnessTarget` in LUFS without exceeding a true peak in dBTP. The limit takes priority, and nothing is compressed. The true peak comes from the short filter of the recommendation, which reads low for sound that is strong above 20 kHz, so set a lower limit there. White noise read 1.8 dB lower than with a long filter in one test, and other signals can differ more. The loudness is checked after rounding to 24 bits, because rounding can move a quiet part across a gate of the recommendation. `audio::measure_loudness` returns the integrated loudness of ITU-R BS.1770-4, the greatest loudness over 3 s and 400 ms and the true peak. Knocks and clicks shorter than 400 ms have no integrated loudness. For them use `LoudnessMeasure::Brief`, the loudest 100 ms, which is a measure of this library and not of the recommendation. All of this runs on one thread and gives the same bits on every platform.
 
+`audio::synthesize_sfx` makes the sound of a single event without a simulation: a blow on stone, wood, metal or glass, a step on concrete, limestone, basalt or snow, a drop or a splash of water, or cloth that rustles. `SfxParams` holds the strength, the size and the seed. Harder events are louder, larger ones are lower, and each seed gives a slightly different sound. `FootstepGround::from_surface` finds the ground for a `surface::SurfaceKind`. The event is at the first sample, so put that sample at the time of the contact in the picture. The level is part of the result, so save it with `save_wav_unscaled`. `cargo run --release --example sfx_audition` writes every effect into one WAV and prints when each one starts. The effects are models that were fitted to no recording, and no person has judged them by ear yet.
+
 ### Module Map
 
 <p><picture>
@@ -1272,6 +1274,7 @@ Rows use columns. Read a row to see what a module depends on. The figure shows t
 | `src/audio.rs` | 48 kHz 24-bit stereo procedural natural ASMR synthesizer, impact sounds (`ring`) & WAV writer |
 | `src/audio/asmr.rs` | `synthesize_asmr`: close ambiences of falling snow and of a rocky shore |
 | `src/audio/loudness.rs` | Loudness and true peak after ITU-R BS.1770-4 (`measure_loudness`), WAV files at their own level (`save_wav_unscaled`) or at a target (`save_wav_at_loudness`) |
+| `src/audio/sfx.rs` | `synthesize_sfx`: sound effects of single events (impacts, footsteps, water and cloth) |
 | `src/qa.rs` | Rust-native parity/chroma/luminance verifier & JSON report exporter |
 | `src/qa/parity.rs` | `ParityReport`: PSNR, SSIM, largest difference, surfaces and depths of two renders of one frame |
 | `src/balloon.rs` | `Balloon`, a rubber membrane around water that keeps its volume, and bursting |
@@ -1322,6 +1325,7 @@ Rows use columns. Read a row to see what a module depends on. The figure shows t
 | `examples/surface_gallery.rs` | The procedural surface presets of `surface` as balls and swatches |
 | `examples/saved_states.rs` | Saves a simulation per frame and renders from the files |
 | `examples/impact_take.rs` | Bakes the collision of two blocks into one file per step and draws the steps in any order |
+| `examples/sfx_audition.rs` | Writes every sound effect into one WAV to listen to |
 | `examples/kernel_bench.rs` | Times one step of each simulation and hashes the result |
 | `scripts/farm.py` | Splits a sequence into jobs for several machines |
 | `scripts/pgo.py` | Profile-guided build that checks the output bytes |
@@ -1376,6 +1380,8 @@ Give a multimodal reviewer such as Claude Opus 5.6 the original pair, all three 
 [Craft tips: shape first, then surface](craft-tips.md) covers procedural and image-generated textures, where to find external assets and how to check them before use. Shape, color, shading and light come first, and the Clay pass shows whether the form holds up without texture.
 
 Where that page says "public-domain dedication", it means [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). The dedication waives copyright and related rights as far as the law allows. It does not waive trademark or patent rights and does not clear the rights of other people. Check the license of each asset, keep external files outside the repository and record where they came from.
+
+The idea of a small set of sound effects, each with a clear use, a moment to align with the picture and a level that fits the others, was inspired by the [SFX Kit by Wyzowl](https://github.com/wyzowl/sfx-kit), which its authors dedicate to the public domain under CC0 1.0. symplect3d contains none of its sounds, data or text. The effects of `audio::synthesize_sfx` are computed in Rust.
 
 ## 7. Roadmap
 

@@ -113,14 +113,14 @@ impl Filter {
         Self::new([b, 2.0 * b, b], (alpha, cos))
     }
 
-    fn high_pass(frequency: f64, q: f64) -> Self {
+    pub(super) fn high_pass(frequency: f64, q: f64) -> Self {
         let (alpha, cos) = Self::angle(frequency, q);
         let b = 0.5 * (1.0 + cos);
         Self::new([b, -2.0 * b, b], (alpha, cos))
     }
 
     /// Gain 1 at the frequency.
-    fn band_pass(frequency: f64, q: f64) -> Self {
+    pub(super) fn band_pass(frequency: f64, q: f64) -> Self {
         let (alpha, cos) = Self::angle(frequency, q);
         Self::new([alpha, 0.0, -alpha], (alpha, cos))
     }
@@ -141,11 +141,11 @@ fn noise(frame: usize, channel: usize, stream: u32) -> f64 {
 }
 
 /// Random number from 0 to below 1.
-fn random(key: u32, channel: u32) -> f64 {
+pub(super) fn random(key: u32, channel: u32) -> f64 {
     f64::from(hash_u32(key ^ channel) >> 8) / 16_777_216.0
 }
 
-fn step(edge0: f64, edge1: f64, x: f64) -> f64 {
+pub(super) fn step(edge0: f64, edge1: f64, x: f64) -> f64 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
