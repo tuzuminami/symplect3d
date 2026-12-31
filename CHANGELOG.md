@@ -9,6 +9,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - `audio::measure_loudness` measures stereo samples at 48 kHz after Recommendation ITU-R BS.1770-4: the gated integrated loudness, the greatest loudness over 3 s and 400 ms and the true peak between the samples. For effects shorter than 400 ms it also gives the greatest loudness over 100 ms (`BRIEF_WINDOW_MS`), which is not part of the recommendation. The bits are the same on every platform.
 - `audio::save_wav_unscaled` writes samples without normalization, so that several sounds keep their levels relative to each other, and counts the samples that it clips. `audio::save_wav_at_loudness` applies one gain that reaches a `LoudnessTarget` in LUFS without exceeding a true peak in dBTP. Both return a `WavReport` with the levels of the file. The bytes of `save_wav` and of the built-in sounds do not change.
 
+### Added: sound effects of single events
+
+- `audio::synthesize_sfx` makes short mono sounds at 48 kHz from an `Sfx` and its strength, size and seed: blows on stone, wood, metal and glass (`ImpactMaterial`), steps on concrete, limestone, basalt and snow, dry or wet (`FootstepGround`, also from a `surface::SurfaceKind`), a drop and a splash of water, and cloth that rustles for a chosen time at a chosen speed. Harder events are louder and larger ones are lower. The event is at the first sample, and the samples have the same bits on every platform. The effects are models that were fitted to no recording, and no person has judged them by ear for this change. No built-in scene uses them. `examples/sfx_audition.rs` writes all of them into one WAV to listen to.
+
 ## [0.5.0] - 2026-12-31
 
 The default output of the CPU has the same bytes as in v0.4.0. New behavior comes from new commands, options and library APIs. The GPU preview needs the cargo feature `wgpu`, which is off by default. The default build gains no dependency. No built-in scene uses the new snow, sea water, wet stone, gait or surface blocks.

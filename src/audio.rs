@@ -9,6 +9,7 @@
 //! reported from a verification on Linux.
 //!
 //! [synthesize_asmr] writes quiet places heard from close by, which no built-in scene uses.
+//! [synthesize_sfx] makes the short sounds of single events: impacts, steps, water and cloth.
 //!
 //! [measure_loudness] finds the loudness and the true peak of a sound. [save_wav] brings every
 //! sound to the same level, while [save_wav_unscaled] keeps the levels as they are and
@@ -16,12 +17,14 @@
 
 mod asmr;
 mod loudness;
+mod sfx;
 
 pub use asmr::{synthesize_asmr, AsmrAmbience};
 pub use loudness::{
     measure_loudness, save_wav_at_loudness, save_wav_unscaled, Loudness, LoudnessMeasure,
     LoudnessTarget, WavReport, BRIEF_WINDOW_MS,
 };
+pub use sfx::{synthesize_sfx, FootstepGround, ImpactMaterial, Sfx, SfxParams};
 
 use std::array::from_fn;
 use std::f64::consts::{FRAC_PI_2, PI};
