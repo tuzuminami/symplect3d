@@ -167,8 +167,8 @@ pub fn save_wav_unscaled<P: AsRef<Path>>(
 /// so lower the limit for it. [Loudness::true_peak_dbtp] gives examples.
 ///
 /// The loudness of the file is within 0.01 LU of the target unless the peaks limit it. For an
-/// integrated loudness the gain can move by a few PCM steps or more, because rounding to 24 bits
-/// can move a block of the sound across a gate of BS.1770. If no gain tried reaches the target,
+/// integrated loudness the gain can differ from the exact one, because rounding to 24 bits can
+/// move a block of the sound across a gate of BS.1770. If no gain tried reaches the target,
 /// the file gets the closest one. [WavReport::loudness] always has the loudness of the file.
 /// Another meter can judge a block so close to a gate differently.
 ///
@@ -228,9 +228,9 @@ pub fn save_wav_at_loudness<P: AsRef<Path>>(
     let limit = exp_f64(target.max_true_peak_dbtp * (LN_10 / 20.0)) - ROUNDING_PEAK / PCM_MAX;
     let most = limit / heard.peak;
     let gain = match target.measure {
-        LoudnessMeasure::Integrated => settle(samples, &heard.blocks(), wanted.min(most), most),
+        LoudnessMeasure::Integrated => settle(samples, target.lufs, wanted, most),
         // The greatest value of a window follows the gain smoothly. Rounding moves it by less
-        // than 0.003 LU at any loudness above -70 LUFS.
+        // than 0.004 LU at any loudness above -70 LUFS.
         _ => wanted.min(most),
     };
     let report = write(gain)?;
@@ -242,63 +242,67 @@ pub fn save_wav_at_loudness<P: AsRef<Path>>(
 
 /// Greatest distance in LU from the integrated loudness asked for.
 const TOLERANCE: f64 = 0.01;
-/// Gains to try on each side of a gain, half a PCM step of the greatest sample apart.
-const NUDGES: usize = 16;
-const ROUNDS: usize = 4;
+/// How much farther from the center each gain to try is than the one before.
+const SPREAD: f64 = 1.5;
+/// Greatest number of gains to search around.
+const CENTERS: usize = 4;
 
-/// Returns a gain close to `gain`, and at most `most`, with which the sound still has its
-/// integrated loudness after rounding to PCM.
+/// Returns a gain of at most `most` with which the sound has the integrated loudness `lufs` after
+/// rounding to PCM, or less if `most` is below `wanted`, the gain without rounding. If no gain
+/// tried does that, returns the one that comes closest.
 ///
 /// Rounding changes the power of a block by very little, but that can move a block across a gate
-/// and the loudness by several LU. The first gain nearly always passes. Otherwise a gain a few
-/// steps away rounds differently. If none of them passes, the search goes on around a gain that
-/// makes up for the difference. `blocks` are those of the sound before the gain.
-fn settle(samples: &[[f32; 2]], blocks: &[f64], gain: f64, most: f64) -> f64 {
-    let expected = integrated(blocks, gain * gain);
-    // How far the file would be above the loudness expected, in LU.
+/// and the loudness by several LU. The first gain nearly always passes. Otherwise a gain close to
+/// it rounds differently: half a PCM step of the greatest sample is enough to change the loud
+/// blocks, but a block far below them needs a much longer way. The distances therefore grow until
+/// the gain alone would use up the tolerance. If none of these gains passes, the search goes on
+/// around those that would make up for the differences found.
+fn settle(samples: &[[f32; 2]], lufs: f64, wanted: f64, most: f64) -> f64 {
+    // How far the file would be above the target, in LU.
     let excess = |gain: f64| {
         let mut meter = Meter::default();
         for frame in samples {
             meter.weigh(frame.map(|s| f64::from(pcm_of(s, gain * PCM_MAX)) / PCM_MAX));
         }
-        let found = integrated(&meter.finish().blocks(), 1.0);
-        if found == expected {
-            0.0
-        } else {
-            10.0 * (log10_f64(found.max(1e-30)) - log10_f64(expected.max(1e-30)))
-        }
+        let found = lufs_of(integrated(&meter.finish().blocks(), 1.0));
+        // Silence counts as far too quiet.
+        found.unwrap_or(-300.0) - lufs
     };
+    let first = wanted.min(most);
     let greatest = samples
         .iter()
         .flatten()
         .fold(0.0_f64, |most, s| most.max(f64::from(s.abs())));
-    let half_step = 0.5 / (PCM_MAX * greatest);
-    let mut center = gain;
-    let mut best = (f64::INFINITY, gain);
-    for _ in 0..ROUNDS {
-        let mut first = None;
-        for i in 0..=2 * NUDGES {
-            // 0, 1, -1, 2, -2 and so on.
-            let distance = i.div_ceil(2) as f64 * half_step;
-            let near = if i % 2 == 1 {
-                center + distance
-            } else {
-                center - distance
-            };
-            if near <= 0.0 || near > most {
+    let reach = TOLERANCE * (LN_10 / 20.0);
+    let mut offsets = vec![0.0];
+    let mut offset = 0.5 / (PCM_MAX * greatest * first);
+    while offset <= reach {
+        offsets.extend([offset, -offset]);
+        offset *= SPREAD;
+    }
+    let mut centers = vec![first];
+    let mut best = (f64::INFINITY, first);
+    let mut next = 0;
+    while let Some(&center) = centers.get(next) {
+        next += 1;
+        for offset in &offsets {
+            let gain = center * (1.0 + offset);
+            if gain > most {
                 continue;
             }
-            let excess = excess(near);
-            if excess.abs() <= TOLERANCE {
-                return near;
+            let excess = excess(gain);
+            if excess.abs() <= TOLERANCE || (excess < 0.0 && most < wanted) {
+                return gain;
             }
             if excess.abs() < best.0 {
-                best = (excess.abs(), near);
+                best = (excess.abs(), gain);
             }
-            first.get_or_insert(excess);
+            let other = (gain * exp_f64(-excess * (LN_10 / 20.0))).min(most);
+            let known = |center: &f64| (other / center - 1.0).abs() <= reach;
+            if centers.len() < CENTERS && !centers.iter().any(known) {
+                centers.push(other);
+            }
         }
-        let correction = exp_f64(-first.unwrap_or(0.0) * (LN_10 / 20.0));
-        center = (center * correction).min(most);
     }
     best.1
 }

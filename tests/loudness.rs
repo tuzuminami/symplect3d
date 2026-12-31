@@ -415,10 +415,10 @@ fn a_faint_sound_reaches_its_integrated_target() {
 }
 
 /// Bursts of 50 ms at 12 kHz in the left channel, each with its first frame and its amplitude.
-fn bursts(frames: usize, bursts: &[(usize, f32)]) -> Sound {
+fn bursts(frames: usize, bursts: &[(usize, usize, f32)]) -> Sound {
     let mut sound = vec![[0.0; 2]; frames];
-    for &(start, amplitude) in bursts {
-        for (i, frame) in sound[start..start + 2_400].iter_mut().enumerate() {
+    for &(start, length, amplitude) in bursts {
+        for (i, frame) in sound[start..start + length].iter_mut().enumerate() {
             frame[0] = if i % 4 < 2 { amplitude } else { -amplitude };
         }
     }
@@ -434,6 +434,8 @@ fn check_target(lufs: f64, limit: f64, sound: &Sound) {
     assert!(report.peak_limited || found >= lufs - 0.01, "{context}");
     let peak = report.loudness.true_peak_dbtp.unwrap();
     assert!(peak <= limit, "{context}");
+    // A sound that its peaks limit is as loud as they allow.
+    assert!(!report.peak_limited || peak > limit - 0.011, "{context}");
     let peak_of_file = measure_loudness(&read(&wav)).unwrap().true_peak_dbtp;
     near(peak_of_file, peak, 1e-5);
 }
@@ -445,7 +447,7 @@ fn rounding_to_pcm_cannot_push_a_block_across_a_gate() {
     // the samples can decide that.
     for ulps in -4..=4 {
         let soft = f32::from_bits(0.229_415_74_f32.to_bits().wrapping_add_signed(ulps));
-        let sound = bursts(24_000, &[(0, 1.0), (19_200, soft)]);
+        let sound = bursts(24_000, &[(0, 2_400, 1.0), (19_200, 2_400, soft)]);
         for (lufs, limit) in [
             (-24.0, -1.0),
             (-31.7, -1.0),
@@ -458,14 +460,33 @@ fn rounding_to_pcm_cannot_push_a_block_across_a_gate() {
 }
 
 #[test]
+fn a_block_far_below_the_peak_cannot_cross_a_gate_either() {
+    // The sound at the gate is up to 44 dB below the burst. Gains a few PCM steps of the burst
+    // apart all round it in the same way.
+    for (loud, soft, lufs, limit) in [
+        (48, 6.645_157e-3_f32, -30.579, -0.688_173_059_144_134_6),
+        (240, 1.487_103_1e-2, -26.924, -3.529_88),
+        (2_400, 4.703_505e-2, -25.462, -16.689_62),
+    ] {
+        for ulps in (-60..=60).step_by(12) {
+            let soft = f32::from_bits(soft.to_bits().wrapping_add_signed(ulps));
+            let sound = bursts(48_000, &[(0, loud, 1.0), (24_000, 24_000, soft)]);
+            for limit in [limit, limit - 2.0] {
+                check_target(lufs, limit, &sound);
+            }
+        }
+    }
+}
+
+#[test]
 fn several_blocks_at_a_gate_reach_the_target_together() {
     // Three soft bursts at the gate round on their own. No gain near the first one makes all of
     // them count or none, so the search has to go on around another gain.
     let mut parts = Vec::new();
     for i in 0..3 {
         let soft = f32::from_bits(0x3e60_86dd + hash_u32(i as u32) % 5);
-        parts.push((48_000 * i + 4_800, 1.0));
-        parts.push((48_000 * i + 28_800, soft));
+        parts.push((48_000 * i + 4_800, 2_400, 1.0));
+        parts.push((48_000 * i + 28_800, 2_400, soft));
     }
     check_target(-30.0, 0.0, &bursts(158_400, &parts));
 }
@@ -552,7 +573,7 @@ fn threads_and_platforms_do_not_change_a_bit() {
     sounds.extend((1..=6).map(|i| noise(i, 0.1 * i as f32, 1_000 * i as usize)));
     let serial: Vec<_> = sounds.iter().map(everything).collect();
     // The first gain for this sound fails after rounding.
-    let edge = bursts(24_000, &[(0, 1.0), (19_200, 0.229_415_74)]);
+    let edge = bursts(24_000, &[(0, 2_400, 1.0), (19_200, 2_400, 0.229_415_74)]);
     let settle = |_| {
         let (report, wav) = at(LoudnessMeasure::Integrated, -24.0, -1.0, &edge);
         (report.gain_db.to_bits(), wav)
