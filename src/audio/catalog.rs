@@ -9,6 +9,7 @@
 use std::f64::consts::TAU;
 use std::fmt;
 use std::io::{self, Write};
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use rayon::prelude::*;
@@ -34,6 +35,9 @@ const SCHEMA_VERSION: u32 = 1;
 /// measurements. [synthesize_wav_with](super::synthesize_wav_with) and
 /// [synthesize_asmr](super::synthesize_asmr) write longer ones.
 pub const MAX_CATALOG_SECONDS: f32 = 60.0;
+
+/// Lengths in s of an ambience as a [Sound]. One sample is the shortest file.
+const DURATIONS: RangeInclusive<f32> = 1.0 / SAMPLE_RATE as f32..=MAX_CATALOG_SECONDS;
 
 /// Length in s of the ambiences in the catalog, which is the default of the `audio` command.
 const AMBIENCE_SECONDS: f32 = 5.0;
@@ -160,11 +164,10 @@ impl SoundParameter {
                 None,
                 ParameterValues::Choice(BuiltinScene::all().iter().map(|s| s.name()).collect()),
             ),
-            // One sample is the shortest file.
             "duration" => (
                 "Length of the sound. The audio command also writes longer ones.",
                 Some("s"),
-                number(1.0 / SAMPLE_RATE as f32, MAX_CATALOG_SECONDS),
+                number(*DURATIONS.start(), *DURATIONS.end()),
             ),
             _ => unreachable!("a setting without a description"),
         };
@@ -674,13 +677,12 @@ impl Prepared {
 }
 
 fn ambience_frames(length: f32) -> io::Result<usize> {
-    let frames = audio_frame_count(length)?;
-    if length > MAX_CATALOG_SECONDS {
+    if !DURATIONS.contains(&length) {
         return Err(invalid(&format!(
-            "an ambience of the catalog lasts at most {MAX_CATALOG_SECONDS} s"
+            "an ambience of the catalog lasts from one sample to {MAX_CATALOG_SECONDS} s"
         )));
     }
-    Ok(frames)
+    audio_frame_count(length)
 }
 
 /// The time in s of a frame.

@@ -237,8 +237,8 @@ fn the_ranges_are_those_of_the_synthesizer_to_the_last_bit() {
                             (Sound::Effect(Sfx::ClothRustle { speed, .. }, _), "speed") => {
                                 *speed = value;
                             }
-                            // Half a sample still rounds to one, and a minute takes long here.
-                            (_, "duration") if accepted || value < 1.0 => continue,
+                            // A minute takes long here.
+                            (_, "duration") if value == max => continue,
                             (Sound::Ambience(_, _, length) | Sound::Asmr(_, length), _) => {
                                 *length = value;
                             }
@@ -343,6 +343,9 @@ fn wrong_settings_leave_an_existing_file_as_it_is() {
         effect(step, 0.5),
         Sound::Asmr(AsmrAmbience::WinterSnow, 61.0),
         Sound::Asmr(AsmrAmbience::RockyShore, 0.0),
+        // Less than one sample, although it rounds to one.
+        Sound::Asmr(AsmrAmbience::WinterSnow, 0.000_015),
+        Sound::Ambience(preset, AudioProfile::Balanced, 0.000_015),
         Sound::Ambience(preset, AudioProfile::Legacy, 61.0),
         Sound::Ambience(preset, AudioProfile::Balanced, f32::NAN),
     ];
