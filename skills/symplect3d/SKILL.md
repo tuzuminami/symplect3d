@@ -76,7 +76,7 @@ logs and machine paths private. Publish only with explicit authorization.
 
 ## Route Rust work by layer
 
-The v0.5.0 map in `src/lib.rs` groups 45 public modules by purpose.
+The map in `src/lib.rs` groups 46 public modules by purpose.
 
 1. **Geometry and drawing** — `math`, `backend`, optional `gpu`, `sdf`, `bvh`,
    `mesh`, `heightmap`, `camera`, `render`, `motion`, `color`.
@@ -85,9 +85,15 @@ The v0.5.0 map in `src/lib.rs` groups 45 public modules by purpose.
    `surface`.
 3. **Physics** — `field`, `snow`, `gait`, `sea`, `shore`, `fluid`, `film`, `drip`, `foam`, `cloth`
    (with `cloth::LayeredClothWorld`), `strand`, `rope`, `leaf`, `foliage`, `rigid`,
-   `balloon`, `slug`, `shishi_odoshi` and `soft_tissue` (feature `adult-motion`,
+   `balloon`, `slug`, `shishi_odoshi`, `skinning` and `soft_tissue` (feature `adult-motion`,
    adult avatars only).
 4. **Scenes and verification** — `scenes`, `audio`, `qa`.
+
+For a rigged mesh, give `skinning::Skeleton` parent indices and local bind
+transforms. Call `SkinWeights::normalize` once with the influence limit. In
+each frame pass the current local pose and original model-space buffers to
+`Skeleton::deform`, then reuse the indices with `TriangleMesh::new` and
+`with_normals`.
 
 Use `symplect3d::glam`. Prepare immutable simulation state in
 `Scene::prepare_frame`. Trace each primary ray once per sample and share its

@@ -27,6 +27,7 @@
 //! - [`field`], [`sea`], [`shore`], [`fluid`], [`film`], [`drip`], [`foam`]
 //! - [`cloth`] (including [`cloth::LayeredClothWorld`]), [`strand`], [`rope`], [`leaf`], [`foliage`]
 //! - [`rigid`], [`balloon`], [`slug`], [`snow`], [`shishi_odoshi`], [`gait`]
+//! - [`skinning`] (bone hierarchies and linear blend skinning)
 //! - `soft_tissue` (feature `adult-motion`, adult avatars only)
 //!
 //! **4. Built-in scenes and verification**
@@ -89,6 +90,7 @@ pub mod sdf;
 pub mod sea;
 pub mod shishi_odoshi;
 pub mod shore;
+pub mod skinning;
 pub mod slug;
 pub mod snow;
 #[cfg(feature = "adult-motion")]
