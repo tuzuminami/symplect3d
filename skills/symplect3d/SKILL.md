@@ -84,9 +84,9 @@ The map in `src/lib.rs` groups 46 public modules by purpose.
    `caustics`, `medium`, `envmap`, `path`, `sampling`, `denoise`, `hdr`, `post`,
    `surface`.
 3. **Physics** — `field`, `snow`, `gait`, `sea`, `shore`, `fluid`, `film`, `drip`, `foam`, `cloth`
-   (with `cloth::LayeredClothWorld`), `strand`, `rope`, `leaf`, `foliage`, `rigid`,
-   `balloon`, `slug`, `shishi_odoshi`, `skinning` and `soft_tissue` (feature `adult-motion`,
-   adult avatars only).
+   (with `cloth::LayeredClothWorld` and `cloth::SkinnedClothWorld`), `strand`, `rope`,
+   `leaf`, `foliage`, `rigid`, `balloon`, `slug`, `shishi_odoshi`, `skinning` and
+   `soft_tissue` (feature `adult-motion`, adult avatars only).
 4. **Scenes and verification** — `scenes`, `audio`, `qa`.
 
 For a rigged mesh, give `skinning::Skeleton` parent indices and local bind
@@ -101,6 +101,12 @@ merged seams. It copies weights where the body is close and faces the same
 way, and fills in the rest smoothly. Read `matched` to see which vertices were
 copied. A garment piece without any match is an error, so raise
 `max_distance` or move the piece closer.
+
+To move the garments as cloth, give the skeleton, the body and the weighted
+garments to `cloth::SkinnedClothWorld` and call `step` with one pose per
+frame. Fix the vertices that must stay on the body with `SkinFollow::Fixed`,
+let `Pulled` rates fall over the next rows, and leave the rest `Free`. Check
+`count_body_penetrations`, `count_layer_intersections` and `pin_error`.
 
 Use `symplect3d::glam`. Prepare immutable simulation state in
 `Scene::prepare_frame`. Trace each primary ray once per sample and share its

@@ -994,3 +994,182 @@ fn a_body_triangle_that_is_flat_on_its_way_is_refused() {
     assert!(result.is_err(), "{result:?}");
     step_or_stay(&mut world, &far(0.5), &[]).unwrap();
 }
+
+/// A free cloth without gravity or air. Every vertex is pulled at the same rate.
+fn pulled(rate: f32, gravity: f32) -> LayeredClothWorld {
+    let config = LayeredClothConfig {
+        gravity: Vec3::Y * -gravity,
+        air_density: 0.0,
+        ..QUICK
+    };
+    let layers = vec![sheet(3, 0.1, 0.0, SOFT)];
+    let mut world = LayeredClothWorld::new(config, layers, None).unwrap();
+    for vertex in 0..9 {
+        world.pull(0, vertex, rate).unwrap();
+    }
+    world
+}
+
+fn shifted(positions: &[DVec3], shift: Vec3) -> Vec<PinTarget> {
+    let target = |(vertex, p): (usize, &DVec3)| PinTarget {
+        layer: 0,
+        vertex,
+        position: p.as_vec3() + shift,
+    };
+    positions.iter().enumerate().map(target).collect()
+}
+
+fn free_step(world: &mut LayeredClothWorld, pins: &[PinTarget]) {
+    let input = LayeredClothStep {
+        dt: DT,
+        body: None,
+        pins,
+    };
+    world.step(&CpuRayonBackend, input).unwrap();
+}
+
+#[test]
+fn a_pulled_sheet_hangs_at_the_depth_of_its_spring() {
+    for rate in [20.0, 40.0] {
+        let mut world = pulled(rate, 9.81);
+        for _ in 0..60 {
+            free_step(&mut world, &[]);
+        }
+        let expected = -9.81 / f64::from(rate * rate);
+        for p in world.positions(0) {
+            assert!((p.y / expected - 1.0).abs() < 1e-3, "{} {expected}", p.y);
+        }
+    }
+}
+
+#[test]
+fn a_pull_brings_a_vertex_back_without_swinging() {
+    let rate = 20.0;
+    let mut world = pulled(rate, 0.0);
+    for vertex in 0..9 {
+        world.set_velocity(0, vertex, DVec3::Y).unwrap();
+    }
+    let mut heights = vec![];
+    for _ in 0..45 {
+        free_step(&mut world, &[]);
+        heights.push(mean(&world, 0).y);
+    }
+    // Critical damping: v t exp(-rate t), which is highest at 1 / rate, after three steps.
+    let highest = 1.0 / (f64::from(rate) * std::f64::consts::E);
+    println!("{} of {highest}", heights[2]);
+    assert!((heights[2] / highest - 1.0).abs() < 0.1, "{heights:?}");
+    assert!(
+        heights[3..].windows(2).all(|w| 0.0 < w[1] && w[1] < w[0]),
+        "{heights:?}"
+    );
+    assert!(heights[44] < 1e-4, "{heights:?}");
+}
+
+#[test]
+fn a_target_that_stops_at_once_is_passed_by_a_little_and_once() {
+    let mut world = pulled(20.0, 0.0);
+    let start = world.positions(0).to_vec();
+    // It jumps within a step and then stays, without being named again.
+    free_step(&mut world, &shifted(&start, Vec3::Y * 0.1));
+    let mut left = vec![];
+    for _ in 0..60 {
+        free_step(&mut world, &[]);
+        left.push(0.1 - mean(&world, 0).y);
+    }
+    let crossings = left.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
+    assert_eq!(crossings, 1, "{left:?}");
+    let passed = left.iter().fold(0.0_f64, |most, &d| most.max(-d));
+    assert!((0.005..0.015).contains(&passed), "{passed}");
+    assert!(left[59].abs() < 1e-6, "{left:?}");
+}
+
+#[test]
+fn a_pull_moves_its_target_evenly_within_a_step() {
+    // A strong pull stays right behind a target that moves at an even speed. The lag of a
+    // critically damped spring with this damping towards the moving target is zero.
+    let mut world = pulled(2000.0, 0.0);
+    let start = world.positions(0).to_vec();
+    for frame in 1..=20 {
+        let way = Vec3::X * (0.02 * frame as f32);
+        free_step(&mut world, &shifted(&start, way));
+    }
+    for (p, from) in world.positions(0).iter().zip(&start) {
+        assert!((p.x - from.x - 0.4).abs() < 1e-5, "{p}");
+    }
+    let speed = 0.02 / f64::from(DT);
+    let velocities = world.velocities(0);
+    assert!(velocities.iter().all(|v| (v.x / speed - 1.0).abs() < 1e-3));
+}
+
+#[test]
+fn pins_and_pulls_replace_each_other() {
+    let mut world = pulled(30.0, 9.81);
+    let start = world.positions(0).to_vec();
+    for rate in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        assert!(world.pull(0, 0, rate).is_err());
+    }
+    assert!(world.pull(0, 9, 1.0).is_err() && world.pull(1, 0, 1.0).is_err());
+    // A pin holds still, and the pull is gone after it.
+    world.pin(0, 4).unwrap();
+    free_step(&mut world, &[]);
+    assert_eq!(world.positions(0)[4], start[4]);
+    world.unpin(0, 4).unwrap();
+    let target = shifted(&start, Vec3::ZERO)[4];
+    let input = LayeredClothStep {
+        dt: DT,
+        body: None,
+        pins: &[target],
+    };
+    let before = world.state_hash();
+    assert!(world.step(&CpuRayonBackend, input).is_err());
+    assert_eq!(world.state_hash(), before);
+    // Without its pulls, the sheet falls like one that never had any.
+    let mut falling = pulled(30.0, 9.81);
+    let mut free = falling.clone();
+    for vertex in 0..9 {
+        falling.unpin(0, vertex).unwrap();
+        free.pin(0, vertex).unwrap();
+        free.unpin(0, vertex).unwrap();
+    }
+    for _ in 0..3 {
+        free_step(&mut falling, &[]);
+        free_step(&mut free, &[]);
+    }
+    assert_eq!(bits(&falling), bits(&free));
+    let fallen = -mean(&falling, 0).y;
+    assert!(
+        (fallen / (0.5 * 9.81 * 0.05 * 0.05) - 1.0).abs() < 0.2,
+        "{fallen}"
+    );
+    // A pull lets a pinned vertex go. A second one replaces the first.
+    let mut world = pulled(30.0, 9.81);
+    for vertex in 0..9 {
+        world.pin(0, vertex).unwrap();
+        world.pull(0, vertex, 5.0).unwrap();
+        world.pull(0, vertex, 40.0).unwrap();
+    }
+    for _ in 0..40 {
+        free_step(&mut world, &[]);
+    }
+    let depth = -mean(&world, 0).y;
+    assert!((depth / (9.81 / 1600.0) - 1.0).abs() < 1e-3, "{depth}");
+}
+
+#[test]
+fn worlds_without_pulls_keep_their_bits() {
+    let mut world = dressed(QUICK);
+    for column in 0..11 {
+        world.pin(0, column).unwrap();
+    }
+    world.attach_to_body(1, 40).unwrap();
+    let start = world.body().unwrap().positions();
+    let edge = world.positions(0)[..11].to_vec();
+    for frame in 1..=3 {
+        let shift = Vec3::new(0.004, 0.006, 0.0) * frame as f32;
+        let body: Vec<_> = start.iter().map(|&p| p + shift).collect();
+        step(&mut world, &body, &shifted(&edge, shift));
+    }
+    // From version 0.5.0, before there were pulls.
+    let hash = world.state_hash();
+    assert_eq!(hash, 0x366b_112a_5606_2ddd, "{hash:#018x}");
+}

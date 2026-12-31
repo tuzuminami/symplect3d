@@ -1176,6 +1176,8 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 
 `cloth::LayeredClothWorld` 为运动的身体穿上多层布料。每个 `ClothLayer` 有自己的 `Fabric`，例如在薄衬衫外面套上较硬的 `DENIM`；测试使用的刚度相差 22 至 35 倍。`BodyCollider` 是一个三角形网格，每一步接收各顶点的新位置；身体带动布料，布料不会反过来推动身体。布料与身体、其他布料接触并产生摩擦，除非关闭，也会与自身接触。顶点可以固定、指定目标位置或附着在身体上。求解器在每次迭代中都会在两个表面相遇之前截短位移，因此无论步长多大都不会穿透。`count_body_penetrations` 和 `count_layer_intersections` 用成品帧的 `f32` 位置证明这一点，`layer_mesh` 和 `body_mesh` 给出用于绘制的网格。如果布料在 `max_iterations` 次迭代内没有为身体让出空间，或者固定的顶点仍未移动到位，该步失败，状态不变。假设一步之内所有部分都沿直线匀速移动，如果固定的顶点会穿过身体或布料的固定部分，该步同样失败；这类动作请分成更短的步。线程数不会改变任何一位结果。所有布料在开始时必须彼此分开，布料和身体的每个三角形都必须有面积。较硬的面料请增大 `iterations`，否则拉伸会超过其物性所对应的程度。它的计算量远大于 `Cloth`，SDF 上的单块布料仍应使用 `Cloth`。
 
+`cloth::SkinnedClothWorld` 将它与 `skinning` 结合。它接收 `Skeleton`、带有 `SkinWeights` 的身体，以及各自带有权重的服装，全部处于绑定姿势；服装的权重可以由 `SkinWeights::transfer` 得到。每次调用 `step` 时传入一个姿势。身体随骨骼运动，服装的每个顶点按 `SkinFollow` 的设置运动：`Fixed` 把顶点固定在蒙皮后的位置，`Pulled(rate)` 让顶点作为布料运动，同时像带阻尼的弹簧一样把它拉向该位置，`Free` 则完全交给求解器。请固定腰头或肩缝，并在随后的几行中逐步降低 `rate`，例如从 150/s 降到 20/s；否则布料会沿边界形成尖锐的折痕。没有其他支撑的顶点会比目标位置低重力 / rate²，在 20/s 时为 25 mm。不使用骨架时，`LayeredClothWorld::pull` 提供同样的牵引。如果姿势变化对一步来说过大，该步会逐次对半分割，最多分成 64 段；分割位置只取决于状态和输入，段数见 `SkinnedClothReport::parts`。如果仍然失败，状态不变。在每一段内顶点沿直线运动，因此请按帧率或更密地给出姿势。有些姿势完全没有给布料留出空间，此时无论分得多细，该步都会失败：例如在弯曲的肘部附近，固定的顶点会落入身体内部；或者身体的两个部分夹住中间的布料并合拢。请让固定的顶点远离这类关节，并确认 `pin_error` 为 0。
+
 `strand::Strands` 模拟由同一种 `strand::Fiber` 构成的线、头发和金属丝。预设 `HAIR`、`SILK`、`COTTON`、`WOOL` 和 `NYLON` 使用有代表性的 SI 单位数值，`Fiber::solid` 可根据直径、密度和杨氏模量得出实心圆形细丝的参数。各根线的长度可以不同，但顶点数相同。`Strands::step_with` 以闭包形式接收风速和碰撞体，并用与布料相同的直接解法求解拉伸和弯曲。线段在一个子步内可能转过很大角度，因此拉伸求解会反复进行，直到每段的长度或张力误差都在 1% 以内。暴风中残留的误差由最后的几何修正加以限制。长 0.7 m、49 个顶点的线在 16 个子步下，在平均 5 m/s 和 30 m/s 的阵风中最多拉伸 2.1%。被 5 m/s 的风吹到球上时，个别线段会短暂拉伸至多 12%，64 个子步时为 3%。空气作用力按圆柱的阻力计算，阻力系数随雷诺数变化。求解器以固定的 8 根线为一组，并且只使用精确舍入的运算，因此线程数不会改变任何一位结果。计算失败时保留原状态。只有顶点会与碰撞体接触，因此线段要比所缠绕的曲面短得多。`Strands::step_with` 不处理线绳之间的接触和扭转。带摩擦的接触由 `Strands::step_with_contacts` 提供，扭转由 `Strands::step_twisted` 提供，`rope` 用来捻绳。静止形状始终是直的。
 
 绘制线绳时，将 `Strands::segments` 传给 `sdf::CapsuleTree`。它能在数千个半径相同的胶囊体中找到最近的一个，返回的距离与逐一检查全部胶囊体的结果逐位相同。如果其他表面更近，`CapsuleTree::distance_below` 会跳过树的大部分。
@@ -1243,6 +1245,7 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 | `src/field.rs` | 借鉴 Warp 设计的物理场 `WindField`、`WaveField`、`CloudField`、SoA `ParticleField` |
 | `src/cloth.rs` | 面料预设 `Fabric` 与 XPBD 求解器 `Cloth`（固定点、风阻、SDF 接触与摩擦） |
 | `src/cloth/layered.rs`、`src/cloth/contact.rs` | 让多层布料与运动的身体互不穿透的 `LayeredClothWorld`，以及对成品网格的检查 |
+| `src/cloth/skinned.rs` | 让身体和服装随骨架运动的 `SkinnedClothWorld` |
 | `src/strand.rs` | 纤维预设 `Fiber` 与线绳和头发的求解器 `Strands`（固定点、风阻、SDF 接触与摩擦） |
 | `src/yarn.rs` | 每次求解 8 根纱线拉伸和弯曲的私有求解器，由布料和线绳共用 |
 | `src/leaf.rs` | 叶片预设 `Leaf` 与风中薄板的刚体求解器 `Leaves`（SDF 接触与摩擦） |
@@ -1367,7 +1370,8 @@ npx skills add tuzuminami/symplect3d
 - 在相同设置下对比 `geometry_hash`。它只记录每个像素首次采样的表面 ID 和深度，在这两个场景中深度按 0.1 mm 取整。哈希一致只能验证这部分数据。
 - 运行 `cargo test --test render serial_and_rayon`，将 1、2、4 个 Rayon 线程的渲染和粒子更新结果与串行结果对比，检查两个通道的 RGB 缓冲区、表面 ID、取整前的深度以及粒子的位置和速度是否逐位一致。布料、多层布料、线绳、皮肤、叶子、液膜和惊鹿分别用 `cargo test --test cloth`、`cargo test --test layered_cloth`、`cargo test --test strand`、`cargo test --test subsurface`、`cargo test --test leaf`、`cargo test --test film` 和 `cargo test --test shishi_odoshi` 做同样的检查。
 - 运行 `cargo test --test skinning`，用 8 项测试检查骨骼层级和线性混合蒙皮。其中一项逐字节比较 1、2、4、8 个 Rayon 线程下的顶点位置、法线和三角形索引。
-- 运行 `cargo test --test skin_transfer`，用 13 项测试检查从身体到服装的蒙皮权重传递。内容包括错误处理、与参考实现计算值的比较，以及 1、2、4、8 个 Rayon 线程下权重和变形后顶点的固定 CRC32 值。
+- 运行 `cargo test --test skin_transfer`，用 15 项测试检查从身体到服装的蒙皮权重传递。内容包括错误处理、与参考实现计算值的比较，以及 1、2、4、8 个 Rayon 线程下权重和变形后顶点的固定 CRC32 值。
+- 运行 `cargo test --test skinned_cloth`，用 8 项测试检查随骨架运动的服装。两层袖子跟随弯曲的手臂，每一步之后都检查有无穿透和相交。其他测试检查步的分割与失败，以及 1、2、4、8 个 Rayon 线程下的固定 CRC32 值。
 - 运行 `cargo test --features wgpu --test gpu`，在本机的每个适配器上检查 GPU 内核与 CPU 的结果是否逐位一致。没有适配器时会跳过这些测试；设置 `SYMPLECT3D_REQUIRE_GPU=1` 后则会失败。`--test gpu_render` 以同样方式检查 GPU 渲染与 CPU 的差距是否在 `ParityReport` 的限度内。
 - 收到 `NEEDS_FIX` 时，定位具体帧，补充回归测试并重新渲染。检查报告与原尺寸裁剪图后再标记 `PASS`。
 
