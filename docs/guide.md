@@ -388,7 +388,7 @@ A silk square drops onto a ball. The arguments are the factor of refinement, wid
 cargo run --release --example dressed_mannequin -- 1280 480 4 ./out/dressed_mannequin
 ```
 
-The program builds a body with ten bones, a jacket and a skirt from formulas, raises the arms and sets the legs apart. From left to right, the figures use weights copied from the nearest point of the body, weights from `SkinWeights::transfer`, and those same weights leading the cloth of a `cloth::SkinnedClothWorld`. The first two only follow the bones, so the body may show through them. The last one hangs and folds, and no two surfaces cross.
+The program builds a body with ten bones, a jacket and a skirt from formulas, raises the arms and sets the legs apart. From left to right, the figures use weights copied from the nearest point of the body, weights from `SkinWeights::transfer`, and those same weights leading the cloth of a `cloth::SkinnedClothWorld`. The first two only follow the bones, and nothing would keep the body from showing through them. The last one hangs and folds, and the solver keeps its cloth from crossing the body, the other garment or itself. In these two poses the garments cross nothing in any of the figures.
 
 Copying gives neighboring vertices the weights of different limbs. Where these limbs part, single edges of the mesh stretch far:
 
@@ -399,7 +399,7 @@ Copying gives neighboring vertices the weights of different limbs. Where these l
 
 On the sleeves, 31 vertices follow the trunk more than the arm after copying, and 3 after the transfer. The mean weight of the trunk there falls only from 0.046 to 0.043, because next to the shoulder the body itself blends both.
 
-The arguments are width, height, samples per pixel and the directory. For each pose the program writes Beauty, Clay and the QA JSON three times: with the fabrics, with the weights as colors (`_weights`: orange for the left limbs, blue for the right ones, gray for the trunk) and with the vertices that took their weights from the body (`_matched`: gray, all others orange). `report.json` holds the numbers above and a hash of the state of the cloth, which does not depend on the thread count. The program fails if a picture fails its QA or anything crosses.
+The arguments are width, height, samples per pixel and the directory. For each pose the program writes Beauty, Clay and the QA JSON three times: with the fabrics, with the weights as colors (`_weights`: orange for the left limbs, blue for the right ones, gray for the trunk) and with the vertices that took their weights from the body (`_matched`: gray, all others orange). `report.json` holds the numbers above and a hash of the state of the cloth, which does not depend on the thread count. It also counts for each figure where a garment crosses the body, the other garment or itself, in the meshes that are drawn. The program fails if a picture fails its QA or this count is not 0 for the figure with cloth. Folds of the body into itself are not counted.
 
 Before you use your own meshes, note these limits:
 

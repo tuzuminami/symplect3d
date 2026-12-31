@@ -1,8 +1,8 @@
 //! Dresses a procedural mannequin in a jacket and a skirt, raises its arms and sets its legs
 //! apart. Every picture shows three figures from left to right: weights copied from the
 //! nearest point of the body, weights of [SkinWeights::transfer], and those same weights
-//! leading the cloth of a [SkinnedClothWorld]. The first two only move with the bones, so
-//! the body can show through them.
+//! leading the cloth of a [SkinnedClothWorld]. The first two only move with the bones, and
+//! nothing would keep the body from showing through them.
 //!
 //! Each pose is drawn as Beauty and Clay, with the weights as colours (`weights`: orange for
 //! the left limbs, blue for the right ones, grey for the trunk) and with the vertices that
@@ -21,8 +21,8 @@ use std::time::Instant;
 use symplect3d::backend::CpuRayonBackend;
 use symplect3d::camera::Camera;
 use symplect3d::cloth::{
-    BodyCollider, ClothLayer, Fabric, LayeredClothConfig, SkinFollow, SkinnedClothWorld,
-    SkinnedLayer, DENIM,
+    count_mesh_intersections, count_self_intersections, BodyCollider, ClothLayer, Fabric,
+    LayeredClothConfig, SkinFollow, SkinnedClothWorld, SkinnedLayer, DENIM,
 };
 use symplect3d::glam::Vec3;
 use symplect3d::material::{LightingRig, Material};
@@ -588,6 +588,21 @@ impl Stage {
         let short = Ray::new(hit.position - ray.dir * BACK, ray.dir);
         Some((part, part.mesh.intersect(&short, 2.0 * BACK)?))
     }
+
+    /// Pairs of triangles that cross in a figure as it is drawn: a garment with the body, with
+    /// itself or with the other garment. Counts from the left, starting at 0.
+    pub fn crossings(&self, figure: usize) -> Result<usize> {
+        let mesh = |i: usize| {
+            let mesh = &self.parts[3 * figure + i].mesh;
+            (mesh.positions(), mesh.triangles())
+        };
+        let [body, skirt, jacket] = [mesh(0), mesh(1), mesh(2)];
+        Ok(count_mesh_intersections(skirt, body)?
+            + count_mesh_intersections(jacket, body)?
+            + count_mesh_intersections(skirt, jacket)?
+            + count_self_intersections(skirt.0, skirt.1)?
+            + count_self_intersections(jacket.0, jacket.1)?)
+    }
 }
 
 impl Scene for Stage {
@@ -679,7 +694,8 @@ pub struct Take<'a> {
     figures: [Figure<'a>; 3],
     /// Largest stretch of the skirt and the jacket of each figure.
     pub stretch: [[f32; 2]; 3],
-    pub crossings: usize,
+    /// Pairs of triangles that cross in each figure as it is drawn.
+    pub crossings: [usize; 3],
     pub pin_error: f32,
     state_hash: u64,
 }
@@ -704,16 +720,18 @@ impl<'a> Take<'a> {
         let transferred = [&skirt.transferred, &jacket.transferred];
         let (dressed, pin_error) = mannequin.dressed(pose, steps)?;
         let world = dressed.world();
+        // The body that the solver kept the cloth away from.
+        let solved = world.body().ok_or("the cloth has no body")?.positions();
         let cloth = |layer| world.positions(layer).iter().map(|p| p.as_vec3()).collect();
         let figures = [
             skinned([&skirt.copied, &jacket.copied])?,
             skinned(transferred)?,
             Figure {
                 weights: transferred,
-                positions: [body.clone(), cloth(0), cloth(1)],
+                positions: [solved, cloth(0), cloth(1)],
             },
         ];
-        Ok(Self {
+        let mut take = Self {
             pose,
             stretch: figures.each_ref().map(|f| {
                 [
@@ -722,13 +740,15 @@ impl<'a> Take<'a> {
                 ]
             }),
             figures,
-            crossings: world.count_body_penetrations()
-                + world.count_layer_intersections(0, 0)
-                + world.count_layer_intersections(1, 1)
-                + world.count_layer_intersections(0, 1),
+            crossings: [0; 3],
             pin_error,
             state_hash: world.state_hash(),
-        })
+        };
+        let stage = take.stage(mannequin, Paint::Fabric, 1.0)?;
+        for (figure, count) in take.crossings.iter_mut().enumerate() {
+            *count = stage.crossings(figure)?;
+        }
+        Ok(take)
     }
 
     pub fn stage(&self, mannequin: &Mannequin, paint: Paint, aspect: f32) -> Result<Stage> {
@@ -783,9 +803,12 @@ impl<'a> Take<'a> {
         format!(
             "\"{}\": {{\n    \"largest_stretch_skirt_jacket\": {{\"copied\": {copied}, \
              \"transferred\": {transferred}, \"cloth\": {cloth}}},\n    \
-             \"crossings\": {}, \"pin_error\": {:?}, \"state_hash\": \"{:016x}\"\n  }}",
+             \"crossings\": {{\"copied\": {}, \"transferred\": {}, \"cloth\": {}}},\n    \
+             \"pin_error\": {:?}, \"state_hash\": \"{:016x}\"\n  }}",
             self.pose.name(),
-            self.crossings,
+            self.crossings[0],
+            self.crossings[1],
+            self.crossings[2],
             self.pin_error,
             self.state_hash
         )
@@ -869,7 +892,7 @@ fn main() -> Result<()> {
             .join(",\n  ")
     );
     print!("{report}");
-    let mut passed = takes.iter().all(|take| take.crossings == 0);
+    let mut passed = takes.iter().all(|take| take.crossings[2] == 0);
     for take in &takes {
         for (paint, name) in [
             (Paint::Fabric, ""),
@@ -892,6 +915,6 @@ fn main() -> Result<()> {
     if passed {
         Ok(())
     } else {
-        Err("QA failed, or something crosses".into())
+        Err("QA failed, or the cloth crosses something".into())
     }
 }

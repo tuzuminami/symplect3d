@@ -51,10 +51,12 @@ fn transferred_weights_serve_the_garments_better_than_copied_ones() {
         samples: 1,
     };
     for take in [raised, apart] {
-        assert_eq!((take.crossings, take.pin_error), (0, 0.0));
+        assert_eq!((take.crossings[2], take.pin_error), (0, 0.0));
         let mut pictures = Vec::new();
         for paint in [Paint::Fabric, Paint::Weights, Paint::Matched] {
             let stage = take.stage(&mannequin, paint, 128.0 / 48.0).unwrap();
+            // Counted in the meshes of the picture.
+            assert_eq!(stage.crossings(2).unwrap(), 0);
             let pair = try_render_dual(&stage, &CpuRayonBackend::new(), cfg).unwrap();
             let qa = QaReport::evaluate(stage.name(), 0, &pair);
             assert!(qa.pass, "{qa:?}");
