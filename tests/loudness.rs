@@ -412,6 +412,11 @@ fn a_faint_sound_reaches_its_integrated_target() {
     let steps = joined(&[part(-20.0), part(-25.0), part(-29.0)]);
     let (report, _) = at(LoudnessMeasure::Integrated, -62.0, 0.0, &steps);
     near(report.loudness.integrated_lufs, -62.0, 1e-3);
+    assert!(!report.peak_limited);
+    // A slightly lower peak is too low, and the report knows it from the gain with all parts.
+    let limit = report.loudness.true_peak_dbtp.unwrap() - 0.1;
+    let (report, _) = at(LoudnessMeasure::Integrated, -62.0, limit, &steps);
+    assert!(report.peak_limited, "{report:?}");
 }
 
 /// Bursts of 50 ms at 12 kHz in the left channel, each with its first frame and its amplitude.
