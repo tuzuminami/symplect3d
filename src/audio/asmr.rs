@@ -85,10 +85,10 @@ fn samples(mut place: impl Place, total_frames: usize) -> impl Iterator<Item = [
 
 /// A filter of second order after the audio EQ cookbook of R. Bristow-Johnson.
 #[derive(Clone, Copy)]
-struct Filter {
-    b: [f64; 3],
-    a: [f64; 2],
-    state: [f64; 2],
+pub(super) struct Filter {
+    pub(super) b: [f64; 3],
+    pub(super) a: [f64; 2],
+    pub(super) state: [f64; 2],
 }
 
 impl Filter {
@@ -125,7 +125,7 @@ impl Filter {
         Self::new([alpha, 0.0, -alpha], (alpha, cos))
     }
 
-    fn next(&mut self, x: f64) -> f64 {
+    pub(super) fn next(&mut self, x: f64) -> f64 {
         let y = self.b[0] * x + self.state[0];
         self.state[0] = self.b[1] * x - self.a[0] * y + self.state[1];
         self.state[1] = self.b[2] * x - self.a[1] * y;

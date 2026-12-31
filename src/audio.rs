@@ -9,10 +9,19 @@
 //! reported from a verification on Linux.
 //!
 //! [synthesize_asmr] writes quiet places heard from close by, which no built-in scene uses.
+//!
+//! [measure_loudness] finds the loudness and the true peak of a sound. [save_wav] brings every
+//! sound to the same level, while [save_wav_unscaled] keeps the levels as they are and
+//! [save_wav_at_loudness] sets a loudness.
 
 mod asmr;
+mod loudness;
 
 pub use asmr::{synthesize_asmr, AsmrAmbience};
+pub use loudness::{
+    measure_loudness, save_wav_at_loudness, save_wav_unscaled, Loudness, LoudnessMeasure,
+    LoudnessTarget, WavReport, BRIEF_WINDOW_MS,
+};
 
 use std::array::from_fn;
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -275,15 +284,21 @@ pub fn synthesize_wav_with<P: AsRef<Path>>(
 /// less if the peak would exceed -3 dBFS. Sparse knocks therefore end at -3 dBFS peak. The
 /// file is written like that of [synthesize_wav].
 pub fn save_wav<P: AsRef<Path>>(samples: &[[f32; 2]], out_path: P) -> io::Result<AudioMetrics> {
+    check_samples(samples)?;
+    replace_file(out_path.as_ref(), |writer| {
+        write_wav(writer, samples.len(), || samples.iter().copied())
+    })
+}
+
+/// Accepts finite samples that fit into a WAV file.
+fn check_samples(samples: &[[f32; 2]]) -> io::Result<()> {
     if samples.is_empty() || samples.len() > MAX_FRAMES as usize {
         return Err(invalid("stereo frame count outside the WAV size limit"));
     }
     if !samples.iter().flatten().all(|s| s.is_finite()) {
         return Err(invalid("audio samples must be finite"));
     }
-    replace_file(out_path.as_ref(), |writer| {
-        write_wav(writer, samples.len(), || samples.iter().copied())
-    })
+    Ok(())
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -295,6 +310,32 @@ fn write_wav<I: Iterator<Item = [f32; 2]>>(
     w: &mut impl Write,
     total_frames: usize,
     samples: impl Fn() -> I,
+) -> io::Result<AudioMetrics> {
+    let count = 2.0 * total_frames as f64;
+    let mut sum_sq = 0.0;
+    let mut peak: f64 = 0.0;
+    for s in samples().flatten().map(f64::from) {
+        sum_sq += s * s;
+        peak = peak.max(s.abs());
+    }
+    let gain = if peak == 0.0 {
+        0.0
+    } else {
+        let rms = (sum_sq / count).sqrt();
+        (TARGET_RMS * PCM_MAX / rms).min(PEAK_LIMIT / peak)
+    };
+
+    write_pcm(w, total_frames, gain, samples(), |_| {})
+}
+
+/// Writes samples times `gain`, in PCM steps, which must stay within full scale. `heard` gets
+/// every frame of the file, from -1 to 1.
+fn write_pcm(
+    w: &mut impl Write,
+    total_frames: usize,
+    gain: f64,
+    samples: impl Iterator<Item = [f32; 2]>,
+    mut heard: impl FnMut([f64; 2]),
 ) -> io::Result<AudioMetrics> {
     let channels: u16 = 2;
     let bits_per_sample: u16 = 24;
@@ -321,25 +362,16 @@ fn write_wav<I: Iterator<Item = [f32; 2]>>(
     let count = 2.0 * total_frames as f64;
     let mut sum_sq = 0.0;
     let mut peak: f64 = 0.0;
-    for s in samples().flatten().map(f64::from) {
-        sum_sq += s * s;
-        peak = peak.max(s.abs());
-    }
-    let gain = if peak == 0.0 {
-        0.0
-    } else {
-        let rms = (sum_sq / count).sqrt();
-        (TARGET_RMS * PCM_MAX / rms).min(PEAK_LIMIT / peak)
-    };
-
-    sum_sq = 0.0;
-    peak = 0.0;
-    for s in samples().flatten() {
-        let pcm = (f64::from(s) * gain).round() as i32;
-        w.write_all(&pcm.to_le_bytes()[..3])?;
-        let sample = f64::from(pcm) / PCM_MAX;
-        sum_sq += sample * sample;
-        peak = peak.max(sample.abs());
+    for frame in samples {
+        let mut written = [0.0; 2];
+        for (s, sample) in frame.into_iter().zip(&mut written) {
+            let pcm = (f64::from(s) * gain).round() as i32;
+            w.write_all(&pcm.to_le_bytes()[..3])?;
+            *sample = f64::from(pcm) / PCM_MAX;
+            sum_sq += *sample * *sample;
+            peak = peak.max(sample.abs());
+        }
+        heard(written);
     }
     w.flush()?;
     Ok(AudioMetrics {

@@ -1219,6 +1219,8 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 
 绘制时使用 `angle()`、`water_level()` 和 `outflow()`。`poured()` 返回累计流出的水量。用 `Strike::blow` 转换 `strikes()` 中的每次碰撞，与 `Tube::modes()` 一起传给 `audio::ring`。将返回的 48 kHz 单声道采样分配到左右声道，再用 `audio::save_wav` 保存。共振模型包括竹筒壁和空筒内的空气，阻尼采用估计值。运动求解与音频合成各使用一个 CPU 线程。
 
+`audio::save_wav` 会把所有声音调整到同一电平。若要保留多个声音之间的响度关系，请使用 `audio::save_wav_unscaled` 保存：它不施加增益，并返回被削波的采样数。`audio::save_wav_at_loudness` 对整个声音施加单一增益，在不超过以 dBTP 指定的真峰值上限的前提下，达到 `LoudnessTarget` 中的 LUFS 值。上限优先，且不做压缩。真峰值由建议书中的短滤波器求得，对白噪声等 20 kHz 以上成分较强的声音，读数最多会偏低约 2 dB，此时请设置更低的上限。`audio::measure_loudness` 返回 ITU-R BS.1770-4 的综合响度、3 秒和 400 ms 窗口的最大响度以及真峰值。短于 400 ms 的敲击声和咔嗒声没有综合响度，请改用 `LoudnessMeasure::Brief`，即最响的 100 ms；这是本库自定的尺度，不属于该建议书。计算在单个线程上进行，在任何平台上结果的每一位都相同。
+
 ### 模块地图
 
 <p><picture>
@@ -1269,6 +1271,7 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 | `src/render.rs` | 锁步双通道 `try_render_dual` / `render_dual`、`TimelineSchedule`（1 帧 Beauty⇔Clay 硬切）、PNG 与分屏输出 |
 | `src/audio.rs` | 自然环境音合成、敲击声模态合成与 48 kHz 24-bit 立体声 WAV 输出 |
 | `src/audio/asmr.rs` | `synthesize_asmr`：近距离聆听的降雪和岩石海岸环境音 |
+| `src/audio/loudness.rs` | 按 ITU-R BS.1770-4 测量响度与真峰值（`measure_loudness`），按原有电平（`save_wav_unscaled`）或目标响度（`save_wav_at_loudness`）输出 WAV |
 | `src/qa.rs` | Rust 原生对齐/色偏/亮度校验器与 JSON 报告导出 |
 | `src/qa/parity.rs` | `ParityReport`：同一帧两次渲染的 PSNR、SSIM、最大差值、表面和深度比较 |
 | `src/balloon.rs` | 包裹定体积水的橡胶膜 `Balloon` 及其破裂 |
