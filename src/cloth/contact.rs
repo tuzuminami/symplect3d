@@ -70,7 +70,8 @@ fn on_segment(p: DVec3, a: DVec3, b: DVec3) -> f64 {
     }
 }
 
-fn point_triangle([p, a, b, c]: [DVec3; 4]) -> [f64; 4] {
+/// The weights of the closest points of a vertex and a triangle, as in [Gap::weights].
+pub(crate) fn point_triangle([p, a, b, c]: [DVec3; 4]) -> [f64; 4] {
     let normal = (b - a).cross(c - a);
     let area = normal.length_squared();
     if area > 0.0 {

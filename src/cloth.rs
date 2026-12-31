@@ -29,6 +29,7 @@ use crate::yarn::{
     dot, lane3, Contact, Lane, Lane3, YarnProperties, Yarns, LANES, MIN_COMPLIANCE, MIN_LENGTH,
 };
 
+pub(crate) use contact::point_triangle;
 pub use contact::{count_mesh_intersections, count_points_inside, count_self_intersections};
 pub use layered::{
     BodyCollider, ClothLayer, LayeredClothConfig, LayeredClothReport, LayeredClothStep,

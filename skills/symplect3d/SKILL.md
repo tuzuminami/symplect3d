@@ -95,6 +95,13 @@ each frame pass the current local pose and original model-space buffers to
 `Skeleton::deform`, then reuse the indices with `TriangleMesh::new` and
 `with_normals`.
 
+To give a garment the weights of the body beneath it, call
+`SkinWeights::transfer` once with both meshes in bind pose, in metres and with
+merged seams. It copies weights where the body is close and faces the same
+way, and fills in the rest smoothly. Read `matched` to see which vertices were
+copied. A garment piece without any match is an error, so raise
+`max_distance` or move the piece closer.
+
 Use `symplect3d::glam`. Prepare immutable simulation state in
 `Scene::prepare_frame`. Trace each primary ray once per sample and share its
 hit or miss between both shaders. Keep Clay neutral (R = G = B). Use

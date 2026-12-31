@@ -157,6 +157,27 @@ class ProvenanceTest(unittest.TestCase):
         self.save()
         self.cli("reference only", "--generate")
 
+    def test_skin_weight_reference_is_pinned_and_credited(self):
+        reference = self.sources["RSW"]
+        notices = self.notices.read_bytes()
+        for expected in (reference["commit"], reference["copyright"], reference["description"],
+                         f'{reference["url"]}/blob/{reference["commit"]}/LICENSE'):
+            self.assertIn(expected.encode(), notices)
+        for field, replacement in (
+                ("url", "https://github.com/example/other"),
+                ("commit", "0" * 40),
+                ("sha256", "0" * 64)):
+            with self.subTest(field=field):
+                original = reference[field]
+                reference[field] = replacement
+                self.save()
+                self.cli("RSW: upstream pin mismatch", "--generate")
+                self.assertEqual(notices, self.notices.read_bytes())
+                reference[field] = original
+        reference["kind"] = "port"
+        self.save()
+        self.cli("RSW: reference only", "--generate")
+
     def test_port_needs_its_license_and_attribution(self):
         self.write("src/soft_tissue/dynamics.rs", "// no attribution")
         self.cli("src/soft_tissue/dynamics.rs: missing NatuPy copyright")

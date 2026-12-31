@@ -32,7 +32,10 @@ DEPENDENCIES = "LICENSES/dependencies.txt"
 LICENSES = {"SYM": "LICENSE", "ARM": "LICENSES/Arm-MIT.txt", "NAT": "LICENSES/NatuPy-MIT.txt"}
 # Each design reference has an approved upstream license and the file that states it.
 REFERENCES = {"PHY": ("MIT OR Apache-2.0", "engine/LICENSE-MIT"), "INT": ("MIT", "LICENSE"),
-              "NEDO": ("Apache-2.0", "LICENSE")}
+              "NEDO": ("Apache-2.0", "LICENSE"), "RSW": ("MIT", "LICENSE")}
+RSW_PIN = ("https://github.com/rin-23/RobustSkinWeightsTransferCode",
+           "a60263c17f38625b98a62bea09c91f61f7b865f0",
+           "ef28f6af6e830f49b3e1c3bf175446448f1497d57b5b3b0eabcf7bd4923aecf5")
 # Every file here belongs to the NatuPy port, so a new one needs its own entry.
 NAT_PATHS = ("scripts/convert_natupy.py", "src/soft_tissue.rs", "src/soft_tissue/")
 SOURCE_TYPES = {".rs", ".py", ".cpp", ".h", ".ispc", ".md", ".toml", ".lock", ".yml", ".ipynb"}
@@ -240,6 +243,9 @@ def validate(root):
                     and re.fullmatch("[0-9a-f]{40}", source["commit"])
                     and source["license"] == license_name,
                     f"{key}: invalid upstream reference")
+    rsw = sources["RSW"]
+    require((rsw["url"], rsw["commit"], rsw["sha256"]) == RSW_PIN,
+            "RSW: upstream pin mismatch")
     arm = sources["ARM"]
     require(arm["source"] == "src/math/portable.rs"
             and arm["copyright"] in (root / arm["source"]).read_text(encoding="utf-8"),

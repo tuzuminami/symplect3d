@@ -82,6 +82,18 @@
       "license": "LICENSE",
       "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
       "description": "Design reference for interleaved penetration truncation in cloth::LayeredClothWorld, after arXiv:2612.31513v2."
+    },
+    "RSW": {
+      "kind": "inspiration",
+      "name": "Robust Skin Weights Transfer Code by Rinat Abdrashitov",
+      "copyright": "Copyright (c) 2024 Rinat Abdrashitov",
+      "spdx": "MIT",
+      "scope": "project",
+      "url": "https://github.com/rin-23/RobustSkinWeightsTransferCode",
+      "commit": "a60263c17f38625b98a62bea09c91f61f7b865f0",
+      "license": "LICENSE",
+      "sha256": "ef28f6af6e830f49b3e1c3bf175446448f1497d57b5b3b0eabcf7bd4923aecf5",
+      "description": "Method reference for body-to-garment skin-weight transfer via inpainting. The Rust code was written for this project. It follows the method, the default settings and the smoothing rule, and one test compares with values computed by the reference. No upstream code is bundled."
     }
   },
   "inventory": {

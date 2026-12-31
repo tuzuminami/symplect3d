@@ -31,6 +31,9 @@ use crate::backend::{try_for_each_in_order, BackendCapabilities, BackendKind, Co
 pub use crate::math::Aabb;
 use crate::math::Ray;
 
+mod closest;
+pub use closest::ClosestPoint;
+
 /// The low 31 bits of a link number the nodes or the leaves. Every node has at least two
 /// children, unless it is the only one, so there are fewer nodes than boxes.
 const MAX_BOXES: usize = 1 << 31;
