@@ -1265,6 +1265,10 @@ Use `angle()`, `water_level()` and `outflow()` for drawing. `poured()` counts th
 
 With `--json` the output is one JSON document with a `schema_version`. [`sound-catalog.schema.json`](sound-catalog.schema.json) describes its fields. The words, such as `good_for`, `avoid`, `tags` and `layers`, are fixed. Everything under `measured` comes from the samples of the file that `sfx render` writes with the same settings: the length, the onset, the peak, the end of the decay, the loudness, the true peak and the spectrum. The exception is `sync_s`, the time of the event, which is known from the synthesis. It is 0 for every effect and `null` for the ambiences. `start_s` is where the sound itself begins, which for water is some milliseconds later. In a library use `audio::SoundEntry::all`, `Sound::measure`, `Sound::save_wav` and `audio::measure_catalog`. The numbers do not show how a sound is heard: listen before you choose.
 
+`audio::SoundTimeline` puts effects at the times of events over ambiences and mixes them in stereo. A `SoundEvent` has a time, a `Sound`, a gain and, if it has one, a place in the world. A `SoundBed` is an ambience for the whole length. `mix` asks for a `Listener` at the time of each event, which `Listener::from(&camera)` makes from a camera. The level falls by 6 dB for each doubling of the distance beyond `reference_distance`, and the direction sets the levels of both channels at constant power. Echoes, the delay of sound in air and a difference between front and back are left out. Each sound starts at the frame closest to its event. `SoundMix::events` lists the frame, the gains and the status of each one: whole, cut by an end of the mix, outside of it, or left out because more than `max_voices` would sound at once. The mix can exceed full scale, so write it with `save_wav_at_loudness`, which limits the true peak.
+
+`rigid::impacts` finds the collisions in the contacts of a `RigidWorld`. The corners of a box that lands flat make one `Impact`, and `Impact::sound` turns it into a `SoundEvent` whose strength follows the speed. `Gait::strikes` lists the times and the feet of the steps in an interval. For drops, splashes and cloth, pass the times yourself. The order of the events does not matter, and the samples have the same bits at any number of threads. Nobody has judged a mix by ear yet.
+
 ### Module Map
 
 <p><picture>
@@ -1304,10 +1308,10 @@ Rows use columns. Read a row to see what a module depends on. The figure shows t
 | `src/sea.rs` | `Sea` waves of many lengths, built with an FFT |
 | `src/shore.rs` | `Whitewater`, bounded tracers of bubbles, foam and spray where water hits rock, and the wetness of the rock |
 | `src/soft_tissue.rs`, `src/soft_tissue/` | Feature `adult-motion`: `SwayModel`, secondary motion for adult avatars only |
-| `src/gait.rs` | `Gait`, synthetic motion of a walking or jogging thorax and pelvis with foot strikes |
+| `src/gait.rs` | `Gait`, synthetic motion of a walking or jogging thorax and pelvis with foot strikes, also as a list of times (`Gait::strikes`) |
 | `src/medium.rs` | `DensityGrid` and `Medium`: smoke, dust and cloud, with single scattering and shadows |
 | `src/fluid.rs` | `FluidGrid`, air that keeps its volume and carries grains in a box |
-| `src/rigid.rs` | `RigidWorld`, convex rigid bodies with contact, friction and bounce |
+| `src/rigid.rs` | `RigidWorld`, convex rigid bodies with contact, friction and bounce, and `impacts`, the collisions among its contacts |
 | `src/bvh.rs` | `Bvh` over boxes and the watertight `ray_triangle` |
 | `src/foam.rs` | `FilmReflectance` for liquid films and `Lather`, bubbles on a wall |
 | `src/motion.rs` | Exact motion of each pixel to the next frame, with visibility and surface IDs |
@@ -1318,6 +1322,7 @@ Rows use columns. Read a row to see what a module depends on. The figure shows t
 | `src/audio/asmr.rs` | `synthesize_asmr`: close ambiences of falling snow and of a rocky shore |
 | `src/audio/catalog.rs` | `SoundEntry` and `Sound`: the catalog of all effects and ambiences with measured values, also as JSON |
 | `src/audio/loudness.rs` | Loudness and true peak after ITU-R BS.1770-4 (`measure_loudness`), WAV files at their own level (`save_wav_unscaled`) or at a target (`save_wav_at_loudness`) |
+| `src/audio/mix.rs` | `SoundTimeline`: effects at the times and places of events over ambiences, mixed for a `Listener` |
 | `src/audio/sfx.rs` | `synthesize_sfx`: sound effects of single events (impacts, footsteps, water and cloth) |
 | `src/qa.rs` | Rust-native parity/chroma/luminance verifier & JSON report exporter |
 | `src/qa/parity.rs` | `ParityReport`: PSNR, SSIM, largest difference, surfaces and depths of two renders of one frame |

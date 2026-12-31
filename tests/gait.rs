@@ -1,6 +1,6 @@
 //! The procedural gait: derivatives, frames, events, limits and bit-exactness.
 
-use symplect3d::gait::{Foot, Gait, GaitConfig, GaitError, GaitSample, MAX_TIME_S};
+use symplect3d::gait::{Foot, FootStrike, Gait, GaitConfig, GaitError, GaitSample, MAX_TIME_S};
 use symplect3d::glam::{Mat3, Vec3};
 
 const GRAVITY: f32 = 9.80665;
@@ -152,6 +152,51 @@ fn feet_alternate_and_the_body_is_lowest_as_configured() {
             let low = sample(&gait, start + f64::from(config.bounce_low) * step);
             let floor = config.thorax_height_m - config.bounce_m;
             assert!((low.position.y - floor).abs() < 1e-5, "{}", low.position.y);
+        }
+    }
+}
+
+#[test]
+fn strikes_are_the_moments_at_which_the_step_changes() {
+    let odd = GaitConfig {
+        cadence_spm: 97.3,
+        ..GaitConfig::walk()
+    };
+    let slow = GaitConfig {
+        cadence_spm: 30.0,
+        ..GaitConfig::walk()
+    };
+    for config in presets().into_iter().chain([odd, slow]) {
+        let gait = Gait::new(config).unwrap();
+        let strikes = |from, to| gait.strikes(from, to).unwrap().collect::<Vec<FootStrike>>();
+        for from in [-30.0, 0.0, 86_400.0, -MAX_TIME_S, MAX_TIME_S - 60.0] {
+            let found = strikes(from, from + 60.0);
+            assert!((found.len() as f32 - config.cadence_spm).abs() <= 1.0);
+            for strike in &found {
+                let at = sample(&gait, strike.time);
+                assert_eq!((at.step_index, at.foot), (strike.step_index, strike.foot));
+                // The step before lasts until just before the strike.
+                if strike.time - 1e-9 >= -MAX_TIME_S {
+                    let before = sample(&gait, strike.time - 1e-9);
+                    assert_eq!(before.step_index, strike.step_index - 1);
+                }
+            }
+            assert!(found
+                .windows(2)
+                .all(|w| w[1].step_index == w[0].step_index + 1));
+            // Cut anywhere, also exactly at a strike, no strike is lost or doubled.
+            for cut in [from + 17.3, found[5].time, found[6].time] {
+                let mut parts = strikes(from, cut);
+                parts.extend(strikes(cut, from + 60.0));
+                assert_eq!(parts, found);
+            }
+        }
+        assert_eq!(strikes(0.0, 0.1).first().map(|s| s.time), Some(0.0));
+        assert_eq!(strikes(1.0, 1.0), []);
+        assert_eq!(strikes(9.0, 1.0), []);
+        for bad in [f64::NAN, f64::INFINITY, 1.1 * MAX_TIME_S] {
+            assert_eq!(gait.strikes(bad, 0.0).err(), Some(GaitError::InvalidTime));
+            assert_eq!(gait.strikes(0.0, bad).err(), Some(GaitError::InvalidTime));
         }
     }
 }

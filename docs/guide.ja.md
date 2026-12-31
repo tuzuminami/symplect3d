@@ -1265,6 +1265,10 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 
 `--json` を付けると、`schema_version` を持つ 1 つの JSON 文書を出力します。各項目の意味は [`sound-catalog.schema.json`](sound-catalog.schema.json) にあります。`good_for`、`avoid`、`tags`、`layers` などの説明文は固定です。`measured` の値は、同じ設定で `sfx render` が書き出すファイルのサンプルから求めます。長さ、立ち上がり、ピーク、減衰の終わり、ラウドネス、トゥルーピーク、スペクトルが含まれます。例外は出来事の時刻 `sync_s` で、これは合成の定義から決まります。効果音ではすべて 0、環境音では `null` です。`start_s` は音そのものが始まる時刻で、水の音では数ミリ秒遅れます。ライブラリからは `audio::SoundEntry::all`、`Sound::measure`、`Sound::save_wav`、`audio::measure_catalog` を使います。数値だけでは聞こえ方は分からないため、選ぶ前に実際に聴いて確かめてください。
 
+`audio::SoundTimeline` は、出来事の時刻に効果音を置き、環境音と重ねてステレオにミックスします。`SoundEvent` は時刻、`Sound`、ゲインと、必要ならワールド内の位置をもちます。`SoundBed` は全体を通して流れる環境音です。`mix` は各出来事の時刻での `Listener` を呼び出し側に尋ねます。カメラからは `Listener::from(&camera)` で作れます。音量は、`reference_distance` より遠くでは距離が 2 倍になるごとに 6 dB 下がります。方向は、パワーを一定に保った左右の音量差で表します。残響、空気中を伝わる時間の遅れ、前後の聞こえ方の違いは扱いません。どの音も、出来事の時刻に最も近いフレームから始まります。`SoundMix::events` は、各出来事のフレーム、左右のゲイン、状態を示します。状態は、全体が入った、ミックスの端で切れた、範囲外だった、同時に鳴る数が `max_voices` を超えるため省かれた、のいずれかです。ミックスはフルスケールを超えることがあるため、トゥルーピークを制限する `save_wav_at_loudness` で書き出してください。
+
+`rigid::impacts` は、`RigidWorld` の接触から衝突を取り出します。平らに落ちた箱の四隅の接触は 1 つの `Impact` になり、`Impact::sound` はそれを、速さに応じた強さの `SoundEvent` に変えます。`Gait::strikes` は、ある区間の着地の時刻と左右の足を列挙します。水滴、水しぶき、布の時刻は呼び出し側で渡してください。出来事を渡す順序は結果に影響せず、サンプルはどのスレッド数でもビット単位で一致します。ミックスを人の耳で確認する作業は、まだ行っていません。
+
 ### モジュール構成
 
 <p><picture>
@@ -1304,10 +1308,10 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 | `src/sea.rs` | FFT で作る、さまざまな長さの波 `Sea` |
 | `src/shore.rs` | 水が岩に当たる場所の気泡、泡、しぶきを上限付きのトレーサーで追い、岩の濡れも計算する `Whitewater` |
 | `src/soft_tissue.rs`、`src/soft_tissue/` | feature `adult-motion`：成人アバター専用の二次的な揺れ `SwayModel` |
-| `src/gait.rs` | `Gait`。歩行とジョギングの胸郭・骨盤の動きと着地を合成する |
+| `src/gait.rs` | `Gait`。歩行とジョギングの胸郭・骨盤の動きと着地を合成する。`Gait::strikes` は着地の時刻を列挙する |
 | `src/medium.rs` | `DensityGrid` と `Medium`。単一散乱と影をもつ煙、粉じん、雲 |
 | `src/fluid.rs` | `FluidGrid`。箱の中で体積を保ち、粒を運ぶ空気 |
-| `src/rigid.rs` | `RigidWorld`。接触、摩擦、反発をもつ凸形の剛体 |
+| `src/rigid.rs` | `RigidWorld`。接触、摩擦、反発をもつ凸形の剛体。`impacts` は接触から衝突を取り出す |
 | `src/bvh.rs` | 箱の木 `Bvh` と、隙間のない `ray_triangle` |
 | `src/foam.rs` | 液膜の色 `FilmReflectance` と、壁の泡 `Lather` |
 | `src/motion.rs` | 各画素の次フレームまでの正確な動き。可視判定と面 ID を含む |
@@ -1318,6 +1322,7 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 | `src/audio/asmr.rs` | 降る雪と岩場の波を近くで聞く環境音 `synthesize_asmr` |
 | `src/audio/catalog.rs` | すべての効果音と環境音のカタログ `SoundEntry` と `Sound`。測定値と JSON 出力を含む |
 | `src/audio/loudness.rs` | ITU-R BS.1770-4 に沿ったラウドネスとトゥルーピークの測定 `measure_loudness`、音量を変えない WAV 出力 `save_wav_unscaled`、目標音量での WAV 出力 `save_wav_at_loudness` |
+| `src/audio/mix.rs` | 出来事の時刻と位置に効果音を置き、環境音と重ねて `Listener` の位置で聞こえる音にする `SoundTimeline` |
 | `src/audio/sfx.rs` | 1 つの出来事の効果音（衝突、足音、水、衣擦れ）を作る `synthesize_sfx` |
 | `src/qa.rs` | Rust ネイティブの整合性／色ズレ／輝度検証と JSON レポート出力 |
 | `src/qa/parity.rs` | `ParityReport`：同じフレームの 2 つの描画の PSNR、SSIM、最大差、面、奥行きの比較 |

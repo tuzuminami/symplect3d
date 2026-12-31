@@ -18,6 +18,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - `symplect3d sfx list`, `sfx inspect <id>` and `sfx render <id>` offer the 11 sound effects and the four ambiences of `audio` with their uses, tags, settings and measured values: length, onset, peak, end of the decay, loudness, true peak and spectrum. `sfx render` writes a WAV. The values are measured from the samples of that file each time and are not stored. With `--json` each command prints one document with a `schema_version`, described by `docs/sound-catalog.schema.json`. Wrong arguments exit with status 2. The `audio` command does not change.
 - Library: `audio::SoundEntry` for the catalog, `audio::Sound` with `with_setting`, `measure` and `save_wav`, and `audio::measure_catalog`, `audio::SoundReport` and `audio::sound_catalog_json` for the JSON. The bytes are the same on every platform and at any number of threads.
 
+### Added: sounds at the times of events
+
+- `audio::SoundTimeline` places sound effects at the times and positions of events, over ambiences for the whole length, and mixes them in stereo for a `Listener`, for example a moving camera. Each sound starts at the frame closest to its event. Distance and direction set the gains of both channels. A 5 ms ramp ends sounds that the start or the end of the mix cuts, and beyond `max_voices` the quietest sounds are left out whole. The result tells the frame, the gains and the status of each event. The order of the events does not matter, and the bits are the same on every platform and at any number of threads. Write the mix with `audio::save_wav_at_loudness`. No person has judged a mix by ear for this change, and no built-in scene uses one.
+- `rigid::impacts` sums up the contacts of each collision in a `RigidWorld`, and `Impact::sound` makes a sound event from it. `gait::Gait::strikes` lists the times and the feet of the steps in an interval.
+- The bytes of the `audio` and `sfx` commands do not change.
+
 ### Added: skeletons and garments that follow a body
 
 - `skinning::Skeleton` poses a tree of bones, and `Skeleton::deform` moves vertices and normals with them by linear blend skinning. `SkinWeights::normalize` checks the weights and limits the bones per vertex. The bits are the same on every platform and at any thread count. (#168)
