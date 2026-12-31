@@ -217,10 +217,11 @@ impl SkinnedClothWorld {
     ///
     /// If something does not arrive, the step is made in two halves with a pose in between,
     /// each of which may be halved again, down to 1/64. In between, translations and the
-    /// vectors `axis * radians` of the bones change evenly. Where the halves are depends only
-    /// on the state and the input. If the shortest step fails as well, the first reason for
-    /// that is returned and nothing has changed, to the last bit. Invalid input is refused at
-    /// once.
+    /// vectors `axis * radians` of the bones change evenly, so keep axis and angle continuous
+    /// between frames if they come from quaternions, or a bone goes the long way round. Where
+    /// the halves are depends only on the state and the input. If the shortest step fails as
+    /// well, the first reason for that is returned and nothing has changed, to the last bit.
+    /// Invalid input is refused at once.
     pub fn step<B: ComputeBackend + ?Sized>(
         &mut self,
         backend: &B,
