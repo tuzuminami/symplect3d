@@ -113,7 +113,7 @@ fn face_normal([a, b, c]: [Vec3; 3]) -> Option<Vec3> {
     (area2 > 1e-14 * sides[0] * sides[1]).then(|| (cross / area2.sqrt()).as_vec3())
 }
 
-fn usable(p: Vec3) -> bool {
+pub(crate) fn usable(p: Vec3) -> bool {
     p.is_finite() && p.abs().max_element() <= MAX_COORDINATE
 }
 

@@ -1363,6 +1363,7 @@ npx skills add tuzuminami/symplect3d
 - 在共享主机上设置 `CARGO_BUILD_JOBS=2` 与 `RAYON_NUM_THREADS=2`。每个任务使用独立输出目录，Linux 上可用 `flock` 串行执行高负载渲染。
 - 在相同设置下对比 `geometry_hash`。它只记录每个像素首次采样的表面 ID 和深度，在这两个场景中深度按 0.1 mm 取整。哈希一致只能验证这部分数据。
 - 运行 `cargo test --test render serial_and_rayon`，将 1、2、4 个 Rayon 线程的渲染和粒子更新结果与串行结果对比，检查两个通道的 RGB 缓冲区、表面 ID、取整前的深度以及粒子的位置和速度是否逐位一致。布料、多层布料、线绳、皮肤、叶子、液膜和惊鹿分别用 `cargo test --test cloth`、`cargo test --test layered_cloth`、`cargo test --test strand`、`cargo test --test subsurface`、`cargo test --test leaf`、`cargo test --test film` 和 `cargo test --test shishi_odoshi` 做同样的检查。
+- 运行 `cargo test --test skinning`，用 8 项测试检查骨骼层级和线性混合蒙皮。其中一项逐字节比较 1、2、4、8 个 Rayon 线程下的顶点位置、法线和三角形索引。
 - 运行 `cargo test --features wgpu --test gpu`，在本机的每个适配器上检查 GPU 内核与 CPU 的结果是否逐位一致。没有适配器时会跳过这些测试；设置 `SYMPLECT3D_REQUIRE_GPU=1` 后则会失败。`--test gpu_render` 以同样方式检查 GPU 渲染与 CPU 的差距是否在 `ParityReport` 的限度内。
 - 收到 `NEEDS_FIX` 时，定位具体帧，补充回归测试并重新渲染。检查报告与原尺寸裁剪图后再标记 `PASS`。
 
