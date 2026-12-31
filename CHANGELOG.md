@@ -22,6 +22,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 - `audio::SoundTimeline` places sound effects at the times and positions of events, over ambiences for the whole length, and mixes them in stereo for a `Listener`, for example a moving camera. Each sound starts at the frame closest to its event. Distance and direction set the gains of both channels. A 5 ms ramp ends sounds that the start or the end of the mix cuts, and beyond `max_voices` the quietest sounds are left out whole. The result tells the frame, the gains and the status of each event. The order of the events does not matter, and the bits are the same on every platform and at any number of threads. Write the mix with `audio::save_wav_at_loudness`. No person has judged a mix by ear for this change, and no built-in scene uses one.
 - `rigid::impacts` sums up the contacts of each collision in a `RigidWorld`, and `Impact::sound` makes a sound event from it. `gait::Gait::strikes` lists the times and the feet of the steps in an interval.
+- `examples/falling_stones.rs` shows the whole path: six stones fall onto a paved ramp, roll and hit each other, and their 83 collisions place the sounds over a quiet surf. It writes Beauty, Clay, `mix.wav` and `events.json`, a list with the time, the audio and video frame, the sound, the place and the gains of each event. Its tests check fixed hashes of the motion, the samples and the list on every platform of the checks.
+- `scripts/sound_sheet.py` draws the waveforms and the spectrogram of a mix with the times of its events, and the loudest events from close by. It fails if the list does not fit the WAV file. The sheet shows whether the times agree, not how the sound is heard.
+- The guide explains in three languages how to choose and place sounds.
 - The bytes of the `audio` and `sfx` commands do not change.
 
 ### Added: skeletons and garments that follow a body

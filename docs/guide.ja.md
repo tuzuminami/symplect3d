@@ -57,7 +57,7 @@
 | `cargo test --locked --features adult-motion` | **1086 passed, 0 failed**、11 ignored |
 | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1118 passed, 0 failed**、11 ignored · Apple M3 Pro（Metal）で実行する `tests/gpu.rs` の 13 件と `tests/gpu_render.rs` の 6 件を含む |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy は `--features wgpu`、`--features adult-motion`、`--all-features` でも、rustdoc は `--features wgpu` と `--all-features` でも同じ |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` も同じ |
 | 風の音 · `sunset_pole_clouds` · 3.00 秒 | `9.7 ms`（9 回の中央値） · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | 風の音 · `snow_shore_macro` · 3.00 秒 | `7.9 ms`（9 回の中央値） · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |
@@ -407,6 +407,26 @@ cargo run --release --example dressed_mannequin -- 1280 480 4 ./out/dressed_mann
 - ウェイトを受け取るのは、体の表面が近く（既定では衣服の対角線の 5% 以内）、向きもそろっている（30° 以内）場所だけです。残りは、そこから滑らかに補います。体から離れたベルトやボタンのように、該当する場所が 1 つもない部品があるとエラーになります。
 - 縫い目の頂点は結合しておく必要があります。結合していないと、別々の部品として扱われます。
 - ウェイトが良いだけでは、衣服が体に入り込むのを防げません。それには布のソルバーが必要です。ソルバーは交差のない状態から始める必要があり、計算時間もずっと長くなります。
+
+### 石が落ちて転がる音を聴く
+
+<p><img src="images/examples/falling-stones.jpg" width="100%" alt="平らな面へなだらかにつながる石灰岩の舗装の坂。その下で角ばった灰色の石が 4 つ転がり、大きい 2 つが触れ合っている。"></p>
+
+```bash
+cargo run --release --example falling_stones -- ./out/falling_stones 960 540 4
+python3 scripts/sound_sheet.py ./out/falling_stones/mix.wav ./out/falling_stones/events.json ./out/falling_stones/sheet.png
+ffmpeg -n -framerate 30 -i ./out/falling_stones/beauty_%04d.png -i ./out/falling_stones/mix.wav \
+  -vf "scale=out_color_matrix=bt709:out_range=tv,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709" \
+  -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart ./out/falling_stones/falling_stones.mp4
+```
+
+6 個の石が石灰岩の舗装の坂に落ち、転がり、互いにぶつかります。音の位置と時刻は、すべてシミュレーションの接触から決まります。`rigid::impacts` が 8 秒間に 83 回の衝突を見つけ、`Impact::sound` がそれぞれを石の打撃音に変え、`audio::SoundTimeline` が静かな波の音に重ねて、カメラの位置で聞こえる音にミックスします。衝突の速さが音の強さを、石の長さが音の大きさ（`size`）を決めるため、大きな石ほど低く鳴ります。この例で音が出るのは衝突だけで、弾まずに転がる石は音を立てません。
+
+引数は出力先、幅、高さ、画素あたりのサンプル数、描画するフレームの間隔です。間隔を 0 にすると音と一覧だけを書き出し、ビルド後は 1 秒もかかりません。それ以外では、Beauty と Clay も 30 fps の連番 PNG で書き出します。`mix.wav` は 48 kHz、24 ビット、−28 LUFS です。`events.json` は `schema_version` を持ち、出来事ごとに時刻、音声のフレーム、映像のフレーム、音の種類と強さ・大きさ・シード、ぶつかった物体、速さ、位置、左右のゲイン、状態を記録します。これらのファイルは、どのスレッド数でもバイト単位で一致します。
+
+<p><img src="images/examples/falling-stones-sound.webp" width="100%" alt="ミックスの確認図。上から順に、83 件の出来事の強さ、左右のチャンネルの波形、スペクトログラム、特に大きく鳴る 4 件の拡大図。どの出来事の線も、音の立ち上がりと重なっている。"></p>
+
+`scripts/sound_sheet.py` は、WAV と一覧からこの図を描き、音と出来事の時刻が合っているかを目で確かめられるようにします。下段は、特に大きく鳴る出来事を、その時刻の 10 ms 前から 40 ms 後まで拡大したものです。同じ形式の一覧を用意すれば、ご自身のシーンの WAV にも使えます。一覧がファイルと合わない場合はエラーで終了します。図から分かるのは音が始まる時刻で、聞こえ方ではありません。音はモデルによる合成で、録音に合わせた調整はしていません。このミックスを人の耳で確認する作業は、まだ行っていません。
 
 ### 泡を壁に滑らせる
 
@@ -1269,6 +1289,14 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 
 `rigid::impacts` は、`RigidWorld` の接触から衝突を取り出します。平らに落ちた箱の四隅の接触は 1 つの `Impact` になり、`Impact::sound` はそれを、速さに応じた強さの `SoundEvent` に変えます。`Gait::strikes` は、ある区間の着地の時刻と左右の足を列挙します。水滴、水しぶき、布の時刻は呼び出し側で渡してください。出来事を渡す順序は結果に影響せず、サンプルはどのスレッド数でもビット単位で一致します。ミックスを人の耳で確認する作業は、まだ行っていません。
 
+音は、何と何が触れるかから選びます。
+
+1. ぶつかる物の材質は `impact_*`、足元の地面は `footstep_*` から選びます。決める前に、`sfx inspect` の `good_for` と `avoid` を読んでください。たとえば、雪の上に落ちる石に `impact_stone` は合いません。
+2. 強さは、速さや落下の高さを、シーンで最も激しい出来事と比べて決めます。大きさは、物の長さを標準的な物と比べて決めます。こうすると、音の違いが出来事の違いを反映します。
+3. 繰り返す出来事には、それぞれ別のシードを与えます。`Impact::sound` は自動でそうします。
+
+音を置く時刻には、映像のフレームの時刻ではなく、シミュレーションで接触した時刻を使います。フレームの時刻では、30 fps で最大 33 ms ずれます。出来事にワールド内の位置を与えると、カメラとの位置関係から音量と左右が決まります。環境音は 1 つだけ、元の音量より 20〜30 dB 下げて敷き、`save_wav_at_loudness` で書き出します。`scripts/sound_sheet.py` の図で時刻を確かめてから、実際に聴いてください。[`examples/falling_stones.rs`](../examples/falling_stones.rs) は、この手順をすべて含む例です。
+
 ### モジュール構成
 
 <p><picture>
@@ -1376,10 +1404,12 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 | `examples/saved_states.rs` | フレームごとの状態を保存し、ファイルから描画 |
 | `examples/impact_take.rs` | 2 個のブロックの衝突を 1 ステップ 1 ファイルに保存し、任意の順番で描く例 |
 | `examples/sfx_audition.rs` | 全種類の効果音を試聴用の 1 つの WAV に書き出す |
+| `examples/falling_stones.rs` | 石が落ちて転がり、衝突の時刻と位置に音を置く。映像、ミックス、出来事の一覧を書き出す |
 | `examples/kernel_bench.rs` | 各シミュレーションの 1 ステップを計時し、結果をハッシュ化 |
 | `scripts/farm.py` | 連番を複数のマシン向けのジョブに分割 |
 | `scripts/pgo.py` | 出力のバイト一致を確認するプロファイル最適化ビルド |
 | `scripts/review_sheet.py` | オフラインで確認するための一覧画像と切り抜き |
+| `scripts/sound_sheet.py` | ミックスの波形とスペクトログラムに、出来事の時刻を重ねて描く |
 | `scripts/release_check.py` | リリース前の自動検査 |
 | `scripts/qa_diagnostics.py` | OpenCV（`cv2`）定量 QA ＆診断マップ生成スクリプト |
 | `scripts/bench.py` | レンダリングのベンチマークと、実行・スレッド数・ビルド間のバイト単位の再現性検査 |

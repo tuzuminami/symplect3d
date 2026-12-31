@@ -57,7 +57,7 @@ All numbers in this chapter come from one Mac. The test counts and tool versions
 | `cargo test --locked --features adult-motion` | **1086 passed, 0 failed**, 11 ignored |
 | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1118 passed, 0 failed**, 11 ignored · includes the 13 tests of `tests/gpu.rs` and the 6 of `tests/gpu_render.rs` on the Apple M3 Pro through Metal |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy also with `--features wgpu`, `--features adult-motion` and `--all-features`; rustdoc also with `--features wgpu` and `--all-features` |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · also `--check-deps` |
 | Wind audio · `sunset_pole_clouds` · 3.00 s | `9.7 ms` (median of 9 runs) · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | Wind audio · `snow_shore_macro` · 3.00 s | `7.9 ms` (median of 9 runs) · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |
@@ -407,6 +407,26 @@ Before you use your own meshes, note these limits:
 - Weights are taken only from a body surface that is close (by default within 5% of the diagonal of the garment) and faces the same way (within 30°). The rest is filled in smoothly from there. A separate piece without any such place, such as a loose belt or a button, is an error.
 - Vertices along a seam have to be merged, or the garment counts as several pieces.
 - Good weights alone do not keep a garment out of the body. That takes the cloth solver, which needs a start without crossings and much more time.
+
+### Hear stones fall
+
+<p><img src="images/examples/falling-stones.jpg" width="100%" alt="A paved limestone ramp that levels out. Four gray angular stones roll at its foot, and the two largest touch."></p>
+
+```bash
+cargo run --release --example falling_stones -- ./out/falling_stones 960 540 4
+python3 scripts/sound_sheet.py ./out/falling_stones/mix.wav ./out/falling_stones/events.json ./out/falling_stones/sheet.png
+ffmpeg -n -framerate 30 -i ./out/falling_stones/beauty_%04d.png -i ./out/falling_stones/mix.wav \
+  -vf "scale=out_color_matrix=bt709:out_range=tv,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709" \
+  -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart ./out/falling_stones/falling_stones.mp4
+```
+
+Six stones fall onto a ramp of limestone slabs, roll down and hit each other. The contacts of the simulation place every sound: `rigid::impacts` finds 83 collisions in 8 seconds, `Impact::sound` turns each one into a blow on stone, and `audio::SoundTimeline` mixes them over a quiet surf, as heard from the camera. The speed of a collision sets the strength, and the length of the stone sets the size, so the largest stones sound lowest. Only collisions make a sound here, so a stone that rolls without bouncing is silent.
+
+The arguments are the directory, width, height, samples per pixel and the step between frames. With a step of 0 the program writes only the sound and the list, which takes less than a second after the build. Otherwise it also writes Beauty and Clay as PNG sequences at 30 fps. `mix.wav` has 48 kHz, 24 bits and −28 LUFS. `events.json` has a `schema_version` and lists for each event the time, the audio frame, the video frame, the sound with its strength, size and seed, the bodies, their speed, the place, the gains of both channels and the status. All of these bytes are the same at any number of threads.
+
+<p><img src="images/examples/falling-stones-sound.webp" width="100%" alt="The sheet of the mix. From top to bottom: the strength of 83 events, the waveforms of the left and right channels, the spectrogram, and four of the loudest events from close by. Each event line stands where the sound begins."></p>
+
+`scripts/sound_sheet.py` draws this sheet from the WAV and the list, so you can see whether the sound agrees with the events. The lower panels show the loudest events from 10 ms before to 40 ms after their time. The tool also accepts the WAV of your own scene with a list in the same form, and it fails if the list does not fit the file. It shows when a sound starts, not how it is heard. The sounds are models that were fitted to no recording, and no person has judged this mix by ear yet.
 
 ### Slide lather down a wall
 
@@ -1269,6 +1289,14 @@ With `--json` the output is one JSON document with a `schema_version`. [`sound-c
 
 `rigid::impacts` finds the collisions in the contacts of a `RigidWorld`. The corners of a box that lands flat make one `Impact`, and `Impact::sound` turns it into a `SoundEvent` whose strength follows the speed. `Gait::strikes` lists the times and the feet of the steps in an interval. For drops, splashes and cloth, pass the times yourself. The order of the events does not matter, and the samples have the same bits at any number of threads. Nobody has judged a mix by ear yet.
 
+To choose a sound, start from what touches what:
+
+1. Take the material of the struck object from the `impact_*` sounds and the ground from the `footstep_*` sounds. Read `good_for` and `avoid` in `sfx inspect` before you decide. Stone that lands on snow, for example, is not `impact_stone`.
+2. Take the strength from the speed or the height of the fall, relative to the hardest event of the scene, and the size from the length of the object, relative to an ordinary one. Then the sounds of a scene differ for the same reasons as its events.
+3. Give every repeated event its own seed. `Impact::sound` does this for you.
+
+To place it, use the time of the contact in the simulation and not the time of the video frame, which can be up to 33 ms off at 30 fps. Give the event its place in the world, so that the camera sets the level and the side. Lay one ambience below it, about 20 to 30 dB quieter than its own level, and write the mix with `save_wav_at_loudness`. Draw it with `scripts/sound_sheet.py`, and then listen to it. [`examples/falling_stones.rs`](../examples/falling_stones.rs) shows all of these steps.
+
 ### Module Map
 
 <p><picture>
@@ -1376,10 +1404,12 @@ Rows use columns. Read a row to see what a module depends on. The figure shows t
 | `examples/saved_states.rs` | Saves a simulation per frame and renders from the files |
 | `examples/impact_take.rs` | Bakes the collision of two blocks into one file per step and draws the steps in any order |
 | `examples/sfx_audition.rs` | Writes every sound effect into one WAV to listen to |
+| `examples/falling_stones.rs` | Stones fall and roll, and their collisions place the sounds. Writes pictures, the mix and the list of events |
 | `examples/kernel_bench.rs` | Times one step of each simulation and hashes the result |
 | `scripts/farm.py` | Splits a sequence into jobs for several machines |
 | `scripts/pgo.py` | Profile-guided build that checks the output bytes |
 | `scripts/review_sheet.py` | Contact sheets and crops for reviewing renders offline |
+| `scripts/sound_sheet.py` | Draws the waveforms and the spectrogram of a mix with the times of its events |
 | `scripts/release_check.py` | Automated release checks |
 | `scripts/qa_diagnostics.py` | OpenCV (`cv2`) quantitative QA & diagnostic map generator |
 | `scripts/bench.py` | Render benchmark and byte-for-byte reproducibility check across runs, thread counts and builds |

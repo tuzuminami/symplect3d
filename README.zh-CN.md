@@ -107,6 +107,7 @@ symplect3d 不能读取 `.blend` 文件：由您自己的代码把顶点和三�
 | 观看蛞蝓和它留下的痕迹 | `cargo run --release --example garden_slug -- 1 960 540 4 out/slug` |
 | 试用镜头景深、泛光和 HDR 文件 | `cargo run --release --example lens_and_light` |
 | 观看衣服跟随骨架运动 | `cargo run --release --example dressed_mannequin` |
+| 生成石头落下和滚动的画面，以及与之同步的声音 | `cargo run --release --example falling_stones -- out/falling_stones` |
 | 了解在自己的电脑上渲染需要多长时间 | `cargo run --release -- benchmark` |
 
 ## 一次计算，两张画面
@@ -257,6 +258,18 @@ cargo run --release --example shishi_odoshi -- 20 1280 720 4 out/shishi_odoshi
 ```bash
 cargo run --release --example dressed_mannequin -- 1280 480 4 out/dressed_mannequin
 ```
+
+### 会发声的石头
+
+<p><img src="docs/images/examples/falling-stones.jpg" width="100%" alt="石灰岩铺成的斜坡平缓地过渡到平地。四块有棱角的灰色石头在坡底滚动，其中最大的两块相互接触。"></p>
+
+六块石头落到斜坡上，滚动并互相碰撞。模拟中的每次碰撞都会放置一个声音：碰撞越快声音越响，石头越大声音越低，左右方向由相机决定。声音同样由计算生成，没有根据任何录音进行拟合，也尚未经过人耳评判。
+
+```bash
+cargo run --release --example falling_stones -- out/falling_stones 960 540 4
+```
+
+程序会写出画面、`mix.wav` 和 `events.json`。如何合成视频以及如何用图检查时刻，请参阅[指南](docs/guide.zh-CN.md#聆听石头落下和滚动的声音)。
 
 ## 画面背后的思路
 

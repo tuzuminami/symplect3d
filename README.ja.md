@@ -107,6 +107,7 @@ symplect3d には `.blend` を読む機能がありません。ご自身のコ�
 | ナメクジと、その通り道を見る | `cargo run --release --example garden_slug -- 1 960 540 4 out/slug` |
 | レンズのぼけ、ブルーム、HDR のファイルを試す | `cargo run --release --example lens_and_light` |
 | 骨格に合わせて動く服を見る | `cargo run --release --example dressed_mannequin` |
+| 石が落ちて転がる映像と、それに合った音を作る | `cargo run --release --example falling_stones -- out/falling_stones` |
 | 自分のパソコンで描画にかかる時間を知る | `cargo run --release -- benchmark` |
 
 ## 1 回の計算から、2 枚の絵
@@ -257,6 +258,18 @@ cargo run --release --example shishi_odoshi -- 20 1280 720 4 out/shishi_odoshi
 ```bash
 cargo run --release --example dressed_mannequin -- 1280 480 4 out/dressed_mannequin
 ```
+
+### 音の出る石
+
+<p><img src="docs/images/examples/falling-stones.jpg" width="100%" alt="平らな面へなだらかにつながる石灰岩の舗装の坂。その下で角ばった灰色の石が 4 つ転がり、大きい 2 つが触れ合っている。"></p>
+
+6 個の石が坂に落ち、転がり、互いにぶつかります。シミュレーションの衝突 1 回ごとに音を 1 つ置きます。速い衝突ほど大きく、大きな石ほど低く鳴り、左右はカメラから見た位置で決まります。音も計算で作っています。録音に合わせた調整はしておらず、人の耳による確認もまだ行っていません。
+
+```bash
+cargo run --release --example falling_stones -- out/falling_stones 960 540 4
+```
+
+映像、`mix.wav`、`events.json` を書き出します。動画にまとめる方法と、図で時刻を確かめる方法は[ガイド](docs/guide.ja.md#石が落ちて転がる音を聴く)にあります。
 
 ## 絵の裏側にある考え方
 

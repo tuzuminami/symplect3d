@@ -57,7 +57,7 @@
 | `cargo test --locked --features adult-motion` | **1086 passed, 0 failed**，11 ignored |
 | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1118 passed, 0 failed**，11 ignored · 包含在 Apple M3 Pro 上通过 Metal 运行的 `tests/gpu.rs` 中 13 项和 `tests/gpu_render.rs` 中 6 项测试 |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy 在 `--features wgpu`、`--features adult-motion`、`--all-features` 下同样通过，rustdoc 在 `--features wgpu` 和 `--all-features` 下同样通过 |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` 同样通过 |
 | 风声 · `sunset_pole_clouds` · 3.00 秒 | `9.7 ms`（9 次的中位数） · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | 风声 · `snow_shore_macro` · 3.00 秒 | `7.9 ms`（9 次的中位数） · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |
@@ -407,6 +407,26 @@ cargo run --release --example dressed_mannequin -- 1280 480 4 ./out/dressed_mann
 - 只有当身体表面足够近（默认在服装对角线的 5% 以内）且朝向一致（30° 以内）时，才会从那里取得权重，其余部分由此平滑补全。如果某个独立部件没有任何这样的位置，例如离身体较远的腰带或纽扣，就会报错。
 - 接缝处的顶点必须合并，否则服装会被当作多个部件。
 - 仅有好的权重并不能防止服装进入身体。这需要布料求解器，而它要求初始状态没有相交，计算时间也长得多。
+
+### 聆听石头落下和滚动的声音
+
+<p><img src="images/examples/falling-stones.jpg" width="100%" alt="石灰岩铺成的斜坡平缓地过渡到平地。四块有棱角的灰色石头在坡底滚动，其中最大的两块相互接触。"></p>
+
+```bash
+cargo run --release --example falling_stones -- ./out/falling_stones 960 540 4
+python3 scripts/sound_sheet.py ./out/falling_stones/mix.wav ./out/falling_stones/events.json ./out/falling_stones/sheet.png
+ffmpeg -n -framerate 30 -i ./out/falling_stones/beauty_%04d.png -i ./out/falling_stones/mix.wav \
+  -vf "scale=out_color_matrix=bt709:out_range=tv,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709" \
+  -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart ./out/falling_stones/falling_stones.mp4
+```
+
+六块石头落到石灰岩铺成的斜坡上，滚下来并互相碰撞。每个声音的时刻和位置都来自模拟中的接触：`rigid::impacts` 在 8 秒内找到 83 次碰撞，`Impact::sound` 把每次碰撞变成敲击石头的声音，`audio::SoundTimeline` 再把它们叠加在轻柔的海浪声上，混合成在相机位置听到的声音。碰撞速度决定强度，石头的长度决定大小（`size`），因此石头越大，声音越低。本例中只有碰撞会发声，只滚动而不弹跳的石头没有声音。
+
+参数依次是输出目录、宽、高、每像素采样数和渲染帧的间隔。间隔为 0 时只写出声音和事件列表，编译后不到一秒即可完成；否则还会以 30 fps 的 PNG 序列写出 Beauty 和 Clay。`mix.wav` 为 48 kHz、24 位、−28 LUFS。`events.json` 带有 `schema_version`，为每个事件记录时刻、音频帧、视频帧、声音及其强度、大小和种子、相撞的物体、速度、位置、左右声道的增益和状态。无论使用多少线程，这些文件都逐字节相同。
+
+<p><img src="images/examples/falling-stones-sound.webp" width="100%" alt="混音的检查图。从上到下依次是 83 个事件的强度、左右声道的波形、频谱图，以及声音最响的四个事件的放大图。每条事件线都与声音的起点重合。"></p>
+
+`scripts/sound_sheet.py` 根据 WAV 和事件列表绘制这张图，便于用眼睛检查声音与事件的时刻是否一致。下方的小图放大了声音最响的几个事件，范围从事件前 10 ms 到事件后 40 ms。只要提供相同格式的列表，也可以用于您自己场景的 WAV。如果列表与文件不符，工具会报错退出。图中能看出声音何时开始，但看不出实际听感。这些声音由模型合成，没有根据任何录音进行拟合，这个混音也尚未经过人耳评判。
 
 ### 让泡沫沿墙滑落
 
@@ -1269,6 +1289,14 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 
 `rigid::impacts` 从 `RigidWorld` 的接触中找出碰撞。平着落地的箱子的四个角只产生一个 `Impact`，`Impact::sound` 再把它变成强度取决于速度的 `SoundEvent`。`Gait::strikes` 列出某个区间内每次落脚的时刻和左右脚。水滴、水花和布料的时刻由调用方传入。事件的顺序不影响结果，无论使用多少线程，采样都逐位相同。混音尚未经过人耳评判。
 
+选择声音时，先看是什么与什么接触：
+
+1. 被撞物体的材质从 `impact_*` 中选，脚下的地面从 `footstep_*` 中选。决定之前，请阅读 `sfx inspect` 中的 `good_for` 和 `avoid`。例如，石头落在雪地上时不适合用 `impact_stone`。
+2. 强度取自速度或下落高度，以场景中最剧烈的事件为基准；大小取自物体的长度，以普通大小的物体为基准。这样，声音之间的差异就与事件之间的差异一致。
+3. 为每个重复的事件指定不同的种子。`Impact::sound` 会自动完成这一步。
+
+放置声音时，请使用模拟中发生接触的时刻，而不是视频帧的时刻；在 30 fps 下，后者的偏差可达 33 ms。为事件指定世界坐标位置，音量和左右方向就会由相机决定。下面只铺一种环境音，比其原始电平低约 20 至 30 dB，并用 `save_wav_at_loudness` 写出混音。先用 `scripts/sound_sheet.py` 绘图检查时刻，再实际试听。[`examples/falling_stones.rs`](../examples/falling_stones.rs) 包含上述全部步骤。
+
 ### 模块地图
 
 <p><picture>
@@ -1376,10 +1404,12 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 | `examples/saved_states.rs` | 按帧保存模拟状态并从文件渲染 |
 | `examples/impact_take.rs` | 把两个方块的碰撞按步保存到文件，并以任意顺序绘制 |
 | `examples/sfx_audition.rs` | 把所有音效写入一个供试听的 WAV |
+| `examples/falling_stones.rs` | 石头落下并滚动，由碰撞决定声音的时刻和位置。写出画面、混音和事件列表 |
 | `examples/kernel_bench.rs` | 对每种模拟的一步计时并对结果取哈希 |
 | `scripts/farm.py` | 把序列拆成多台机器的任务 |
 | `scripts/pgo.py` | 检查输出字节一致的 PGO 构建 |
 | `scripts/review_sheet.py` | 离线评审用的联系表和裁剪图 |
+| `scripts/sound_sheet.py` | 绘制混音的波形和频谱图，并标出事件的时刻 |
 | `scripts/release_check.py` | 发布前自动检查 |
 | `scripts/qa_diagnostics.py` | OpenCV（`cv2`）定量质检与诊断图生成工具 |
 | `scripts/bench.py` | 渲染性能测试，并逐字节检查不同运行次数、线程数和构建之间的可复现性 |

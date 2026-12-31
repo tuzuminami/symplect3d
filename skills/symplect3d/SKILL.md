@@ -111,6 +111,18 @@ poses come from quaternions, keep axis and angle continuous between frames, or a
 divided step takes the long way round. `examples/dressed_mannequin.rs` shows
 the whole path from two meshes to a moving garment.
 
+To add sound, list the effects and ambiences with `symplect3d sfx list` and read
+`good_for` and `avoid` in `sfx inspect <id>`. Choose by what touches what. In a
+scene, collect the contacts of a `RigidWorld` with `rigid::impacts` and
+`Impact::sound`, or the steps of a walk with `Gait::strikes`, and place them on an
+`audio::SoundTimeline` at the time of the contact, not of the video frame. Add one
+quiet `SoundBed`, mix for `Listener::from(&camera)` and write the result with
+`save_wav_at_loudness`. `examples/falling_stones.rs` shows the whole path and
+writes `mix.wav` and `events.json`. Draw both with `scripts/sound_sheet.py` and
+check that each sound starts at its event. The sounds are models that were fitted
+to no recording. A sheet and measured levels do not show how a mix is heard, so
+report it as not judged by ear until a person has listened.
+
 Use `symplect3d::glam`. Prepare immutable simulation state in
 `Scene::prepare_frame`. Trace each primary ray once per sample and share its
 hit or miss between both shaders. Keep Clay neutral (R = G = B). Use
