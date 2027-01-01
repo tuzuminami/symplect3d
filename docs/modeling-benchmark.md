@@ -86,7 +86,7 @@ Each attempt writes `record.json` with `schema_version`. A value is either `{"st
 - **Memory:** the peak of the engine process, from the operating system. In a run it also covers the warm-up and the final render.
 - **Programs:** the hashes of the engine, for Blender of its whole application, and of the agent program. The first run fixes them for the campaign, and another program is refused when work resumes. Links are followed to the real file first. The executable of the engine is hashed again at every start, which is recorded with the start, and both programs after the run. A run with another program is a `harness_error`.
 - **Login:** the way the agent program logs in: `api_key`, `oauth_token` or `signed_in_account`. The first run fixes it too, and every record is compared with it. No key, token or account name is recorded, so a change from one signed-in account to another is not noticed.
-- **Origin:** the hash of the plan, and the hash of the ledger line that started the attempt.
+- **Origin:** the hash of the plan, and the hash of the ledger line that started the attempt. That line holds a random `attempt_id` of 128 bits, so two copies of a campaign that start the same attempt in the same second still differ.
 - Also: the final pictures and meshes with hashes, every condition with its measured value, every revision, the prompt, the transcript, the versions of model, agent program and engine, and the machine with its load.
 
 User name, host name, home path, mail addresses and the values of `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` are removed from the text of the records, the logs and the details. Fields that hold an identifier, such as the model, the arm, the run or a hash, stay as they are if they look like one, because a user can be called like a part of a model name. The error output of the agent program is cleaned before it is written, and what a cut-off run left behind is cleaned again when work resumes.
@@ -102,7 +102,7 @@ User name, host name, home path, mail addresses and the values of `ANTHROPIC_API
   | State | Lines of the run so far | What may follow |
   |---|---|---|
   | `open` | none | `started` → `running` |
-  | `running` | the last attempt has no end. It is at work, or it was cut off | `finished` → `done` with a result, `retry` with a status that is repeated, `exhausted` with such a status after the last repeat |
+  | `running` | the last attempt has no end. It is at work, or it was cut off | `finished` → `done` with one of the seven results, `retry` with a status that is repeated, `exhausted` with such a status after the last repeat |
   | `retry` | the last attempt failed from outside, and a repeat is left | `started` → `running` |
   | `done` | the last attempt has a result | nothing |
   | `exhausted` | the last attempt failed from outside, and no repeat is left | nothing |
@@ -110,7 +110,7 @@ User name, host name, home path, mail addresses and the values of `ANTHROPIC_API
 - An attempt that was cut off stays `running`, also if it was the last one that the rules allow. The next `run` recovers it first, and no packet or judgement is possible before. If its record is complete, that record counts. Otherwise the attempt ends as `interrupted`. A run that is done is never repeated.
 - Every record names its plan and the ledger line that started it. Both are compared before an attempt gets its end, in a recovery too, and each time the campaign is read. So the folder of another campaign cannot take the place of an attempt. `run` then refuses to go on until the right folder is back.
 - A last ledger line that a crash cut in half is replaced by a line that records the repair.
-- Only faults from outside the work are repeated, at most twice: `api_error`, `harness_error`, `interrupted` and `wrong_model`. The reason is recorded. `wrong_model` means that the agent program named any other model than the one of the rules, even for a side task. Everything else is a result and is not repeated: the limits of time, tokens and revisions, giving up, an agent program that ends with an error of its own (`agent_error`), and a run whose accepted submission turns out to be over a limit (`overran`).
+- Only faults from outside the work are repeated, at most twice: `api_error`, `harness_error`, `interrupted` and `wrong_model`. The reason is recorded. `wrong_model` means that the agent program named any other model than the one of the rules, even for a side task. Everything else is a result and is not repeated: the limits of time, tokens and revisions, giving up, an agent program that ends with an error of its own (`agent_error`), and a run whose accepted submission turns out to be over a limit (`overran`). With the accepted submission these are the seven results: `submitted`, `gave_up`, `time_limit`, `token_limit`, `revision_limit`, `overran` and `agent_error`. Any other status is refused, when it is written and when the ledger is read.
 - Before each attempt, `run` checks that the agent program exists and is signed in. If not, it stops without starting the attempt.
 
 ## Judging rules

@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -46,6 +47,8 @@ TOOLS = {
     "preview": "Run the scene file. Returns its log, the scripted conditions and one picture with "
                "every fixed camera.",
     "submit": "Hand in the scene file. Ends the work if every scripted condition holds."}
+# Every status that is a result. The rules name the ones that are repeated. There is no other.
+RESULTS = ("submitted", "gave_up", "time_limit", "token_limit", "revision_limit", "overran", "agent_error")
 LAST_WORDS_S = 600  # For an agent whose scene was accepted. More would be an endless run.
 TOKENS = {"input": "input_tokens", "cache_creation": "cache_creation_input_tokens",
           "cache_read": "cache_read_input_tokens", "output": "output_tokens"}
@@ -152,10 +155,12 @@ def moved(state, tries, event, rules):
     the attempts that were started so far. Nothing else decides what may follow:
 
         open, retry      started   -> running
-        running          finished  -> done       with a result
+        running          finished  -> done       with one of RESULTS
                                    -> retry      with a status that the rules repeat
                                    -> exhausted  with such a status after the last repeat
         done, exhausted  nothing follows
+
+    A `finished` line with any other status is refused.
 
     An attempt that was cut off stays `running` until `run` has recovered it. Its recovery is a
     `finished` line too: with the status of its record, or `interrupted` if there is none.
@@ -164,9 +169,9 @@ def moved(state, tries, event, rules):
         return "running" if state in ("open", "retry") and event["attempt"] == tries + 1 else None
     if state != "running" or event["attempt"] != tries:
         return None
-    if event["status"] not in rules["retryable"]:
-        return "done"
-    return "retry" if tries <= rules["max_retries"] else "exhausted"
+    if event["status"] in rules["retryable"]:
+        return "retry" if tries <= rules["max_retries"] else "exhausted"
+    return "done" if event["status"] in RESULTS else None
 
 
 def read_known(path, digest):
@@ -238,7 +243,8 @@ class Campaign:
                 raise LedgerError(f"{slot} is not in the plan")
             state = self.state(slot)
             if moved(state, len(self.attempts(slot)), event, self.rules) is None:
-                raise LedgerError(f"{slot}: attempt {event['attempt']} cannot be {kind}, the run is {state}")
+                status = f", the status is {event.get('status')!r}" if kind == "finished" else ""
+                raise LedgerError(f"{slot}: attempt {event['attempt']} cannot be {kind}, the run is {state}{status}")
             # The arms alternate, so that no arm gets the better hours of the service.
             if self.plan["purpose"] == "benchmark" and "open" in map(self.state, slots[:slots.index(slot)]):
                 raise LedgerError(f"{slot} cannot start before the runs that the plan puts first")
@@ -246,6 +252,8 @@ class Campaign:
             raise LedgerError(f"unknown event {kind!r}")
 
     def append(self, event, **data):
+        if event == "started":  # Two copies of a campaign can start the same attempt in the same second.
+            data["attempt_id"] = secrets.token_hex(16)
         line = json.dumps({"event": event, "time": now(), **data, "previous": self.head},
                           ensure_ascii=False).encode()
         self._admit(json.loads(line))

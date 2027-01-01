@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 from unittest import mock
 
@@ -1089,7 +1089,7 @@ class CampaignTest(CampaignCase):
                     line(campaign, end, number)
             state, kept, tries = campaign.state(slot), ledger.read_bytes(), len(ends)
             self.assertEqual(state, way.replace(" again", "").replace("last ", ""))
-            for what in ("started", *results, *again):
+            for what in ("started", *results, *again, "unknown"):
                 right = tries + (what == "started")
                 for number in range(5):
                     with self.subTest(way, line=what, attempt=number):
@@ -1103,6 +1103,24 @@ class CampaignTest(CampaignCase):
                                 line(campaign, what, number)
                             self.assertEqual(ledger.read_bytes(), kept)
                         self.assertEqual(bench.Campaign(self.folder).state(slot), expected or state)
+
+    def test_an_unknown_status_is_refused(self):
+        self.plan(repeats=1)
+        slot, ledger = "block-blender-1", self.folder / "ledger.jsonl"
+        bench.Campaign(self.folder).append("started", slot=slot, attempt=1, retry_reason=None)
+        kept = ledger.read_bytes()
+        for status in ("unknown", "Submitted", "submitted ", "done", "", None, ["submitted"]):
+            with self.subTest(status):
+                campaign = bench.Campaign(self.folder)
+                end = {"event": "finished", "slot": slot, "attempt": 1, "status": status}
+                with self.assertRaisesRegex(bench.LedgerError, "the status is"):
+                    campaign.append(**end)
+                self.assertEqual(ledger.read_bytes(), kept)
+                # By hand, with a right chain of hashes.
+                ledger.write_bytes(kept + json.dumps({**end, "previous": campaign.head}).encode() + b"\n")
+                with self.assertRaisesRegex(bench.LedgerError, "the status is"):
+                    bench.Campaign(self.folder)
+                ledger.write_bytes(kept)
 
     def stopped(self, place, torn):
         """Run until the write number `place` is done, and stop there like a kill. With `torn`, a
@@ -1178,21 +1196,26 @@ class CampaignTest(CampaignCase):
 
     def test_a_record_of_another_plan_or_start_is_refused(self):
         """A practice run must not become the result of a benchmark, neither in a recovery nor later."""
-        for other in ("plan", "start"):
+        for other in ("plan", "start", "copy"):
             with self.subTest(other):
                 shutil.rmtree(self.root / "campaign", ignore_errors=True)
                 self.plan(repeats=1)
-                if other == "start":  # The same plan, run twice.
+                if other != "plan":  # The same plan, run twice.
                     shutil.copytree(self.folder, self.root / "copy")
-                with mock.patch.object(bench, "now", lambda: "2026-01-01T00:00:00+00:00"):
+                clock = mock.patch.object(bench, "now", lambda: "2026-01-01T00:00:00+00:00")
+                with clock:
                     self.run_fake(["submitted"])
                 self.folder.rename(self.root / f"first-{other}")
-                if other == "start":
+                if other != "plan":
                     (self.root / "copy").rename(self.folder)
                 else:
                     self.plan(repeats=2)
-                with self.assertRaises(ZeroDivisionError):
+                with self.assertRaises(ZeroDivisionError), clock if other == "copy" else nullcontext():
                     self.run_fake([ZeroDivisionError()])
+                if other == "copy":  # The same second and the same line before. Only the random number differs.
+                    one, two = (bench.Campaign(folder).attempts("block-blender-1")[0]
+                                for folder in (self.root / "first-copy", self.folder))
+                    self.assertEqual((one["time"], one["previous"]), (two["time"], two["previous"]))
                 attempt, ledger = self.folder / "runs/block-blender-1/1", self.folder / "ledger.jsonl"
                 own, kept = self.root / f"own-{other}", ledger.read_bytes()
                 attempt.rename(own)
