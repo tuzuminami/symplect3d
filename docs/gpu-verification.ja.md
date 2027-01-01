@@ -98,3 +98,82 @@ WGPU_BACKEND=vulkan LP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
 - 実測値・推定値・未検証環境を明確に分けて記録してください。
 - コミット SHA、Rust バージョン、OS / ドライババージョン、アダプタ名、バックエンド（`metal` / `vulkan` / `dx12`）、実行コマンド、`parity` 指標、ビット一致ハッシュを記録してください。
 - 生成した証拠ファイルは Git 管理外の `out/` に置き、共有前にローカルのホームディレクトリパスが含まれていないことを確認してください。
+
+## 5. お使いの GPU の結果を共有する
+
+次のコマンド 1 つで、GPU の結果を同じコンピューターの CPU と比べ、共有できる JSON ファイルを書き出します。
+
+```bash
+git clone https://github.com/tuzuminami/symplect3d.git
+cd symplect3d
+cargo run --release --locked --features wgpu -- parity report
+```
+
+必要なものは、Git、Rust 1.85 以降、最新のグラフィックスドライバです。CUDA は不要です。出力先は `out/parity-report.json` で、`--json` で変更できます。結果が一致しない場合もファイルを書き出し、終了コード `1` で終わります。ビルドには、変更を加えていない Git のチェックアウトを使ってください。ダウンロードしたアーカイブからのビルドなど、commit が分からないレポートは、ほかのレポートと比較できません。
+
+### レポートの内容
+
+| 項目 | 比較の方法 | 合格の条件 |
+| --- | --- | --- |
+| `particles` | **ビット単位の比較。** 20,000 個の粒子を、CPU と GPU（`gpu::NATIVE` と `gpu::EXACT`）で 20 ステップ進めます。全粒子の位置と速度のハッシュを、ステップごとに記録します | すべてのハッシュが CPU と同じ。異なる場合は、最初に違ったステップが `first_different_step` に入ります |
+| `images` | **しきい値による比較で、ビット単位の比較ではありません。** 2 つの組み込みシーンを 640×360、1 サンプルで描き、`parity` と同じ方法で測ります | PSNR が 50 dB 以上、SSIM が 0.99 以上で、差が 2 階調を超える画素が 0.1% 以下。面または奥行きが異なる画素も 0.1% 以下 |
+| 布、軟体、剛体 | **比較の対象外です。** これらの物理は CPU だけで動きます | — |
+
+画像が合格しても、バイト単位で一致したことにはなりません。粒子の一致を示すものでもありません。ファイルには、symplect3d の版と commit、OS、アダプタ、ドライバ、API も入ります。`null` は不明な値を表します。各項目の意味は [`parity-report.schema.json`](parity-report.schema.json) にあります。
+
+レポートには、ユーザー名、コンピューター名、パスを書く項目がありません。アダプタとドライバの名前はグラフィックスドライバが返す文字列をそのまま使うため、共有する前にファイルの内容を確認してください。
+
+### メーカー別の手順
+
+AMD、Intel、DirectX 12 の結果はまだ届いていません。そのため、これらの環境では以下の手順も未検証です。
+
+| GPU | Linux | Windows |
+| --- | --- | --- |
+| NVIDIA | ディストリビューションの NVIDIA ドライバを、Vulkan の部分も含めて入れる | NVIDIA のドライバを入れる |
+| AMD | Mesa の Vulkan ドライバを入れる（Ubuntu と Debian では `mesa-vulkan-drivers`） | AMD のドライバを入れる |
+| Intel | Mesa の Vulkan ドライバを入れる（Ubuntu と Debian では `mesa-vulkan-drivers`） | Intel のドライバを入れる |
+
+1. `cargo run --release --locked --features wgpu -- info` を実行し、お使いの GPU が `hardware` と表示されることを確認します。Linux では `vulkaninfo --summary` でドライバの動作を確認できます。Google Colab の NVIDIA GPU では、先に第 3 節の手順で Vulkan を準備します。
+2. 上記の `parity report` を実行します。symplect3d は、内蔵 GPU より単体 GPU を優先します。Linux で内蔵 GPU を試す場合は、`VK_DRIVER_FILES` に、`/usr/share/vulkan/icd.d` にあるそのドライバのマニフェストを指定します。
+3. Windows では DirectX 12 でも試します。PowerShell では次のとおりです。
+
+   ```powershell
+   $env:WGPU_BACKEND = "vulkan"
+   cargo run --release --locked --features wgpu -- parity report --json out/vulkan.json
+   $env:WGPU_BACKEND = "dx12"
+   cargo run --release --locked --features wgpu -- parity report --json out/dx12.json
+   Remove-Item Env:WGPU_BACKEND
+   ```
+
+4. ファイルの `adapter` を確認します。`name` と `api` が試したい GPU と API になっていて、`software` が `false` であることが必要です。
+5. [GPU parity report フォーム](https://github.com/tuzuminami/symplect3d/issues/new?template=gpu-parity-report.yml)からファイルの内容を投稿します。結果が一致しなかった場合も投稿してください。日本語で記入できます。
+
+開始時の演算の検査に合格する GPU がない場合、コマンドは `does not reproduce the CPU results` と表示して終わり、ファイルを書き出しません。その場合は、表示された内容を同じフォームから投稿してください。別の GPU が合格する前に不合格になった GPU は、`failed_adapters` に記録されます。
+
+### 2 つのレポートを比べる
+
+```bash
+cargo run --release --locked -- parity compare a.json b.json
+```
+
+このコマンドはどのビルドでも使え、GPU は不要です。CPU、`gpu::NATIVE`、`gpu::EXACT` の粒子の状態を 2 つのファイルの間で比べ、最初に違ったステップを示します。アダプタ、ドライバ、OS は違っていてもかまいません。版、commit、シミュレーションの内容、画像の設定は同じである必要があります。条件が違う場合は、比較できないことを示し、一致・不一致を判定しません。2 つのレポートの画像どうしは比べません。
+
+| 結果 | 終了コード | `--errors json` のコード |
+| --- | --- | --- |
+| 粒子の状態が同じ | 0 | — |
+| 粒子の状態が違う | 1 | `parity_differs` |
+| 条件が違う、または不明 | 1 | `not_comparable` |
+| 正しいレポートではない | 1 | `invalid_report` |
+
+### これまでの結果
+
+記録のある結果だけを載せています。「記録なし」は、失敗したという意味ではありません。
+
+| GPU | API、システム | 粒子の状態 | 画像（Beauty の PSNR、pole / shore） | 記録 |
+| --- | --- | --- | --- | --- |
+| Apple M3 Pro | Metal、macOS 27.2.1 | `NATIVE` と `EXACT` の両方で、全 20 ステップが CPU と同じビット | しきい値以内、71.08 / 75.61 dB | [レポート](parity-reports/apple-m3-pro-metal.json) |
+| NVIDIA Tesla T4 | Vulkan、Google Colab の Ubuntu 24.04、ドライバ 580.82.07 | 20 ステップ後が CPU と同じビット。途中のステップは記録なし | しきい値以内、92.91 / 93.97 dB | [#184](https://github.com/tuzuminami/symplect3d/issues/184)、[#160](https://github.com/tuzuminami/symplect3d/pull/160)。このコマンドができる前の記録 |
+| なし（Mesa の lavapipe と llvmpipe は CPU で動作） | Vulkan、Linux | 20 ステップ後が CPU と同じビット。途中のステップは記録なし | 記録なし | [#184](https://github.com/tuzuminami/symplect3d/issues/184)。実機の GPU については何も示さない |
+| AMD | — | **未検証** | **未検証** | — |
+| Intel | — | **未検証** | **未検証** | — |
+| すべての GPU | DirectX 12 | **未検証** | **未検証** | — |

@@ -619,12 +619,15 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 | `benchmark` | `--width`, `--height`, `--runs`, `--threads`, `--estimate`, `--json` | このコンピューターでの描画時間と、予定しているフレームの見積もり |
 | `autotune` | `--width`, `--height`, `--runs`, `--json` | スレッド数の目安。設定は変えない |
 | `parity` | `--scene`, `--width`, `--height`, `--frame`, `--samples`, `--runs`, `--threads`, `--json`, `--gpu-allow-software` | 同じフレームの CPU と GPU の所要時間と、画像の差。feature `wgpu` が必要 |
+| `parity report` | `--json`, `--threads`, `--gpu-allow-software` | 共有用の JSON ファイル。GPU の粒子の状態が各ステップで CPU とビット単位で一致するかと、画像の差を記録する。feature `wgpu` が必要 |
+| `parity compare` | `<a.json>`、`<b.json>` | 2 つのファイルの粒子の状態が最初に違うステップ。どのビルドでも使える |
 
 - `--scene` は `sunset_pole_clouds`（`pole`、既定）と `snow_shore_macro`（`shore`）に対応します。`--pass` は `beauty`、`clay`、`both`（既定）、`split`、`timeline` から選びます。
 - 幅、高さ、フレーム数、fps、サンプル数には正の整数を指定します。上限は各辺 32,768 px、1 フレーム 67,108,864 画素、1 画素 16,777,216 サンプルです。フレーム番号は 0 始まりで、`u32` の範囲内に収めます。
 - `--region X,Y,W,H` は、フレームのうちその部分だけを描きます。画素は全体を描いたときと同じビットになり、レポートと `geometry_hash` はその領域のものです。
 - `--shutter` には、180（半フレーム）のように 360 を割り切る角度を指定します。画素の各サンプルが別々の瞬間を写します。サンプル数が 1 だと、ぶれは出ません。動く形は、多くてもサンプル数と同じ枚数の鮮明な像になり、カメラは静止したままで、すべての瞬間をまとめて準備します。
 - `--gpu` は GPU で描きます。feature `wgpu` が必要です。すべての `--pass` と、`--region`、`--shutter`、`--qa-json` に対応し、サンプル数は 4,096 までです。動きのファイルは引き続き CPU で計算します。この feature がないビルドでは、`--gpu` と `parity` は終了コード `2` で終わり、ビルド方法を表示します。`--proof` とは併用できず、指定すると終了コード `2` で終わります。証明は CPU が出力するバイト列を記録するためです。
+- `parity report` は、異なる GPU のファイルを比べられるように、いつも同じ小さな処理を行います。粒子の状態はビット単位の一致が必要ですが、画像は `parity` のしきい値に収まれば合格です。布、軟体、剛体は CPU だけで動くため、対象外です。`parity compare` は、状態が違えば終了コード `1` で終わります。版、commit、設定が違う場合も `1` で終わり、比較できないことを示します。詳しくは[お使いの GPU の結果を共有する](gpu-verification.ja.md#5-お使いの-gpu-の結果を共有する)を参照してください。
 - `--motion <path.flo>` は、各画素の次フレームまでの動きを Middlebury 形式の `.flo` ファイルに書き出し、`_mask.png`（0 不明、64 画面外、128 隠れる、255 見える）と `_ids.png`（面 ID）を添えます。複数フレームでは各ファイル名にフレーム番号が付きます。水面と空には、`--motion-background` を指定しないかぎり動きがありません。
 - `--motion` に追加できるオプションは 3 つです。`--motion` だけで書き出すファイルは変わりません。ただし `--motion-background` は、不明だった画素を埋めます。`--motion-background` は空、雲、水面に動きを与えます。これは近似です。雲は平均の奥行きにある 1 点として動き、水面はさざ波とともに流れながら波で上下します。`--motion-backward` は前のフレームへの動きを `_back.flo` と `_back_mask.png` に追加します。フレーム 0 ではすべて不明です。`--motion-masks` は `_validity.png`（後ろ向きの動きがあれば `_back_validity.png` も）を追加します。255 は安全にワープできる、192 はいずれかのフレームで物体の縁にある、128 は隠れる、64 は画面外、0 は不明です。ワープした絵を比べるときは、255 の画素だけを使います。
 - `--profile` は `legacy`（既定、v0.3.0 の音）か `balanced` です。legacy の音はエネルギーの大半が 200 Hz 未満にあり、小さなスピーカーでは再生できません。`balanced` は低いうなりを弱め、風の強まりや波に合わせて変化する流れの音と高い擦過音を加えます。30 秒の音声で 200 Hz 未満のエネルギーの割合は、風が 81% から 31% に、波が 88% から 16% に下がります。`asmr-snow` と `asmr-surf` は近くで聞く静かな場所の音で、`--scene` とは併用できません。200 Hz 未満のエネルギーの割合は 0.3% 未満です。録音ではなく、モデルによる合成音です。
@@ -1369,6 +1372,7 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 | `src/hdr.rs` | 線形画像、合成用バッファー、16 ビット PNG、Radiance HDR、OpenEXR |
 | `src/post.rs` | トーンカーブの前の露出とブルーム（Beauty のみ） |
 | `src/machine.rs` | コマンドライン専用（非公開）: `info`、`benchmark`、`autotune`、`parity` |
+| `src/parity_report.rs`, `src/parity_report/` | コマンドライン専用（非公開）: `parity report`、`parity compare` |
 | `src/output.rs` | PNG、レポート、WAV を、書き込み完了後に指定の名前へ変更する非公開モジュール |
 | `src/scenes/` | すぐ動かせる組み込みシーン（`sunset_pole_clouds`、`snow_shore_macro`） |
 | `examples/cloth_drape.rs` | 4 種類の布を球に落とし、所要時間と状態のハッシュを表示して OBJ メッシュを書き出す例 |

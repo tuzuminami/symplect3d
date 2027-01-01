@@ -30,7 +30,7 @@ use crate::device::is_windows_device;
 use crate::json::Json;
 use crate::{context, invalid, name_file, output, print_line, QaFailure, RenderJob, PASSES};
 
-mod json;
+pub(crate) mod json;
 mod sha256;
 
 const SCHEMA: &str = "symplect3d.proof";
@@ -91,19 +91,20 @@ fn invalid_proof(message: impl Into<String>) -> io::Error {
     io::Error::other(InvalidProof(message.into()))
 }
 
-#[derive(Debug, PartialEq)]
-struct Generator {
-    version: String,
-    git_commit: Option<String>,
-    git_dirty: Option<bool>,
-    arch: String,
-    os: String,
-    debug: bool,
+/// The build that wrote a file.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Generator {
+    pub version: String,
+    pub git_commit: Option<String>,
+    pub git_dirty: Option<bool>,
+    pub arch: String,
+    pub os: String,
+    pub debug: bool,
 }
 
 impl Generator {
     /// This build.
-    fn current() -> Self {
+    pub fn current() -> Self {
         Self {
             version: env!("CARGO_PKG_VERSION").into(),
             git_commit: option_env!("SYMPLECT3D_GIT_COMMIT").map(Into::into),
@@ -112,6 +113,33 @@ impl Generator {
             os: env::consts::OS.into(),
             debug: cfg!(debug_assertions),
         }
+    }
+
+    pub fn to_json(&self) -> Json {
+        Json::object([
+            ("name", "symplect3d".into()),
+            ("version", self.version.as_str().into()),
+            ("git_commit", self.git_commit.as_deref().into()),
+            ("git_dirty", self.git_dirty.into()),
+            ("arch", self.arch.as_str().into()),
+            ("os", self.os.as_str().into()),
+            ("debug", self.debug.into()),
+        ])
+    }
+
+    /// Takes the fields that [Self::to_json] writes and leaves any others.
+    pub fn read(fields: &mut Fields) -> Result<Self, String> {
+        if fields.text("name")? != "symplect3d" {
+            return Err("generator.name must be \"symplect3d\"".into());
+        }
+        Ok(Self {
+            version: fields.text("version")?,
+            git_commit: fields.optional("git_commit", Fields::to_text)?,
+            git_dirty: fields.optional("git_dirty", Fields::to_bool)?,
+            arch: fields.text("arch")?,
+            os: fields.text("os")?,
+            debug: fields.bool("debug")?,
+        })
     }
 }
 
@@ -352,18 +380,8 @@ impl Proof {
 
     /// The text of the file, with its seal.
     fn to_text(&self) -> String {
-        let g = &self.generator;
         let p = &self.parameters;
         let text = |value: &Option<String>| Json::from(value.as_deref());
-        let generator = Json::object([
-            ("name", "symplect3d".into()),
-            ("version", g.version.as_str().into()),
-            ("git_commit", text(&g.git_commit)),
-            ("git_dirty", g.git_dirty.into()),
-            ("arch", g.arch.as_str().into()),
-            ("os", g.os.as_str().into()),
-            ("debug", g.debug.into()),
-        ]);
         let motion = p.motion.as_ref().map(|m| {
             Json::object([
                 ("path", m.path.as_str().into()),
@@ -423,7 +441,7 @@ impl Proof {
         let body = Json::object([
             ("schema", SCHEMA.into()),
             ("schema_version", SCHEMA_VERSION.into()),
-            ("generator", generator),
+            ("generator", self.generator.to_json()),
             ("data_origin", self.data_origin.as_str().into()),
             ("simulation_mode", self.simulation_mode.as_str().into()),
             ("content", self.content.as_str().into()),
@@ -449,17 +467,7 @@ impl Proof {
             return Err(format!("unsupported schema_version {version}"));
         }
         let mut g = top.object("generator")?;
-        if g.text("name")? != "symplect3d" {
-            return Err("generator.name must be \"symplect3d\"".into());
-        }
-        let generator = Generator {
-            version: g.text("version")?,
-            git_commit: g.optional("git_commit", Fields::to_text)?,
-            git_dirty: g.optional("git_dirty", Fields::to_bool)?,
-            arch: g.text("arch")?,
-            os: g.text("os")?,
-            debug: g.bool("debug")?,
-        };
+        let generator = Generator::read(&mut g)?;
         g.done()?;
 
         let mut p = top.object("parameters")?;
@@ -575,47 +583,47 @@ fn is_sealed(text: &str) -> bool {
 }
 
 /// The fields of a JSON object, each taken once. A field that nobody takes is an error.
-struct Fields {
-    what: &'static str,
+pub(crate) struct Fields {
+    pub what: &'static str,
     left: Vec<(String, Value)>,
 }
 
 impl Fields {
-    fn new(value: Value, what: &'static str) -> Result<Self, String> {
+    pub fn new(value: Value, what: &'static str) -> Result<Self, String> {
         match value {
             Value::Object(left) => Ok(Self { what, left }),
             _ => Err(format!("{what} must be an object")),
         }
     }
 
-    fn take(&mut self, name: &str) -> Result<Value, String> {
+    pub fn take(&mut self, name: &str) -> Result<Value, String> {
         let found = self.left.iter().position(|(key, _)| key == name);
         let found = found.ok_or_else(|| format!("{} lacks {name:?}", self.what))?;
         Ok(self.left.swap_remove(found).1)
     }
 
-    fn done(self) -> Result<(), String> {
+    pub fn done(self) -> Result<(), String> {
         match self.left.first() {
             Some((name, _)) => Err(format!("{} has an unknown field {name:?}", self.what)),
             None => Ok(()),
         }
     }
 
-    fn to_text(value: Value, name: &str) -> Result<String, String> {
+    pub fn to_text(value: Value, name: &str) -> Result<String, String> {
         match value {
             Value::Text(text) => Ok(text),
             _ => Err(format!("{name} must be a string")),
         }
     }
 
-    fn to_bool(value: Value, name: &str) -> Result<bool, String> {
+    pub fn to_bool(value: Value, name: &str) -> Result<bool, String> {
         match value {
             Value::Bool(value) => Ok(value),
             _ => Err(format!("{name} must be true or false")),
         }
     }
 
-    fn to_number<T: std::str::FromStr>(value: Value, name: &str) -> Result<T, String> {
+    pub fn to_number<T: std::str::FromStr>(value: Value, name: &str) -> Result<T, String> {
         match value {
             Value::Number(word) => word.parse().ok(),
             _ => None,
@@ -623,23 +631,23 @@ impl Fields {
         .ok_or_else(|| format!("{name} must be a whole number in range"))
     }
 
-    fn text(&mut self, name: &str) -> Result<String, String> {
+    pub fn text(&mut self, name: &str) -> Result<String, String> {
         Self::to_text(self.take(name)?, name)
     }
 
-    fn bool(&mut self, name: &str) -> Result<bool, String> {
+    pub fn bool(&mut self, name: &str) -> Result<bool, String> {
         Self::to_bool(self.take(name)?, name)
     }
 
-    fn number<T: std::str::FromStr>(&mut self, name: &str) -> Result<T, String> {
+    pub fn number<T: std::str::FromStr>(&mut self, name: &str) -> Result<T, String> {
         Self::to_number(self.take(name)?, name)
     }
 
-    fn object(&mut self, name: &'static str) -> Result<Fields, String> {
+    pub fn object(&mut self, name: &'static str) -> Result<Fields, String> {
         Fields::new(self.take(name)?, name)
     }
 
-    fn optional<T>(
+    pub fn optional<T>(
         &mut self,
         name: &str,
         read: impl FnOnce(Value, &str) -> Result<T, String>,
@@ -650,7 +658,7 @@ impl Fields {
         }
     }
 
-    fn list<T>(
+    pub fn list<T>(
         &mut self,
         name: &str,
         read: impl FnMut(Value) -> Result<T, String>,
@@ -669,7 +677,7 @@ fn base_of(proof: &Path) -> io::Result<PathBuf> {
 }
 
 /// Characters that change the order in which a terminal shows the text around them.
-fn is_bidi_control(c: char) -> bool {
+pub(crate) fn is_bidi_control(c: char) -> bool {
     matches!(
         c,
         '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
@@ -909,23 +917,25 @@ impl Drop for TempDir {
     }
 }
 
-fn read_text(path: &Path) -> io::Result<String> {
+/// Reads a regular file of at most `most` bytes. `invalid` makes the error for other files.
+pub(crate) fn read_text(
+    path: &Path,
+    most: u64,
+    invalid: impl Fn(String) -> io::Error,
+) -> io::Result<String> {
     let cannot = |e| name_file(e, "read", path);
     let found = fs::symlink_metadata(path).map_err(cannot)?;
     if !found.is_file() {
-        return Err(invalid_proof(format!(
-            "{} is not a regular file",
-            path.display()
-        )));
+        return Err(invalid(format!("{} is not a regular file", path.display())));
     }
     let mut bytes = Vec::new();
     File::open(path)
-        .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .and_then(|file| file.take(most + 1).read_to_end(&mut bytes))
         .map_err(cannot)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(invalid_proof("the file is too large"));
+    if bytes.len() as u64 > most {
+        return Err(invalid("the file is too large".into()));
     }
-    String::from_utf8(bytes).map_err(|_| invalid_proof("the file is not UTF-8"))
+    String::from_utf8(bytes).map_err(|_| invalid("the file is not UTF-8".into()))
 }
 
 /// Prints one problem and counts it.
@@ -1157,7 +1167,7 @@ fn render_again(proof: &Proof, threads: Option<usize>) -> io::Result<Proof> {
 /// the proof, or if it asks for more than `max_work` pixel samples.
 pub(crate) fn verify(path: &Path, threads: Option<usize>, max_work: u64) -> io::Result<()> {
     let start = Instant::now();
-    let text = read_text(path)?;
+    let text = read_text(path, MAX_BYTES, invalid_proof)?;
     let sealed = is_sealed(&text);
     let broken = "the file was changed or damaged, its body_sha256 does not match";
     let proof = Proof::from_text(&text).map_err(|why| {

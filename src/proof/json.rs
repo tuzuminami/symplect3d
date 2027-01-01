@@ -1,9 +1,10 @@
-//! A strict reader for the JSON of proofs. It accepts no comments, no other top-level text, no
-//! duplicate keys and no deep nesting. Writing is the job of [crate::machine::Json].
+//! A strict reader for the JSON of proofs and parity reports. It accepts no comments, no other
+//! top-level text, no duplicate keys and no deep nesting. Writing is the job of
+//! [crate::machine::Json].
 
 use std::fmt;
 
-/// Deeper than any proof.
+/// Deeper than any proof or parity report.
 const MAX_DEPTH: u32 = 8;
 
 #[derive(Debug, PartialEq)]

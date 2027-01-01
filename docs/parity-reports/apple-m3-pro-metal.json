@@ -1,0 +1,167 @@
+{
+  "schema": "symplect3d.parity_report",
+  "schema_version": 1,
+  "generator": {
+    "name": "symplect3d",
+    "version": "0.6.0",
+    "git_commit": "f793dfe590615abad9fe91f522a5c518a8f414d7",
+    "git_dirty": false,
+    "arch": "aarch64",
+    "os": "macos",
+    "debug": false
+  },
+  "os_version": "27.2.1",
+  "adapter": {
+    "name": "Apple M3 Pro",
+    "api": "metal",
+    "software": false,
+    "driver": null,
+    "driver_info": null
+  },
+  "failed_adapters": [],
+  "particles": {
+    "comparison": "bit_exact",
+    "workload": "snow_in_gusty_wind",
+    "particles": 20000,
+    "steps": 20,
+    "state_hash": "fnv1a64_f32_le",
+    "initial_hash": "3357987308e37974",
+    "cpu": {
+      "step_hashes": [
+        "5daa29fc0e51bb0f",
+        "bea13d03ed536b8b",
+        "11ea416b69e963e4",
+        "25d7d40378de989b",
+        "c1f15df969f0ea44",
+        "24a66784bbf27cc2",
+        "c8a39ff41309103c",
+        "9b8ebfc4db65c5e3",
+        "e0182d6d362b300c",
+        "e2bae1e39ba85fb9",
+        "0a4c469c0a5aca5a",
+        "68432ebff17c2d80",
+        "c819ff54771ff523",
+        "a3a21fced197d036",
+        "1d20e82bd2bf22ca",
+        "1f619398352a4d6a",
+        "ea6f8c181eb351b3",
+        "ce56bd6aaf091850",
+        "f2278964ab789c53",
+        "bc81b0a03c94d436"
+      ],
+      "one_launch_hash": "bc81b0a03c94d436"
+    },
+    "gpu_native": {
+      "step_hashes": [
+        "5daa29fc0e51bb0f",
+        "bea13d03ed536b8b",
+        "11ea416b69e963e4",
+        "25d7d40378de989b",
+        "c1f15df969f0ea44",
+        "24a66784bbf27cc2",
+        "c8a39ff41309103c",
+        "9b8ebfc4db65c5e3",
+        "e0182d6d362b300c",
+        "e2bae1e39ba85fb9",
+        "0a4c469c0a5aca5a",
+        "68432ebff17c2d80",
+        "c819ff54771ff523",
+        "a3a21fced197d036",
+        "1d20e82bd2bf22ca",
+        "1f619398352a4d6a",
+        "ea6f8c181eb351b3",
+        "ce56bd6aaf091850",
+        "f2278964ab789c53",
+        "bc81b0a03c94d436"
+      ],
+      "one_launch_hash": "bc81b0a03c94d436",
+      "equal": true,
+      "first_different_step": null
+    },
+    "gpu_exact": {
+      "step_hashes": [
+        "5daa29fc0e51bb0f",
+        "bea13d03ed536b8b",
+        "11ea416b69e963e4",
+        "25d7d40378de989b",
+        "c1f15df969f0ea44",
+        "24a66784bbf27cc2",
+        "c8a39ff41309103c",
+        "9b8ebfc4db65c5e3",
+        "e0182d6d362b300c",
+        "e2bae1e39ba85fb9",
+        "0a4c469c0a5aca5a",
+        "68432ebff17c2d80",
+        "c819ff54771ff523",
+        "a3a21fced197d036",
+        "1d20e82bd2bf22ca",
+        "1f619398352a4d6a",
+        "ea6f8c181eb351b3",
+        "ce56bd6aaf091850",
+        "f2278964ab789c53",
+        "bc81b0a03c94d436"
+      ],
+      "one_launch_hash": "bc81b0a03c94d436",
+      "equal": true,
+      "first_different_step": null
+    },
+    "pass": true
+  },
+  "images": {
+    "comparison": "threshold",
+    "width": 640,
+    "height": 360,
+    "frame": 0,
+    "samples": 1,
+    "limits": {
+      "min_psnr_db": 50.0,
+      "min_ssim": 0.99,
+      "max_outlier_pct": 0.1
+    },
+    "scenes": [
+      {
+        "scene": "sunset_pole_clouds",
+        "beauty": {
+          "psnr_db": 71.08,
+          "ssim": 0.999999,
+          "max_channel_diff": 51,
+          "outlier_pct": 0.00043
+        },
+        "clay": {
+          "psnr_db": 83.37,
+          "ssim": 1.000000,
+          "max_channel_diff": 8,
+          "outlier_pct": 0.00043
+        },
+        "surface_mismatch_px": 0,
+        "depth_mismatch_px": 0,
+        "pass": true
+      },
+      {
+        "scene": "snow_shore_macro",
+        "beauty": {
+          "psnr_db": 75.61,
+          "ssim": 0.999990,
+          "max_channel_diff": 1,
+          "outlier_pct": 0.00000
+        },
+        "clay": {
+          "psnr_db": 77.43,
+          "ssim": 0.999984,
+          "max_channel_diff": 1,
+          "outlier_pct": 0.00000
+        },
+        "surface_mismatch_px": 0,
+        "depth_mismatch_px": 0,
+        "pass": true
+      }
+    ],
+    "pass": true
+  },
+  "not_covered": [
+    "cloth",
+    "soft_body",
+    "rigid_body"
+  ],
+  "pass": true
+}

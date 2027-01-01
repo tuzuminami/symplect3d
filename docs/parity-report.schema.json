@@ -1,0 +1,404 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Parity report of symplect3d",
+  "description": "The file of `symplect3d parity report`, which `symplect3d parity compare` reads. It compares one graphics adapter with the CPU of the same computer. `particles` asks for equal bits, `images` only for a small distance. null stands for an unknown value unless a description says otherwise. No field holds the name of a user, a computer or a directory. Later releases may add fields to a schema version, so readers should ignore unknown fields.",
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "generator",
+    "os_version",
+    "adapter",
+    "failed_adapters",
+    "particles",
+    "images",
+    "not_covered",
+    "pass"
+  ],
+  "properties": {
+    "schema": {
+      "const": "symplect3d.parity_report"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "generator": {
+      "description": "The program that wrote the file, as in a render proof.",
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "git_commit",
+        "git_dirty",
+        "arch",
+        "os",
+        "debug"
+      ],
+      "properties": {
+        "name": {
+          "const": "symplect3d"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "git_commit": {
+          "description": "The commit of the sources. null if the build did not know it, for example from a downloaded archive. Such a report cannot be compared with another.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "git_dirty": {
+          "description": "Whether the sources had uncommitted changes.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "arch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "os": {
+          "description": "For example linux, macos or windows.",
+          "type": "string",
+          "minLength": 1
+        },
+        "debug": {
+          "description": "Whether this was a debug build. The bits do not depend on it.",
+          "type": "boolean"
+        }
+      }
+    },
+    "os_version": {
+      "description": "The version of macOS, whose graphics driver is part of the system. null on other systems.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "adapter": {
+      "description": "The graphics adapter, as its driver describes it.",
+      "type": "object",
+      "required": [
+        "name",
+        "api",
+        "software",
+        "driver",
+        "driver_info"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "api": {
+          "description": "For example vulkan, metal, dx12 or gl.",
+          "type": "string",
+          "minLength": 1
+        },
+        "software": {
+          "description": "Whether the adapter runs on the CPU. Such a report says nothing about a GPU.",
+          "type": "boolean"
+        },
+        "driver": {
+          "description": "Name of the driver.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "driver_info": {
+          "description": "Usually the version of the driver.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      }
+    },
+    "failed_adapters": {
+      "description": "Adapters that came first, but did not pass the check of their arithmetic at the start and were skipped.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "particles": {
+      "description": "A particle simulation on the CPU and on the adapter. The states have to have the same bits.",
+      "type": "object",
+      "required": [
+        "comparison",
+        "workload",
+        "particles",
+        "steps",
+        "state_hash",
+        "initial_hash",
+        "cpu",
+        "gpu_native",
+        "gpu_exact",
+        "pass"
+      ],
+      "properties": {
+        "comparison": {
+          "const": "bit_exact"
+        },
+        "workload": {
+          "description": "Name of the simulation.",
+          "const": "snow_in_gusty_wind"
+        },
+        "particles": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "state_hash": {
+          "description": "The hash function of a state: FNV-1a with 64 bits over the little-endian bytes of the 32-bit floats, first x, y and z of all positions, then of all velocities. Equal hashes mean equal bits up to an accidental collision.",
+          "const": "fnv1a64_f32_le"
+        },
+        "initial_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "cpu": {
+          "description": "The reference.",
+          "type": "object",
+          "required": [
+            "step_hashes",
+            "one_launch_hash"
+          ],
+          "properties": {
+            "step_hashes": {
+              "$ref": "#/$defs/step_hashes"
+            },
+            "one_launch_hash": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        },
+        "gpu_native": {
+          "description": "With the 32-bit floats of the adapter. null if the adapter rounds unlike the CPU, so that symplect3d never uses them there.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/gpu"
+            }
+          ]
+        },
+        "gpu_exact": {
+          "$ref": "#/$defs/gpu"
+        },
+        "pass": {
+          "description": "Whether all states have the bits of the CPU.",
+          "type": "boolean"
+        }
+      }
+    },
+    "images": {
+      "description": "The built-in scenes, drawn on the CPU and on the adapter. The pictures only have to be close, because their bytes may differ.",
+      "type": "object",
+      "required": [
+        "comparison",
+        "width",
+        "height",
+        "frame",
+        "samples",
+        "limits",
+        "scenes",
+        "pass"
+      ],
+      "properties": {
+        "comparison": {
+          "const": "threshold"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "limits": {
+          "description": "What a picture has to reach. At most 0.1 % of the pixels may also show another surface or depth.",
+          "type": "object",
+          "required": [
+            "min_psnr_db",
+            "min_ssim",
+            "max_outlier_pct"
+          ],
+          "properties": {
+            "min_psnr_db": {
+              "type": "number"
+            },
+            "min_ssim": {
+              "type": "number"
+            },
+            "max_outlier_pct": {
+              "type": "number"
+            }
+          }
+        },
+        "scenes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "scene",
+              "beauty",
+              "clay",
+              "surface_mismatch_px",
+              "depth_mismatch_px",
+              "pass"
+            ],
+            "properties": {
+              "scene": {
+                "type": "string",
+                "minLength": 1
+              },
+              "beauty": {
+                "$ref": "#/$defs/image"
+              },
+              "clay": {
+                "$ref": "#/$defs/image"
+              },
+              "surface_mismatch_px": {
+                "description": "Pixels that show another surface.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "depth_mismatch_px": {
+                "description": "Pixels whose surface is over 1 % nearer or farther.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "pass": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "pass": {
+          "description": "Whether all scenes are within the limits.",
+          "type": "boolean"
+        }
+      }
+    },
+    "not_covered": {
+      "description": "The physics that only runs on the CPU. The report says nothing about it.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "pass": {
+      "description": "Whether `particles` and `images` both pass.",
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "hash": {
+      "description": "64-bit FNV-1a hash as 16 lowercase hexadecimal digits.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "step_hashes": {
+      "description": "The state after every step, with one launch of the kernel per step.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/hash"
+      }
+    },
+    "gpu": {
+      "description": "The same steps on the adapter.",
+      "type": "object",
+      "required": [
+        "step_hashes",
+        "one_launch_hash",
+        "equal",
+        "first_different_step"
+      ],
+      "properties": {
+        "step_hashes": {
+          "$ref": "#/$defs/step_hashes"
+        },
+        "one_launch_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "equal": {
+          "description": "Whether every hash is that of `cpu`.",
+          "type": "boolean"
+        },
+        "first_different_step": {
+          "description": "The first step, counted from 1, whose state differs from the CPU. null if `equal` is true, or if only `one_launch_hash` differs.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "image": {
+      "description": "The distance of a picture from that of the CPU.",
+      "type": "object",
+      "required": [
+        "psnr_db",
+        "ssim",
+        "max_channel_diff",
+        "outlier_pct"
+      ],
+      "properties": {
+        "psnr_db": {
+          "description": "null if the pictures are equal.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "ssim": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "maximum": 1
+        },
+        "max_channel_diff": {
+          "description": "Largest difference of a color channel in code values.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "outlier_pct": {
+          "description": "Share of the pixels that differ by more than 2 code values, in percent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    }
+  }
+}

@@ -98,3 +98,82 @@ WGPU_BACKEND=vulkan LP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
 - 明确区分实测数据、估算值与尚未验证的环境。
 - 记录精确的提交 SHA、Rust 版本、系统与驱动版本、适配器名称、后端（`metal` / `vulkan` / `dx12`）、运行命令、`parity` 指标及逐位一致的状态哈希。
 - 将生成的证据保存在被 Git 忽略的 `out/` 目录中，分享前确认不含本机主目录路径。
+
+## 5. 分享您的 GPU 结果
+
+只需一条命令，即可将 GPU 与同一台计算机的 CPU 进行比较，并写出可以分享的 JSON 文件：
+
+```bash
+git clone https://github.com/tuzuminami/symplect3d.git
+cd symplect3d
+cargo run --release --locked --features wgpu -- parity report
+```
+
+需要 Git、Rust 1.85 或更高版本，以及较新的显卡驱动，不需要 CUDA。文件默认写入 `out/parity-report.json`，可用 `--json` 更改。结果不一致时同样会写出文件，命令随后以退出码 `1` 结束。请使用未经修改的 Git 检出进行构建：如果报告不含已知的提交（例如由下载的压缩包构建），就无法与其他报告比较。
+
+### 报告的内容
+
+| 部分 | 比较方式 | 通过条件 |
+| --- | --- | --- |
+| `particles` | **逐位比较。** 20,000 个粒子分别在 CPU 和 GPU（`gpu::NATIVE` 与 `gpu::EXACT`）上推进 20 步。文件记录每一步之后全部位置和速度的哈希 | 所有哈希都与 CPU 相同。否则 `first_different_step` 给出首个不同的步 |
+| `images` | **按阈值比较，并非逐位比较。** 两个内置场景以 640×360、1 个采样绘制，测量方法与 `parity` 相同 | PSNR 不低于 50 dB，SSIM 不低于 0.99，相差 2 个色阶以上的像素不超过 0.1%。表面或深度不同的像素也不超过 0.1% |
+| 布料、软体、刚体 | **不在比较范围内。** 它们的物理计算只在 CPU 上运行 | — |
+
+画面通过并不表示字节相同，也不能说明粒子状态一致。文件还包含 symplect3d 的版本和提交、操作系统、适配器、驱动与 API。`null` 表示未知的值。各字段的说明见 [`parity-report.schema.json`](parity-report.schema.json)。
+
+报告中没有用于用户名、计算机名或路径的字段。适配器和驱动的名称直接取自显卡驱动返回的文字，因此分享之前请先查看文件内容。
+
+### 各厂商的步骤
+
+目前还没有 AMD、Intel 或 DirectX 12 的结果，因此以下步骤在这些环境中也尚未验证。
+
+| GPU | Linux | Windows |
+| --- | --- | --- |
+| NVIDIA | 安装发行版提供的 NVIDIA 驱动，包括其 Vulkan 部分 | 安装 NVIDIA 的驱动 |
+| AMD | 安装 Mesa 的 Vulkan 驱动（Ubuntu 和 Debian 上为 `mesa-vulkan-drivers`） | 安装 AMD 的驱动 |
+| Intel | 安装 Mesa 的 Vulkan 驱动（Ubuntu 和 Debian 上为 `mesa-vulkan-drivers`） | 安装 Intel 的驱动 |
+
+1. 运行 `cargo run --release --locked --features wgpu -- info`，确认您的 GPU 显示为 `hardware`。在 Linux 上可以用 `vulkaninfo --summary` 检查驱动是否正常。在 Google Colab 上使用 NVIDIA GPU 时，请先按第 3 节准备 Vulkan。
+2. 运行上述 `parity report`。symplect3d 优先使用独立 GPU，其次才是集成 GPU。如需在 Linux 上测试集成 GPU，请将 `VK_DRIVER_FILES` 指向 `/usr/share/vulkan/icd.d` 中相应驱动的清单文件。
+3. 在 Windows 上还请测试 DirectX 12。在 PowerShell 中：
+
+   ```powershell
+   $env:WGPU_BACKEND = "vulkan"
+   cargo run --release --locked --features wgpu -- parity report --json out/vulkan.json
+   $env:WGPU_BACKEND = "dx12"
+   cargo run --release --locked --features wgpu -- parity report --json out/dx12.json
+   Remove-Item Env:WGPU_BACKEND
+   ```
+
+4. 查看文件中的 `adapter`：`name` 和 `api` 应为您要测试的 GPU 和 API，`software` 应为 `false`。
+5. 通过 [GPU parity report 表单](https://github.com/tuzuminami/symplect3d/issues/new?template=gpu-parity-report.yml)提交文件内容。结果不一致时也请提交。可以用中文填写。
+
+如果没有 GPU 通过启动时的运算检查，命令会显示 `does not reproduce the CPU results` 并结束，不写出文件。此时请用同一表单提交显示的内容。在另一块 GPU 通过之前未通过检查的 GPU 会列在 `failed_adapters` 中。
+
+### 比较两份报告
+
+```bash
+cargo run --release --locked -- parity compare a.json b.json
+```
+
+该命令在任何构建中都可使用，不需要 GPU。它比较两份文件中 CPU、`gpu::NATIVE` 和 `gpu::EXACT` 的粒子状态，并指出首个不同的步。适配器、驱动和操作系统可以不同，而版本、提交、模拟内容和画面设置必须相同。条件不同时，命令会说明两份报告无法比较，并且不作一致与否的判断。两份报告的画面之间不作比较。
+
+| 结果 | 退出码 | `--errors json` 的代码 |
+| --- | --- | --- |
+| 粒子状态相同 | 0 | — |
+| 粒子状态不同 | 1 | `parity_differs` |
+| 条件不同或未知 | 1 | `not_comparable` |
+| 文件不是有效的报告 | 1 | `invalid_report` |
+
+### 目前的结果
+
+表中只列出有记录的结果。“无记录”并不表示失败。
+
+| GPU | API、系统 | 粒子状态 | 画面（Beauty 的 PSNR，pole / shore） | 记录 |
+| --- | --- | --- | --- | --- |
+| Apple M3 Pro | Metal，macOS 27.2.1 | `NATIVE` 与 `EXACT` 的全部 20 步都与 CPU 逐位相同 | 在阈值之内，71.08 / 75.61 dB | [报告](parity-reports/apple-m3-pro-metal.json) |
+| NVIDIA Tesla T4 | Vulkan，Google Colab 的 Ubuntu 24.04，驱动 580.82.07 | 20 步之后与 CPU 逐位相同。中间各步无记录 | 在阈值之内，92.91 / 93.97 dB | [#184](https://github.com/tuzuminami/symplect3d/issues/184)、[#160](https://github.com/tuzuminami/symplect3d/pull/160)，早于本命令 |
+| 无（Mesa 的 lavapipe 和 llvmpipe 在 CPU 上运行） | Vulkan，Linux | 20 步之后与 CPU 逐位相同。中间各步无记录 | 无记录 | [#184](https://github.com/tuzuminami/symplect3d/issues/184)。不能说明真实 GPU 的情况 |
+| AMD | — | **未验证** | **未验证** | — |
+| Intel | — | **未验证** | **未验证** | — |
+| 所有 GPU | DirectX 12 | **未验证** | **未验证** | — |

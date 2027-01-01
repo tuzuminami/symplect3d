@@ -1,0 +1,71 @@
+name: GPU parity report
+description: Share whether your GPU gives the same results as the CPU
+title: "GPU parity: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing symplect3d on your hardware. A result that differs is as useful as one that agrees.
+
+        How to make the report: [English](https://github.com/tuzuminami/symplect3d/blob/main/docs/gpu-verification.md#5-share-the-result-of-your-gpu) · [日本語](https://github.com/tuzuminami/symplect3d/blob/main/docs/gpu-verification.ja.md#5-お使いの-gpu-の結果を共有する) · [简体中文](https://github.com/tuzuminami/symplect3d/blob/main/docs/gpu-verification.zh-CN.md#5-分享您的-gpu-结果)
+
+        You may answer in any of these languages.
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      description: The report ends with `"pass"`. The command also prints which part does not agree.
+      options:
+        - Everything passes
+        - The particle states differ from the CPU
+        - Only the pictures are too far from the CPU
+        - The command stopped without writing a report
+        - The reports of two computers differ (parity compare)
+    validations:
+      required: true
+  - type: dropdown
+    id: vendor
+    attributes:
+      label: GPU vendor
+      options:
+        - NVIDIA
+        - AMD
+        - Intel
+        - Apple
+        - Other
+        - Software driver, no GPU
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: GPU, operating system and driver version
+      description: The report has no version of Windows or Linux, so please name it here.
+      placeholder: Radeon RX 7600, Windows 11 24H2, Adrenalin 26.1.1
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: The whole content of `out/parity-report.json`. Leave this empty if the command wrote no file.
+      render: json
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of the command
+      description: Needed if something differs or the command stopped. Please remove names and paths that you do not want to publish.
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: For example WGPU_BACKEND, a laptop with two GPUs, a virtual machine, or a second run with another result.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I have read the report and agree that it becomes public and may be added to the documentation.
+          required: true
+        - label: The sources were an unchanged checkout of this repository.

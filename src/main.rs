@@ -33,6 +33,7 @@ mod device;
 mod json;
 mod machine;
 mod output;
+mod parity_report;
 mod proof;
 
 /// Every render pass and its name.
@@ -69,6 +70,11 @@ USAGE:
   symplect3d benchmark [OPTIONS]  Time small frames, and estimate the time of a planned one
   symplect3d autotune [OPTIONS]   Find a good number of threads. This changes no setting
   symplect3d parity [OPTIONS]     Compare the GPU renderer with the CPU: speed and pictures
+  symplect3d parity report [OPTIONS]
+                                  Write a JSON file to share: whether a GPU gives the
+                                  particle states of the CPU, bit for bit at every step
+  symplect3d parity compare <a.json> <b.json>
+                                  Find the first step at which two such files differ
 
 RENDER OPTIONS:
   --scene <name>       sunset_pole_clouds (pole, default) | snow_shore_macro (shore)
@@ -160,6 +166,21 @@ PARITY OPTIONS (needs a build with --features wgpu):
   its pixels differ by over 2 code values, or if more than 0.1 % show another surface or are
   over 1 % nearer or farther. Takes at most 4096 samples, as does render --gpu
 
+PARITY REPORT OPTIONS (needs a build with --features wgpu):
+  --json <path>        The file to write (default out/parity-report.json)
+  --threads, --gpu-allow-software
+                       As in render
+  Runs 20000 particles for 20 steps, whose states have to have the bits of the CPU, and draws
+  both scenes at 640 x 360, which only have to be as close as for parity. Cloth, soft bodies
+  and rigid bodies run on the CPU alone and are not part of this. The file holds no name of a
+  user, computer or directory (docs/parity-report.schema.json). It is also written if the
+  comparison fails
+
+PARITY COMPARE (in every build):
+  Succeeds if the particle states of both files are the same. Files from different versions,
+  commits or settings are not comparable, nor are those of a build with uncommitted changes
+  or without a known commit
+
 ALL COMMANDS:
   --errors json        Print an error as one line of JSON on stderr, with a stable code
 
@@ -191,9 +212,26 @@ fn gpu_adapters() -> String {
 /// nobody takes one for the other.
 #[cfg(feature = "wgpu")]
 fn open_gpu(flag: &str, allow_software: bool) -> io::Result<symplect3d::gpu::Gpu> {
+    open_gpu_trying(flag, allow_software, &mut Vec::new())
+}
+
+/// Also lists the adapters that it tried, the one in use last.
+#[cfg(feature = "wgpu")]
+fn open_gpu_trying(
+    flag: &str,
+    allow_software: bool,
+    tried: &mut Vec<symplect3d::gpu::GpuInfo>,
+) -> io::Result<symplect3d::gpu::Gpu> {
     use symplect3d::gpu::{Gpu, GpuError};
 
-    Gpu::open_where(|info| accepts(info, allow_software)).map_err(|e| {
+    let accept = |info: &_| {
+        let accepted = accepts(info, allow_software);
+        if accepted {
+            tried.push(info.clone());
+        }
+        accepted
+    };
+    Gpu::open_where(accept).map_err(|e| {
         let skipped = Gpu::list().iter().any(|info| info.software) && !allow_software;
         let hint = match e {
             GpuError::NoAdapter if skipped => {
@@ -257,6 +295,11 @@ impl fmt::Display for QaFailure {
 
 impl Error for QaFailure {}
 
+/// Whether an error of this type is inside.
+fn is<T: Error + 'static>(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|inner| inner.is::<T>())
+}
+
 /// What programs can rely on, because messages may change.
 fn error_code(e: &io::Error) -> &'static str {
     match e.kind() {
@@ -265,19 +308,12 @@ fn error_code(e: &io::Error) -> &'static str {
         ErrorKind::OutOfMemory => "out_of_memory",
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "storage_full",
         ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => "permission_denied",
-        _ if e.get_ref().is_some_and(|inner| inner.is::<QaFailure>()) => "qa_failed",
-        _ if e
-            .get_ref()
-            .is_some_and(|inner| inner.is::<proof::VerifyFailure>()) =>
-        {
-            "verify_failed"
-        }
-        _ if e
-            .get_ref()
-            .is_some_and(|inner| inner.is::<proof::InvalidProof>()) =>
-        {
-            "invalid_proof"
-        }
+        _ if is::<QaFailure>(e) => "qa_failed",
+        _ if is::<proof::VerifyFailure>(e) => "verify_failed",
+        _ if is::<proof::InvalidProof>(e) => "invalid_proof",
+        _ if is::<parity_report::Different>(e) => "parity_differs",
+        _ if is::<parity_report::NotComparable>(e) => "not_comparable",
+        _ if is::<parity_report::InvalidReport>(e) => "invalid_report",
         _ => "io_error",
     }
 }
@@ -331,7 +367,7 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
     // `--proof` of render may come without a path, `verify` takes its path on its own.
     let mut proof = None;
     let mut proof_to_verify = None;
-    // The action of `sfx` and the sound.
+    // The action of `sfx` and the sound, or that of `parity` and its files.
     let mut words = Vec::new();
     while let Some(flag) = args.next() {
         match (command, flag) {
@@ -351,7 +387,7 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
             ("verify", path) if !path.starts_with('-') && proof_to_verify.is_none() => {
                 proof_to_verify = Some(path);
             }
-            ("sfx", word) if !word.starts_with('-') => words.push(word),
+            ("sfx" | "parity", word) if !word.starts_with('-') => words.push(word),
             // Only `main` needs it.
             (_, "--errors") => match args.next() {
                 Some("json") => {}
@@ -400,7 +436,26 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
         "audio" => cmd_audio(options)?,
         "sfx" => cmd_sfx(&words, options, switch)?,
         "benchmark" | "autotune" => cmd_measure(command, options)?,
-        "parity" => cmd_parity(options, switch)?,
+        "parity" => match *words {
+            [] => cmd_parity(options, switch)?,
+            ["report"] => cmd_parity_report(options, switch)?,
+            ["report", other, ..] | ["compare", _, _, other, ..] => {
+                return Err(invalid(format!("unexpected argument {other:?}")))
+            }
+            ["compare", a, b] if options.is_empty() && !switch => {
+                parity_report::compare([a, b].map(Path::new))?;
+            }
+            ["compare", _, _] => return Err(invalid("parity compare takes no options")),
+            ["compare", ..] => {
+                let message = "parity compare needs two files: parity compare <a.json> <b.json>";
+                return Err(invalid(message));
+            }
+            [other, ..] => {
+                return Err(invalid(format!(
+                    "unknown action {other:?} of parity, use report or compare"
+                )))
+            }
+        },
         other => return Err(invalid(format!("unknown subcommand {other:?}, try --help"))),
     }
     Ok(())
@@ -1504,6 +1559,35 @@ fn cmd_parity(args: &[&str], allow_software: bool) -> io::Result<()> {
         let message = "the GPU picture is too far from that of the CPU";
         Err(io::Error::other(QaFailure(message.into())))
     }
+}
+
+#[cfg(not(feature = "wgpu"))]
+fn cmd_parity_report(_: &[&str], _: bool) -> io::Result<()> {
+    Err(needs_gpu_build("parity report"))
+}
+
+#[cfg(feature = "wgpu")]
+fn cmd_parity_report(args: &[&str], allow_software: bool) -> io::Result<()> {
+    let mut path = Path::new("out/parity-report.json");
+    let mut threads = None;
+    for pair in option_values(args) {
+        let (flag, val) = pair?;
+        match flag {
+            "--json" => path = Path::new(val),
+            "--threads" => threads = Some(parse_threads(flag, val)?),
+            _ => return Err(invalid(format!("unknown parity report option {flag:?}"))),
+        }
+    }
+    let mut failed = Vec::new();
+    let gpu = open_gpu_trying("parity report", allow_software, &mut failed)?;
+    // The last one is in use.
+    failed.pop();
+    prepare_report(Some(path))?;
+    start_threads(threads)?;
+    let (report, verdict) = parity_report::report(gpu, &failed)?;
+    write_report(Some(path), &report)?;
+    print_line(format_args!("Written to  {}", path.display()))?;
+    verdict.map_err(|message| io::Error::other(QaFailure(message)))
 }
 
 #[cfg(test)]
