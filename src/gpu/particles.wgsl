@@ -14,7 +14,7 @@ fn wind(p: real3) -> real3 {
     for (var c = 0; c < 3; c++) {
         n[c] = sub(mul(fbm3(add3(q, shifts[c]), 2u), 0x40000000u), ONE);
     }
-    let turbulence = real3(n[0], mul(n[1], 0x3eb33332u), n[2]); // 0.35
+    let turbulence = real3(n[0], mul(n[1], 0x3eb33333u), n[2]); // 0.35
     return add3(param3(0u), scale3(turbulence, param(7u)));
 }
 
