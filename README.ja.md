@@ -383,7 +383,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 - **出来事の時刻に合わせた音** — `audio::SoundTimeline` は、衝突（`rigid::impacts`）や着地（`Gait::strikes`）の時刻に、聞く人の位置に応じて音を重ねます。サンプル `falling_stones` と `scripts/sound_sheet.py` で確認できます。
 - **ラウドネス** — `audio::measure_loudness` は ITU-R BS.1770 に基づくラウドネスとトゥルーピークを測ります。WAV ファイルは信号のレベルを保ったまま書き出せるようになりました。
 
-オーナーが試聴用の音源を聴き、全体として好意的に評価しました。音ごとの評価とミックスの評価は行っていません。組み込みシーンの画像と `audio` の音は、0.5.0 と 1 バイトも変わりません。今回のリリースに使った Mac では、既定のビルドで Rust のテスト 1221 件（ほかに ignored 11 件）と Python のテスト 256 件が成功しています（[実測値](docs/guide.ja.md#macos-での実測--2027-01-01-jst)）。すべての変更と制約は[変更履歴](CHANGELOG.md)にあります（英語）。
+オーナーが試聴用の音源を聴き、全体として好意的に評価しました。音ごとの評価とミックスの評価は行っていません。組み込みシーンの画像と `audio` の音は、0.5.0 と 1 バイトも変わりません。今回のリリースに使った Mac では、既定のビルドで Rust のテスト 1221 件（ほかに ignored 11 件）と Python のテスト 264 件が成功しています（[実測値](docs/guide.ja.md#macos-での実測--2027-01-01-jst)）。すべての変更と制約は[変更履歴](CHANGELOG.md)にあります（英語）。
 
 ## オーナーの作品
 
