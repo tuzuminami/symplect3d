@@ -78,12 +78,13 @@ def write_json(path, data):
 
 # --- Private data --------------------------------------------------------------------
 
-SECRETS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+# Ways to log the agent program in, by the variable that holds the secret. Only the way is recorded.
+SECRETS = {"ANTHROPIC_API_KEY": "api_key", "CLAUDE_CODE_OAUTH_TOKEN": "oauth_token"}
 MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # Fields that hold a name of the benchmark or of a program, and no free text. A user can be called
 # like a part of one. Only a value that looks like a name is kept. Any other field is cleaned.
 IDENTIFIERS = {
-    "arm", "campaign", "check", "effort", "event", "failed", "id", "kind", "mode", "model", "models",
+    "account", "arm", "campaign", "check", "effort", "event", "failed", "id", "kind", "mode", "model", "models",
     "program", "purpose", "role", "scene", "slot", "stage", "status", "subtype", "task", "tool",
     "tool_use_id", "tools", "type", "unit", "view", "warm_up"}
 NAME = re.compile(r"[\w.:+() \[\]-]{1,120}")
@@ -146,13 +147,43 @@ class LedgerError(ValueError):
     """The ledger or a record was changed, or is incomplete."""
 
 
+def moved(state, tries, event, rules):
+    """State of a run after a line of the ledger, or None if the line is refused. `tries` counts
+    the attempts that were started so far. Nothing else decides what may follow:
+
+        open, retry      started   -> running
+        running          finished  -> done       with a result
+                                   -> retry      with a status that the rules repeat
+                                   -> exhausted  with such a status after the last repeat
+        done, exhausted  nothing follows
+
+    An attempt that was cut off stays `running` until `run` has recovered it. Its recovery is a
+    `finished` line too: with the status of its record, or `interrupted` if there is none.
+    """
+    if event["event"] == "started":
+        return "running" if state in ("open", "retry") and event["attempt"] == tries + 1 else None
+    if state != "running" or event["attempt"] != tries:
+        return None
+    if event["status"] not in rules["retryable"]:
+        return "done"
+    return "retry" if tries <= rules["max_retries"] else "exhausted"
+
+
+def read_known(path, digest):
+    """The bytes of a file, or None if they do not have that hash. Whoever needs the content takes
+    it from here, because the file could be another one the next time."""
+    path = Path(path)
+    data = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+    return data if data is not None and sha256(data) == digest else None
+
+
 class Campaign:
     """A plan that is fixed before the first run, and a ledger that only grows.
 
     Every line of the ledger holds the hash of the line before, and every finished attempt
-    the hash of its record. An attempt starts once and ends once, in this order, and the next
-    one starts only if the rules allow a repeat. So no attempt can be dropped, changed or
-    given a second result.
+    the hash of its record. `moved` says which line can follow. Every record names the plan and
+    the `started` line that it was written for. So no attempt can be dropped, changed, given a
+    second result or exchanged for one of another campaign.
 
     Every file is read once. Its hash is compared and its content is taken from the same bytes,
     so a file that changes later changes nothing here.
@@ -202,16 +233,15 @@ class Campaign:
             if event["program"] in self.pins():
                 raise LedgerError(f"{event['program']} is fixed already")
         elif kind in ("started", "finished"):
-            slot, number = event["slot"], event["attempt"]
-            if slot not in {s["slot"] for s in self.plan["slots"]}:
+            slot, slots = event["slot"], [s["slot"] for s in self.plan["slots"]]
+            if slot not in slots:
                 raise LedgerError(f"{slot} is not in the plan")
-            attempts = self.attempts(slot)
-            running = bool(attempts) and "finish" not in attempts[-1]
-            if kind == "finished" and not (running and number == len(attempts)):
-                raise LedgerError(f"{slot}: attempt {number} cannot end, because it is not running")
-            if kind == "started" and (running or number != len(attempts) + 1
-                                      or self.state(slot) not in ("open", "retry")):
-                raise LedgerError(f"{slot}: attempt {number} cannot start here")
+            state = self.state(slot)
+            if moved(state, len(self.attempts(slot)), event, self.rules) is None:
+                raise LedgerError(f"{slot}: attempt {event['attempt']} cannot be {kind}, the run is {state}")
+            # The arms alternate, so that no arm gets the better hours of the service.
+            if self.plan["purpose"] == "benchmark" and "open" in map(self.state, slots[:slots.index(slot)]):
+                raise LedgerError(f"{slot} cannot start before the runs that the plan puts first")
         elif kind not in ("packet", "repaired"):
             raise LedgerError(f"unknown event {kind!r}")
 
@@ -242,7 +272,8 @@ class Campaign:
         return cls(folder)
 
     def pins(self):
-        """The engine of every arm and the agent program, as they were when they were first used."""
+        """The engine of every arm, the agent program and the way it logs in, as they were when
+        they were first used."""
         return {e["program"]: e["identity"] for e in self.events if e["event"] == "pinned"}
 
     def pin(self, program, identity):
@@ -251,31 +282,29 @@ class Campaign:
         if known is None:
             self.append("pinned", program=program, identity=identity)
         elif known != identity:
-            raise LedgerError(f"this is not the {program} program that the campaign started with. "
+            raise LedgerError(f"the {program} is not the one that the campaign started with. "
                               "Use that one again, or make a new plan")
 
     def task(self, name):
         return geometry.parse_task(self.files[f"tasks/{name}.json"])
 
     def attempts(self, slot):
-        """Started attempts of a slot, each with its finish if there is one."""
-        found = [dict(e) for e in self.events if e["event"] == "started" and e["slot"] == slot]
+        """Started attempts of a slot, each with the hash of its line, and its finish if there is one."""
+        found = [{**e, "start_sha256": head} for e, head in zip(self.events, self.heads)
+                 if e["event"] == "started" and e["slot"] == slot]
         for event in self.events:
             if event["event"] == "finished" and event["slot"] == slot:
                 found[event["attempt"] - 1]["finish"] = event
         return found
 
     def state(self, slot):
-        """open, running, retry, done or exhausted. An attempt without an end is running until
-        `run` has recovered it, also if it was the last one that the rules allow."""
-        attempts = self.attempts(slot)
-        if not attempts:
-            return "open"
-        if "finish" not in attempts[-1]:
-            return "running"
-        if attempts[-1]["finish"]["status"] not in self.rules["retryable"]:
-            return "done"
-        return "exhausted" if len(attempts) > self.rules["max_retries"] else "retry"
+        """open, running, retry, done or exhausted. See `moved`."""
+        state, tries = "open", 0
+        for event in self.events:
+            if event["event"] in ("started", "finished") and event["slot"] == slot:
+                state = moved(state, tries, event, self.rules)
+                tries += event["event"] == "started"
+        return state
 
     def directory(self, slot, attempt):
         return self.folder / "runs" / slot / str(attempt)
@@ -284,39 +313,45 @@ class Campaign:
         """Every attempt is in the ledger, and every record is the one that was written."""
         self.records, known = {}, set()
         for slot in (s["slot"] for s in self.plan["slots"]):
-            for number, attempt in enumerate(self.attempts(slot), 1):
-                if attempt["attempt"] != number:
-                    raise LedgerError(f"{slot}: attempt {number} is missing from the ledger")
-                folder = self.directory(slot, number)
-                known.add(folder)
-                finish = attempt.get("finish")
-                if finish is None:
-                    continue
-                record = self.load(attempt)
-                if record["artifacts"] != artifacts(folder):
-                    raise LedgerError(f"{slot}: files of attempt {number} are missing, changed or new")
-                if (record["slot"], record["attempt"], record["status"]) != (slot, number, finish["status"]):
-                    raise LedgerError(f"{slot}: the record of attempt {number} belongs to another one")
-                if record["status"] not in self.rules["retryable"] and (why := self.fault(record)):
-                    raise LedgerError(f"{slot}: {why}")
+            for attempt in self.attempts(slot):
+                known.add(self.directory(slot, attempt["attempt"]))
+                if "finish" in attempt:
+                    self.check(attempt, self.load(attempt))
         stray = {p for p in (self.folder / "runs").glob("*/*") if p.is_dir()} - known
         if stray:
             raise LedgerError(f"attempts without a line in the ledger: "
                               f"{sorted(str(p.relative_to(self.folder)) for p in stray)}")
 
+    def check(self, attempt, record):
+        """Refuse a record that is not the one of this attempt, or that cannot hold its result.
+        Asked before the attempt gets its end, also in a recovery, and at every later look."""
+        slot, number = attempt["slot"], attempt["attempt"]
+        expected = {"plan_sha256": self.plan_sha256, "start_sha256": attempt["start_sha256"], "slot": slot,
+                    "attempt": number, "status": attempt.get("finish", record)["status"]}
+        if any(record.get(name) != value for name, value in expected.items()):
+            raise LedgerError(f"{slot}: the record of attempt {number} belongs to another plan or start. "
+                              "Put back the folder of this attempt")
+        if record["artifacts"] != artifacts(self.directory(slot, number)):
+            raise LedgerError(f"{slot}: files of attempt {number} are missing, changed or new")
+        if record["status"] not in self.rules["retryable"] and (why := self.fault(record)):
+            raise LedgerError(f"{slot}: {why}")
+
     def fault(self, record):
         """Why this record cannot hold a result, or None.
 
-        A result counts only from the programs and the model that the campaign fixed. In a
-        benchmark the engine must also have run as the rules say, each start of it with a warm-up.
+        A result counts only from the programs, the login and the model that the campaign fixed.
+        In a benchmark the engine must also have run as the rules say, each start of it with a warm-up.
         """
         pins, engine = self.pins(), (record.get("environment") or {}).get("engine") or {}
-        programs, models = record.get("programs") or {}, (record.get("agent") or {}).get("models")
-        if None in (pins.get(record["arm"]), pins.get("agent")) or programs != {
+        programs, agent, starts = record.get("programs") or {}, record.get("agent") or {}, engine.get("starts") or []
+        models = agent.get("models")
+        if None in map(pins.get, (record["arm"], "agent", "login")) or programs != {
                 "engine": pins[record["arm"]], "agent": pins["agent"]}:
             return "the record names other programs than the ledger"
-        if engine.get("sha256") != programs["engine"]["executable_sha256"]:
+        if {engine.get("sha256"), *(s.get("sha256") for s in starts)} != {programs["engine"]["executable_sha256"]}:
             return "the record names other programs than the ledger: another engine ran"
+        if agent.get("account") != pins["login"]:
+            return "the record names another login than the ledger"
         # A run that reached a limit before the first answer has no model yet.
         if models != [self.rules["model"]] and (models or record["status"] == "submitted"):
             return "the record names other models than the rules"
@@ -324,7 +359,7 @@ class Campaign:
             return None
         if engine.get("mode") != self.rules["engine_mode"] or engine.get("sandboxed") is not True:
             return "the engine did not run in the sandbox and in the way of the rules"
-        if not engine.get("starts") or any(start.get("warm_up") != "ok" for start in engine["starts"]):
+        if not starts or any(start.get("warm_up") != "ok" for start in starts):
             return "the engine was not warmed up at each start"
         return None
 
@@ -332,9 +367,8 @@ class Campaign:
         """Record of a finished attempt, as the ledger knows it."""
         slot, number = attempt["slot"], attempt["attempt"]
         if (slot, number) not in self.records:
-            path = self.directory(slot, number) / "record.json"
-            data = path.read_bytes() if path.is_file() else b""
-            if sha256(data) != attempt["finish"]["record_sha256"]:
+            data = read_known(self.directory(slot, number) / "record.json", attempt["finish"]["record_sha256"])
+            if data is None:
                 raise LedgerError(f"{slot}: the record of attempt {number} is missing or changed")
             self.records[slot, number] = geometry.parse_json(data)
         return self.records[slot, number]
@@ -349,8 +383,8 @@ class Campaign:
     def locked(cls, folder):
         """Only one process runs or writes a campaign, so runs never share the computer.
 
-        A power cut can leave half a line at the end of the ledger. It is cut off here, and a
-        new line says so.
+        A power cut can leave half a line at the end of the ledger. A new line that says so takes
+        its place in one step, so the repair leaves its trace also if it is cut off itself.
         """
         import fcntl
         folder = Path(folder)
@@ -362,12 +396,11 @@ class Campaign:
             data = (folder / "ledger.jsonl").read_bytes()
             whole = data[:data.rfind(b"\n") + 1]
             torn = data[len(whole):]
-            if torn:
-                write_atomic(folder / "ledger.jsonl", whole.decode())
-            campaign = cls(folder)
-            if torn:
-                campaign.append("repaired", removed_bytes=len(torn), removed_sha256=sha256(torn))
-            yield campaign
+            if torn and whole:
+                line = {"event": "repaired", "time": now(), "removed_bytes": len(torn),
+                        "removed_sha256": sha256(torn), "previous": sha256(whole.splitlines()[-1])}
+                write_atomic(folder / "ledger.jsonl", whole.decode() + json.dumps(line) + "\n")
+            yield cls(folder)
 
 
 def artifacts(folder):
@@ -379,10 +412,13 @@ def artifacts(folder):
 # --- Records -------------------------------------------------------------------------
 
 def base_record(campaign, slot, attempt, retry_reason):
+    """What every record says. Attempt 0 was never started."""
     plan = campaign.plan
+    start = campaign.attempts(slot["slot"])[attempt - 1]["start_sha256"] if attempt else None
     return {"schema_version": RECORD_VERSION, "kind": "modeling_run", "campaign": plan["campaign"],
             "purpose": plan["purpose"], "slot": slot["slot"], "task": slot["task"], "arm": slot["arm"],
             "repeat": slot["repeat"], "attempt": attempt, "retry_reason": retry_reason,
+            "plan_sha256": campaign.plan_sha256, "start_sha256": start,
             "started": now(), "files": plan["files"], "commit": plan["commit"]}
 
 
@@ -796,17 +832,18 @@ def agent_command(program, rules, prompt, socket_path):
 
 
 def agent_environment(root):
-    """Only what the program needs. With a key or token, its settings folder is empty too."""
+    """Only what the program needs, and the way it logs in. With a key or token, its settings
+    folder is empty too."""
     env = {"HOME": str(Path.home()), "USER": getpass.getuser(), "PATH": "/usr/bin:/bin",
            "LANG": "en_US.UTF-8", "TERM": "dumb", "MCP_TOOL_TIMEOUT": "3600000",
            "MAX_MCP_OUTPUT_TOKENS": "60000", "DISABLE_AUTOUPDATER": "1",
            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1"}
-    for name in SECRETS:
+    for name, way in SECRETS.items():
         if os.environ.get(name):
             settings = root / "settings"
             settings.mkdir()
-            return {**env, name: os.environ[name], "CLAUDE_CONFIG_DIR": str(settings)}, "token"
+            return {**env, name: os.environ[name], "CLAUDE_CONFIG_DIR": str(settings)}, way
     return env, "signed_in_account"
 
 
@@ -1085,7 +1122,7 @@ def plan_problems(files, slots):
     """Why a benchmark with these files and runs could not be judged, and its hidden tasks.
     Nothing but the plan is read here, so the answer is the same before the first run and after
     the last one."""
-    needed = ["rules.json", "hidden.json", "public_tasks.json", "speed_blocks.json"]
+    needed = ["rules.json", "hidden.json", "public_tasks.json", "speed_blocks.json", "system.md", "task.md"]
     for arm in engines.ARMS:  # Without the scene, the start of this engine would count as work.
         needed += [f"{arm}.md", speed_scene(arm).name]
     if missing := [name for name in needed if name not in files]:
@@ -1152,7 +1189,8 @@ def check_code(campaign):
 def close_unfinished(campaign, terms):
     """An attempt that has no end was cut off. It stays in the ledger as interrupted.
 
-    If only the last line is missing, the record is already complete, and its result counts.
+    If only the last line is missing, the record is already complete, and its result counts if
+    the record was written for this attempt.
     """
     for slot in campaign.plan["slots"]:
         for attempt in campaign.attempts(slot["slot"]):
@@ -1163,6 +1201,7 @@ def close_unfinished(campaign, terms):
             if (folder / "record.json").is_file():
                 log_finish(campaign, slot, attempt["attempt"], folder)
                 continue
+            (folder / "record.json.part").unlink(missing_ok=True)  # The new record takes this name.
             redact_files(folder, terms)
             record = base_record(campaign, slot, attempt["attempt"], attempt["retry_reason"])
             record["started"] = attempt["time"]
@@ -1179,10 +1218,15 @@ def finish(campaign, slot, number, folder, record):
 def log_finish(campaign, slot, number, folder):
     data = (folder / "record.json").read_bytes()
     record = geometry.parse_json(data)
-    if (record["slot"], record["attempt"]) != (slot["slot"], number):
-        raise LedgerError(f"{slot['slot']}: the record of attempt {number} belongs to another one")
+    campaign.check(campaign.attempts(slot["slot"])[number - 1], record)
     campaign.append("finished", slot=slot["slot"], attempt=number, status=record["status"],
                     detail=record["detail"], record_sha256=sha256(data))
+
+
+def login():
+    """The way the agent program logs in now, without any secret."""
+    with tempfile.TemporaryDirectory() as folder:
+        return agent_environment(Path(folder))[1]
 
 
 def agent_fault(program):
@@ -1195,7 +1239,7 @@ def agent_fault(program):
         try:
             if subprocess.run([program, "--version"], env=env, capture_output=True, timeout=60).returncode:
                 return "the agent program does not start"
-            if account == "token":
+            if account in SECRETS.values():
                 return None
             # The answer names the account, so nothing of it is shown.
             answer = subprocess.run([program, "auth", "status"], env=env, capture_output=True, timeout=60)
@@ -1228,6 +1272,8 @@ def command_run(args, error, attempt=attempt_run):
             missing = unavailable(slot["arm"], args, campaign.plan["files"])
             if missing:
                 write_unavailable(campaign, slot, missing, terms)
+                if campaign.plan["purpose"] == "benchmark":
+                    raise engines.Unavailable("a benchmark keeps the order of its plan, so no later run was started")
                 continue
             fault = agent_fault(args.agent)
             if fault:
@@ -1235,6 +1281,7 @@ def command_run(args, error, attempt=attempt_run):
             check_code(campaign)  # Hours can lie between two attempts.
             campaign.pin(slot["arm"], engines.identity(slot["arm"], args.binaries[slot["arm"]]))
             campaign.pin("agent", engines.identity("agent", args.agent))
+            campaign.pin("login", login())
             folder = campaign.directory(slot["slot"], number)
             campaign.append("started", slot=slot["slot"], attempt=number, retry_reason=reason)
             folder.mkdir(parents=True)
@@ -1316,14 +1363,16 @@ def command_replay(args, error):
     if not record or record["status"] != "submitted":
         error(f"{args.slot} has no submission")
     task, rules, made = campaign.task(record["task"]), campaign.rules, record["submission"]
-    number = record["attempt"]
-    text = (campaign.directory(args.slot, number) / "submission" / made["scene"]).read_text(encoding="utf-8")
+    name = f"submission/{made['scene']}"
+    scene = read_known(campaign.directory(args.slot, record["attempt"]) / name, record["artifacts"][name])
+    if scene is None:
+        raise LedgerError(f"{args.slot}: {made['scene']} is not the one of its record. Nothing was run")
     with private_root() as root:
         engine = engines.Engine(record["arm"], "process", root / "engine", args.binaries[record["arm"]],
                                 adapter=campaign.files["blender_evidence.py"])
         request = engines.request_for(task, geometry.wanted_images(task), "final", task["size"]["final"],
                                       rules["samples"]["final"])
-        outcome = engine.evidence(text, request, rules["engine_timeout_s"]["final"])
+        outcome = engine.evidence(scene.decode(), request, rules["engine_timeout_s"]["final"])
         if outcome.status != "ok":
             print(f"replay: {outcome.status}")
             return 1
@@ -1332,7 +1381,7 @@ def command_replay(args, error):
         program = engines.identity(record["arm"], engine.program)
     images = {(i["view"], i["stage"]): i["sha256"] for i in found}
     same = {"engine": program == record["programs"]["engine"],
-            "scene": sha256(text.encode()) == made["scene_sha256"], "meshes": meshes == made["meshes_sha256"],
+            "meshes": meshes == made["meshes_sha256"],
             **{f"{i['view']} {i['stage']}": images.get((i["view"], i["stage"])) == i["sha256"]
                for i in made["images"]}}
     for name, equal in same.items():

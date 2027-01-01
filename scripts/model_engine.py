@@ -163,7 +163,7 @@ class Engine:
     lines: queue.Queue = None
     count: int = 0
     warm_s: float = 0.0
-    starts: list = field(default_factory=list)  # Of the open process, each with its warm-up.
+    starts: list = field(default_factory=list)  # Hash of what every process ran, and its warm-up.
     peaks: list = field(default_factory=list)
 
     def __post_init__(self):
@@ -213,7 +213,7 @@ class Engine:
         outcome = self.evidence(scene, request, timeout)
         confirm(outcome, request)
         shutil.rmtree(outcome.out, ignore_errors=True)
-        self.starts[-1] = {"warm_up": outcome.status, "seconds": round(outcome.seconds, 3)}
+        self.starts[-1].update(warm_up=outcome.status, seconds=round(outcome.seconds, 3))
         if outcome.status != "ok":
             raise RuntimeError(f"the warm-up scene failed ({outcome.status}): {outcome.log.strip()[-300:]}")
         self.warm_s += outcome.seconds
@@ -235,7 +235,12 @@ class Engine:
             pass  # What the process printed is the log then.
         return Outcome(status, seconds, out, text.replace(str(folder), ".").replace(str(out), "."), first, peak)
 
+    def _note_start(self):
+        """The program can be exchanged between two starts. Comes before the clock."""
+        self.starts.append({"sha256": file_hash(self.program), "warm_up": "none"})
+
     def _process(self, scene, request, out, timeout):
+        self._note_start()
         output = scene.parent / "output.txt"
         with output.open("wb") as stream:
             start = time.perf_counter()
@@ -253,10 +258,11 @@ class Engine:
         return status, seconds, True, peak, tail(output)
 
     def _resident(self, scene, request, out, timeout):
-        start = time.perf_counter()
         first = self.child is None
         if first:
-            self.starts.append({"warm_up": "none"})
+            self._note_start()
+        start = time.perf_counter()
+        if first:
             self.errors = (self.own / "resident.txt").open("wb")
             self.child = Child(self.command("serve"), self.env(), self.box, subprocess.PIPE,
                                subprocess.PIPE, self.errors)

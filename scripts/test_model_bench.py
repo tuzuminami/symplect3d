@@ -868,8 +868,12 @@ class CampaignCase(Folder):
             record["metrics"] = bench.empty_metrics("fake")
             engine = engines.identity(slot["arm"], options.binaries[slot["arm"]])
             record["programs"] = {"engine": engine, "agent": engines.identity("agent", options.agent)}
-            record["environment"] = {"engine": {"sha256": engine["executable_sha256"]}}
-            record["agent"] = {"models": [campaign.rules["model"]]}
+            ran = {"sha256": engine["executable_sha256"]}
+            record["environment"] = {"engine": {**ran, "mode": "resident", "sandboxed": True,
+                                                "starts": [{**ran, "warm_up": "ok"}]}}
+            with tempfile.TemporaryDirectory() as own:
+                account = bench.agent_environment(Path(own))[1]
+            record["agent"] = {"models": [campaign.rules["model"]], "account": account}
             return bench.finish_record(record, result, "fake", terms)
         command = functools.partial(bench.command_run, attempt=attempt)
         with mock.patch.object(bench, "command_run", command), \
@@ -1056,6 +1060,212 @@ class CampaignTest(CampaignCase):
                         writer.append(**{k: v for k, v in event.items() if k not in ("time", "previous")})
                 ledger.write_bytes(kept)
 
+    def test_every_state_and_every_line(self):
+        """The whole table of `moved`, also through a real ledger. None: the line is refused."""
+        again = json.loads((bench.DATA / "rules.json").read_text())["retryable"]
+        results = ["submitted", "gave_up", "time_limit", "token_limit", "revision_limit", "overran", "agent_error"]
+        ways = {"open": [], "running": [None], "retry": ["api_error"], "done": ["submitted"],
+                "running again": ["api_error", None], "retry again": ["api_error", "interrupted"],
+                "done again": ["api_error", "gave_up"], "last running": ["api_error", "interrupted", None],
+                "exhausted": ["api_error", "interrupted", "harness_error"]}
+        after = {("open", "started"): "running", ("retry", "started"): "running",
+                 ("retry again", "started"): "running"}
+        for state in ("running", "running again", "last running"):
+            after |= {(state, status): "done" for status in results}
+            after |= {(state, status): "exhausted" if state == "last running" else "retry" for status in again}
+        self.plan(repeats=1)
+        ledger, slot = self.folder / "ledger.jsonl", "block-blender-1"
+        empty = ledger.read_bytes()
+
+        def line(campaign, what, number):
+            end = {} if what == "started" else {"status": what}
+            campaign.append("finished" if end else what, slot=slot, attempt=number, **end)
+        for way, ends in ways.items():
+            ledger.write_bytes(empty)
+            campaign = bench.Campaign(self.folder)
+            for number, end in enumerate(ends, 1):
+                line(campaign, "started", number)
+                if end:
+                    line(campaign, end, number)
+            state, kept, tries = campaign.state(slot), ledger.read_bytes(), len(ends)
+            self.assertEqual(state, way.replace(" again", "").replace("last ", ""))
+            for what in ("started", *results, *again):
+                right = tries + (what == "started")
+                for number in range(5):
+                    with self.subTest(way, line=what, attempt=number):
+                        expected = after.get((way, what)) if number == right else None
+                        ledger.write_bytes(kept)
+                        campaign = bench.Campaign(self.folder)
+                        if expected:
+                            line(campaign, what, number)
+                        else:
+                            with self.assertRaises(bench.LedgerError):
+                                line(campaign, what, number)
+                            self.assertEqual(ledger.read_bytes(), kept)
+                        self.assertEqual(bench.Campaign(self.folder).state(slot), expected or state)
+
+    def stopped(self, place, torn):
+        """Run until the write number `place` is done, and stop there like a kill. With `torn`, a
+        line of the ledger that was just written reaches the disk only by half. Returns whether
+        the run got that far, and whether it left half a line."""
+        class Kill(BaseException):
+            pass
+        ledger = self.folder / "ledger.jsonl"
+        left, seen = place, ledger.read_bytes()
+
+        def sync(descriptor):  # The real one is slow, and no power is cut here.
+            pass
+
+        def counted(real):
+            def write(*args, **more):
+                nonlocal left, seen
+                made = real(*args, **more)
+                left, before, seen = left - 1, seen, ledger.read_bytes()
+                if left == 0:
+                    raise Kill(real is sync and seen != before)
+                return made
+            return write
+        with mock.patch.object(os, "fsync", counted(sync)), mock.patch.object(os, "replace", counted(os.replace)), \
+                mock.patch.object(Path, "mkdir", counted(Path.mkdir)), \
+                mock.patch.object(Path, "write_text", counted(Path.write_text)):
+            try:
+                self.run_fake(["gave_up"])
+            except Kill as stop:
+                if torn and (appended := stop.args[0]):
+                    ledger.write_bytes(seen[:-(len(seen.splitlines()[-1]) // 2)])
+                return True, torn and appended
+        return False, False
+
+    def stop_everywhere(self, torn):
+        """Stop after every write, and during the recovery after every write again."""
+        self.plan(repeats=1)
+        slot, kept = "block-blender-1", self.root / "kept"
+        self.folder.rename(kept)
+        seen = set()
+        for first in range(1, 100):
+            for second in range(1, 100):
+                shutil.rmtree(self.folder, ignore_errors=True)
+                shutil.copytree(kept, self.folder)
+                reached, tears = self.stopped(first, torn)
+                got_it = (self.folder / f"runs/{slot}/1/record.json").is_file()
+                again, more = self.stopped(second, torn) if reached else (False, False)
+                with self.subTest(first=first, second=second):
+                    for _ in range(3):
+                        self.run_fake(["gave_up"])
+                        self.assertEqual(self.code, 0, self.said.getvalue())
+                        if self.states() == ["done"]:
+                            break
+                    campaign = bench.Campaign(self.folder)
+                    ends = tuple(a["finish"]["status"] for a in campaign.attempts(slot))
+                    self.assertEqual(campaign.state(slot), "done")
+                    if got_it:  # A result that reached the disk is the one that counts.
+                        self.assertEqual(ends, ("gave_up",))
+                    self.assertEqual(sum(e["event"] == "repaired" for e in campaign.events), tears + more)
+                    seen.add(ends)
+                if not again:
+                    break
+            if not reached:
+                break
+        self.assertFalse(reached, "the run has more writes than the test tries")
+        self.assertGreater(first, 10)
+        self.assertEqual(seen, {("interrupted",) * n + ("gave_up",) for n in range(3)})
+
+    def test_a_stop_after_any_write_loses_and_repeats_nothing(self):
+        self.stop_everywhere(torn=False)
+
+    def test_a_stop_within_a_line_of_the_ledger_loses_and_repeats_nothing(self):
+        self.stop_everywhere(torn=True)
+
+    def test_a_record_of_another_plan_or_start_is_refused(self):
+        """A practice run must not become the result of a benchmark, neither in a recovery nor later."""
+        for other in ("plan", "start"):
+            with self.subTest(other):
+                shutil.rmtree(self.root / "campaign", ignore_errors=True)
+                self.plan(repeats=1)
+                if other == "start":  # The same plan, run twice.
+                    shutil.copytree(self.folder, self.root / "copy")
+                with mock.patch.object(bench, "now", lambda: "2026-01-01T00:00:00+00:00"):
+                    self.run_fake(["submitted"])
+                self.folder.rename(self.root / f"first-{other}")
+                if other == "start":
+                    (self.root / "copy").rename(self.folder)
+                else:
+                    self.plan(repeats=2)
+                with self.assertRaises(ZeroDivisionError):
+                    self.run_fake([ZeroDivisionError()])
+                attempt, ledger = self.folder / "runs/block-blender-1/1", self.folder / "ledger.jsonl"
+                own, kept = self.root / f"own-{other}", ledger.read_bytes()
+                attempt.rename(own)
+                shutil.copytree(self.root / f"first-{other}/runs/block-blender-1/1", attempt)
+                self.run_fake(["submitted"])
+                self.assertEqual((self.code, ledger.read_bytes()), (1, kept), self.said.getvalue())
+                self.assertIn("belongs to another plan or start", self.said.getvalue())
+                # Nor does a ledger count that took it in.
+                campaign, data = bench.Campaign(self.folder), (attempt / "record.json").read_bytes()
+                campaign.append("finished", slot="block-blender-1", attempt=1, status="submitted", detail="",
+                                record_sha256=bench.sha256(data))
+                with self.assertRaisesRegex(bench.LedgerError, "belongs to another plan or start"):
+                    bench.Campaign(self.folder).verify()
+                # With its own folder the attempt is recovered.
+                ledger.write_bytes(kept)
+                shutil.rmtree(attempt), own.rename(attempt)
+                self.run_fake(["submitted"] * 2)
+                self.assertEqual((self.code, set(self.states())), (0, {"done"}))
+
+    def benchmark(self):
+        """A small one with both arms. Only its order matters here."""
+        self.folder = self.root / "campaign"
+        (self.own_data() / "arms/symplect3d.md").write_text("guide")
+        files = bench.campaign_files({"block": json.dumps(block_task()).encode()}, engines.ARMS)
+        slots = bench.slots_for(["block"], engines.ARMS, 3)
+        bench.Campaign.create(self.folder, {"campaign": "c", "purpose": "benchmark", "commit": "x", "slots": slots}, files)
+        return [slot["slot"] for slot in slots]
+
+    def test_a_benchmark_stops_at_an_arm_that_cannot_run(self):
+        slots = self.benchmark()
+        self.assertEqual(slots[:3], ["block-symplect3d-1", "block-blender-1", "block-blender-2"])
+        both = ("--symplect3d", self.fake)
+        self.assertEqual(self.run_fake(["submitted"] * 6), [])
+        self.assertEqual((self.code, self.states()), (1, ["open"] * 6))
+        self.assertIn("keeps the order of its plan", self.said.getvalue())
+        self.assertEqual(len(self.run_fake(["api_error", "submitted"], "--count", 2, *both)), 2, self.said.getvalue())
+        # A repeat of the missing arm is not passed over either.
+        self.assertEqual(self.run_fake(["submitted"] * 6), [])
+        self.assertEqual(self.states(), ["retry", "done"] + ["open"] * 4)
+        seen = self.run_fake(["submitted"] * 5, *both)
+        self.assertEqual([(s[0], s[1]) for s in seen], [(slots[0], 2)] + [(slot, 1) for slot in slots[2:]])
+        self.assertEqual((self.code, self.states()), (0, ["done"] * 6))
+
+    def test_first_starts_follow_the_plan(self):
+        slots = self.benchmark()
+        ledger = self.folder / "ledger.jsonl"
+        campaign, kept = bench.Campaign(self.folder), ledger.read_bytes()
+        event = {"event": "started", "slot": slots[1], "attempt": 1, "retry_reason": None}
+        with self.assertRaisesRegex(bench.LedgerError, "the plan puts first"):
+            campaign.append(**event)
+        ledger.write_bytes(kept + json.dumps({**event, "previous": campaign.head}).encode() + b"\n")
+        with self.assertRaisesRegex(bench.LedgerError, "the plan puts first"):
+            bench.Campaign(self.folder)
+
+    def test_the_login_stays_the_same_in_a_campaign(self):
+        secret = {"ANTHROPIC_API_KEY": "made-up-key", "CLAUDE_CODE_OAUTH_TOKEN": "made-up-token"}
+        self.plan(repeats=2)
+        with mock.patch.dict(os.environ):
+            for name in secret:
+                os.environ.pop(name, None)
+            with mock.patch.dict(os.environ, ANTHROPIC_API_KEY=secret["ANTHROPIC_API_KEY"]):
+                self.run_fake(["gave_up"], "--count", 1)
+            for other in ({}, {"CLAUDE_CODE_OAUTH_TOKEN": secret["CLAUDE_CODE_OAUTH_TOKEN"]}):
+                with mock.patch.dict(os.environ, other):
+                    self.assertEqual(self.run_fake(["gave_up"]), [])
+                self.assertEqual((self.code, self.states()), (1, ["done", "open"]))
+                self.assertIn("the login is not the one", self.said.getvalue())
+            with mock.patch.dict(os.environ, ANTHROPIC_API_KEY="another made-up-key"):
+                self.assertEqual(len(self.run_fake(["gave_up"])), 1)
+        self.assertEqual(bench.Campaign(self.folder).pins()["login"], "api_key")
+        for path in self.folder.rglob("*.json*"):
+            self.assertNotIn("made-up", path.read_text())
+
     def test_programs_stay_the_same_in_a_campaign(self):
         self.plan(repeats=3)
         self.run_fake(["gave_up"], "--count", 1)
@@ -1064,7 +1274,7 @@ class CampaignTest(CampaignCase):
             path.write_bytes(kept + b"\n")
             self.assertEqual(self.run_fake([]), [])
             self.assertEqual((self.code, self.states()), (1, ["done", "open", "open"]))
-            self.assertIn("program that the campaign started with", self.said.getvalue())
+            self.assertIn("not the one that the campaign started with", self.said.getvalue())
             path.write_bytes(kept)
         self.assertEqual(len(self.run_fake(["submitted", "submitted"])), 2)
 
@@ -1179,6 +1389,18 @@ class WholeRunTest(CampaignCase):
         with mock.patch.object(engines, "Engine", functools.partial(engines.Engine, sandboxed=False)):
             replay = ("replay", self.folder, "block-blender-1", "--blender", self.fake)
             self.assertEqual(self.main(*replay), 0, self.said.getvalue())
+            # The scene is compared before it runs, and not only with what `verify` saw.
+            scene = next((self.out / "submission").glob("scene.*"))
+            kept = scene.read_bytes()
+
+            def exchange(campaign, real=bench.Campaign.verify):
+                real(campaign)
+                scene.write_bytes(kept + b" ")
+            with mock.patch.object(bench.Campaign, "verify", exchange), \
+                    mock.patch.object(engines, "Engine", side_effect=AssertionError("it ran")):
+                self.assertEqual(self.main(*replay), 1)
+            self.assertIn("Nothing was run", self.said.getvalue())
+            scene.write_bytes(kept)
             self.fake.write_bytes(self.fake.read_bytes().replace(b"0, 255)", b"9, 255)"))
             self.assertEqual(self.main(*replay), 1)
             for name, state in (("engine", "DIFFERENT"), ("hero final", "DIFFERENT"), ("meshes", "identical")):
@@ -1226,6 +1448,25 @@ class WholeRunTest(CampaignCase):
         self.assertEqual(record["status"], "submitted", record["detail"])
         self.assertEqual({record["environment"]["engine"]["sha256"], record["programs"]["engine"]["executable_sha256"]},
                          {engines.file_hash(self.fake)})
+
+    def test_every_start_of_the_engine_is_compared(self):
+        """Another program runs for one start only. Before and after the attempt all is as planned."""
+        kept = self.fake.read_bytes()
+
+        def resident(engine, *args, real=engines.Engine._resident):
+            first = engine.child is None and engine.count > 1
+            if first:
+                self.fake.write_bytes(kept + b"#")
+            made = real(engine, *args)
+            self.fake.write_bytes(kept)
+            if engine.count == 1:  # The process dies after its warm-up, so that there is a second start.
+                engine.close()
+            return made
+        with self.small(), mock.patch.object(engines.Engine, "_resident", resident):
+            record = self.go([(json.dumps(GOOD), "submit")])
+        self.assertEqual(record["status"], "harness_error", record["detail"])
+        self.assertIn("another engine ran", record["detail"])
+        self.assertIn(bench.sha256(kept + b"#"), [s["sha256"] for s in record["environment"]["engine"]["starts"]])
 
     def test_prompts_come_from_the_plan(self):
         data = self.own_data()
@@ -1275,7 +1516,7 @@ class WholeRunTest(CampaignCase):
         self.assertIn("SYSTEM", value["--system-prompt"])
         with mock.patch.dict(os.environ, {"SECRET_THING": "x", "ANTHROPIC_API_KEY": "k"}):
             env, account = bench.agent_environment(self.root)
-        self.assertEqual((account, "SECRET_THING" in env), ("token", False))
+        self.assertEqual((account, "SECRET_THING" in env), ("api_key", False))
         self.assertEqual(list(Path(env["CLAUDE_CONFIG_DIR"]).iterdir()), [])
         for name in ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"):
             self.assertEqual(env[name], "1")
@@ -1359,16 +1600,19 @@ class JudgeTest(Folder):
         self.addCleanup(patch.stop)
         self.rules = (SCRIPTS.parent / "benchmarks/modeling/rules.json").read_bytes()
         (self.data / "rules.json").write_bytes(self.rules)
-        (self.data / "speed").mkdir(), (self.data / "arms").mkdir()
+        for name in ("speed", "arms", "prompts"):
+            (self.data / name).mkdir()
+        for name in ("system.md", "task.md"):
+            (self.data / "prompts" / name).write_text("prompt")
         (self.data / "speed/speed_blocks.json").write_text("{}")
         shutil.copy(engines.ADAPTER, self.data / "arms")
         for arm in engines.ARMS:
             (self.data / f"arms/{arm}.md").write_text("guide"), bench.speed_scene(arm).write_text("scene")
 
-    def report(self, ours=None, theirs=None, by_task=None, rate=None, retried=(), skip=(), purpose="benchmark",
+    def report(self, ours=None, theirs=None, by_task=None, rate=None, retried=(), until=None, purpose="benchmark",
                omit=(), slots=None):
-        """`ours` and `theirs` are (time, fresh, revisions) or a status, for each repeat. The plan
-        lacks the files of `omit`."""
+        """`ours` and `theirs` are (time, fresh, revisions) or a status, for each repeat. The
+        run `until` and all after it are still open. The plan lacks the files of `omit`."""
         folder = Path(tempfile.mkdtemp(dir=self.root)) / "campaign"
         slots = slots or bench.slots_for(self.names, list(engines.ARMS), 3)
         campaign = bench.Campaign.create(
@@ -1377,19 +1621,23 @@ class JudgeTest(Folder):
         key, ratings = {"schema_version": 1, "campaign": "c", "codes": {}}, {}
         for name in ("symplect3d", "blender", "agent"):
             campaign.pin(name, {"executable_sha256": name})
+        campaign.pin("login", "api_key")
         plain = {"symplect3d": ours or [(50, 500, 2)] * 3, "blender": theirs or [(100, 1000, 5)] * 3}
         for slot in slots:
-            if slot["slot"] in skip:
-                continue
+            if slot["slot"] == until:
+                break
             result = (by_task or {}).get((slot["task"], slot["arm"]), plain[slot["arm"]])[slot["repeat"] - 1]
             rows = ["api_error"] * (slot["slot"] in retried) + (result if isinstance(result, list) else [result])
             for number, value in enumerate(rows, 1):
+                campaign.append("started", slot=slot["slot"], attempt=number, retry_reason=None)
+                campaign.directory(slot["slot"], number).mkdir(parents=True)
                 record = bench.base_record(campaign, slot, number, None)
                 record["metrics"] = bench.empty_metrics("made up")
                 record["programs"] = {"engine": campaign.pins()[slot["arm"]], "agent": campaign.pins()["agent"]}
-                record["agent"] = {"models": [campaign.rules["model"]]}
+                record["agent"] = {"models": [campaign.rules["model"]], "account": "api_key"}
+                start = {"sha256": slot["arm"], "warm_up": "ok"}
                 record["environment"] = {"engine": {"mode": "resident", "sandboxed": True, "sha256": slot["arm"],
-                                                    "starts": [{"warm_up": "ok"}, {"warm_up": "ok"}]}}
+                                                    "starts": [start, dict(start)]}}
                 status = value if isinstance(value, str) else "submitted"
                 if status == "submitted":
                     time_s, fresh, revisions = value
@@ -1397,8 +1645,6 @@ class JudgeTest(Folder):
                                              revisions=engines.measured(revisions, "revisions"))
                     record["metrics"]["tokens"].update(fresh=engines.measured(fresh, "tokens"),
                                                        processed=engines.measured(3 * fresh, "tokens"))
-                campaign.append("started", slot=slot["slot"], attempt=number, retry_reason=None)
-                campaign.directory(slot["slot"], number).mkdir(parents=True)
                 if status == "cut off":
                     continue
                 bench.finish(campaign, slot, number, campaign.directory(slot["slot"], number),
@@ -1498,8 +1744,8 @@ class JudgeTest(Folder):
         with mock.patch.object(judge, "check_packet", swapped):
             self.assertEqual(self.judge()["verdict"], "no_win")
 
-    def test_a_benchmark_needs_both_warm_ups(self):
-        for name in (*(bench.speed_scene(arm).name for arm in engines.ARMS), "symplect3d.md"):
+    def test_a_benchmark_needs_both_warm_ups_and_all_prompts(self):
+        for name in (*(bench.speed_scene(arm).name for arm in engines.ARMS), "symplect3d.md", "system.md", "task.md"):
             report = self.report(omit={name})
             self.assertEqual((report["verdict"], report.get("reasons")),
                              ("not_judged", [f"the plan lacks {name}, which both arms need"]))
@@ -1522,9 +1768,10 @@ class JudgeTest(Folder):
 
     def test_every_start_of_an_engine_was_warmed_up(self):
         for value in ("submitted", "gave_up"):
-            for change in ({"starts": []}, {"starts": [{"warm_up": "ok"}, {"warm_up": "none"}]},
-                           {"starts": [{"warm_up": "timeout"}]}, {"mode": "process"}, {"sandboxed": False},
-                           {"sha256": "other"}):
+            ok = {"sha256": "symplect3d", "warm_up": "ok"}
+            for change in ({"starts": []}, {"starts": [ok, {**ok, "warm_up": "none"}]},
+                           {"starts": [{**ok, "warm_up": "timeout"}]}, {"mode": "process"}, {"sandboxed": False},
+                           {"sha256": "other"}, {"starts": [ok, {**ok, "sha256": "other"}]}):
                 real = bench.finish_record
 
                 def finish_record(record, *more):
@@ -1591,12 +1838,13 @@ class JudgeTest(Folder):
                 line = json.dumps({**event, "record_sha256": bench.file_hash(path), "previous": head}).encode()
                 ledger.write(line + b"\n")
                 head = bench.sha256(line)
-        with self.assertRaisesRegex(bench.LedgerError, "not running"):
+        with self.assertRaisesRegex(bench.LedgerError, "cannot be finished, the run is done"):
             self.judge(campaign=bench.Campaign(folder))
 
     def test_results_need_the_fixed_programs_and_model(self):
         for change in (lambda r: r["programs"].update(engine={"executable_sha256": "other"}),
                        lambda r: r["programs"].update(agent={"executable_sha256": "other"}),
+                       lambda r: r["agent"].update(account="signed_in_account"),
                        lambda r: r["agent"]["models"].append("claude-small")):
             real = bench.finish_record
 
@@ -1605,7 +1853,7 @@ class JudgeTest(Folder):
                     change(record)
                 return real(record, *more)
             with mock.patch.object(bench, "finish_record", finish_record), \
-                    self.assertRaisesRegex(bench.LedgerError, "one-blender-2: the record names other"):
+                    self.assertRaisesRegex(bench.LedgerError, "one-blender-2: the record names (other|another login)"):
                 self.report()
 
     def test_an_exchanged_picture_or_page_is_found(self):
@@ -1660,7 +1908,7 @@ class JudgeTest(Folder):
             self.judge(published=[*self.published, self.campaign.head])
 
     def test_no_packet_of_an_unfinished_benchmark(self):
-        self.report(skip={"one-symplect3d-2"})
+        self.report(until="one-symplect3d-2")
         with self.assertRaisesRegex(judge.Refused, "one-symplect3d-2: open"):
             judge.make_packet(self.campaign, self.root / "packet")
 
@@ -1747,7 +1995,7 @@ class JudgeTest(Folder):
             self.assertEqual(report["verdict"], "no_win")
 
     def test_not_judged(self):
-        self.assertIn("open", self.report(skip={"one-symplect3d-2"})["reasons"][0])
+        self.assertIn("open", self.report(until="one-symplect3d-2")["reasons"][0])
         self.assertEqual(self.report(purpose="practice")["verdict"], "not_judged")
         (self.data / "hidden.json").write_text('{"schema_version": 1, "sealed": []}')
         report = self.report()
@@ -1781,6 +2029,43 @@ class JudgeTest(Folder):
         self.key.write_text(json.dumps(key))
         with self.assertRaisesRegex(judge.Refused, "the key is not the one"):
             self.judge()
+
+    def rated(self, **results):
+        """From the records to the verdict with a real packet and the real commands."""
+        self.report(**results)
+        folder, ratings = self.campaign.folder.with_name("real"), self.root / "real-ratings.json"
+        picture = np.zeros((2, 2, 3), np.uint8)
+        with mock.patch.object(judge, "stage_pictures", lambda *_: {s: [picture] for s in judge.STAGES}):
+            made = judge.make_packet(self.campaign, folder)
+        key = Path(f"{folder}-key.json")
+        codes = json.loads(key.read_text())["codes"]
+        ratings.write_text(json.dumps({"schema_version": 1, "key_sha256": bench.file_hash(key), "ratings": {
+            code: {"rating": 4, "accept": True} for code in codes}}))
+        digest = judge.sign_ratings(judge.check_packet(folder, made), made, ratings)
+        heads = [self.campaign.heads[0], self.campaign.head]
+        report = judge.judge(self.campaign, ratings, digest, key, folder, heads)
+        json.dumps(judge.finite(report), allow_nan=False)
+        return len(codes), report["verdict"]
+
+    def test_runs_without_a_submission_are_judged(self):
+        none, out = ["time_limit", "gave_up", "token_limit"], [["api_error"] * 3] * 3
+        both = {(name, arm): none for name in ("one", "two") for arm in engines.ARMS}
+        for name, results, expected in (
+                ("nobody", {"ours": none, "theirs": none}, (0, "no_win")),
+                ("nobody, no service", {"ours": out, "theirs": out}, (0, "no_win")),
+                ("only the baseline", {"ours": none}, (36, "no_win")),
+                ("only symplect3d", {"theirs": none}, (36, "win")),
+                ("one task", {"by_task": {k: v for k, v in both.items() if k[0] == "one"}}, (48, "win")),
+                ("two tasks", {"by_task": both}, (24, "no_win"))):
+            with self.subTest(name):
+                self.assertEqual(self.rated(**results), expected)
+
+    def test_an_empty_packet_needs_every_run(self):
+        none = ["gave_up"] * 3
+        for purpose in ("benchmark", "practice"):
+            self.report(ours=none, theirs=none, until="three-blender-3", purpose=purpose)
+            with self.subTest(purpose), self.assertRaisesRegex(judge.Refused, "open|no submission to rate yet"):
+                judge.make_packet(self.campaign, self.root / "packet")
 
     def test_order_of_the_packet(self):
         self.report()

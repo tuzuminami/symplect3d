@@ -51,11 +51,9 @@ def seal(path):
 # --- Blind packet --------------------------------------------------------------------
 
 def published(path, digest, what):
-    """The bytes of a file, if they have that hash. Whoever needs the content takes it from here,
-    because the file could be another one the next time."""
-    path = Path(path)
-    data = path.read_bytes() if path.is_file() and not path.is_symlink() else b""
-    if bench.sha256(data) != digest:
+    """The bytes of a file, if they have that hash."""
+    data = bench.read_known(path, digest)
+    if data is None:
         raise Refused(f"{what} is not the one that was published")
     return data
 
@@ -110,8 +108,8 @@ def make_packet(campaign, folder, shuffle=None):
             code = secrets.token_hex(6)
             key["codes"][code] = {"slot": slot["slot"], "stage": stage}
             entries.append({"code": code, "task": slot["task"], "stage": stage, "pictures": pictures})
-    if not entries:
-        raise Refused("there is no submission to rate")
+    if not entries and unfinished(campaign):  # With every run done, no submission is a result too.
+        raise Refused("there is no submission to rate yet")
     folder.mkdir(parents=True)
     (folder / "images").mkdir()
     shuffle(entries)
