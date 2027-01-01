@@ -58,8 +58,8 @@ pub struct Loudness {
     /// with the filter of BS.1770-4, Annex 2, and never below the greatest sample. According to
     /// that annex, four points per sample can miss up to 0.55 dB of a peak at 21.6 kHz. The
     /// filter also falls off above 20 kHz, by 3 dB at 22 kHz between the samples, so sound that
-    /// is strong there reads lower than with a longer filter. The difference was 1.8 dB for one
-    /// white noise and 3.3 dB for samples of alternating sign, and there is no general bound.
+    /// is strong there can read lower than with a longer filter. The difference depends on the
+    /// sound and on that filter, and there is no general bound.
     pub true_peak_dbtp: Option<f64>,
 }
 
@@ -173,7 +173,7 @@ pub fn save_wav_unscaled<P: AsRef<Path>>(
 ///
 /// The true peak of the file, as [measure_loudness] finds it, never exceeds the limit. Meters
 /// with a longer filter can read more for sound that is strong above 20 kHz, such as white noise,
-/// so lower the limit for it. [Loudness::true_peak_dbtp] gives examples.
+/// so lower the limit for it. [Loudness::true_peak_dbtp] tells why.
 ///
 /// The loudness of the file is within 0.01 LU of the target unless the peaks limit it. For an
 /// integrated loudness the gain can differ from the exact one, because rounding to 24 bits can

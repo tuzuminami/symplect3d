@@ -1251,7 +1251,11 @@ fn cmd_sfx(words: &[&str], args: &[&str], json: bool) -> io::Result<()> {
     };
     let report = SoundReport::new(sound, measured);
     if json {
-        return print_line(format_args!("{}", report.to_json()));
+        let report = match action {
+            "render" => report.to_json_with_path(&path),
+            _ => report.to_json(),
+        };
+        return print_line(format_args!("{report}"));
     }
     print_sound(&report)?;
     if action == "render" {
