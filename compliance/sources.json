@@ -103,9 +103,18 @@
       "docs/images/": "Project illustrations, diagrams and render examples described in README.md. See prompts/README.md for the gallery and prompts/owner-works/README.md for works from separate projects.",
       "benchmarks/results/": "Project measurements documented in benchmarks/README.md.",
       "src/gpu/": "Project shaders for the optional GPU kernels.",
-      "docs/sound-catalog.schema.json": "Project schema for the JSON of the sfx command, described in docs/guide.md."
+      "docs/sound-catalog.schema.json": "Project schema for the JSON of the sfx command, described in docs/guide.md.",
+      "benchmarks/modeling/": "Project task specifications, rules and commitments of the modeling benchmark, described in docs/modeling-benchmark.md."
     },
     "files": {
+      "benchmarks/modeling/hidden.json": "c9e734a368cdd870595ab72e6207801f377363067bc07dd133a1bee1b0fd6070",
+      "benchmarks/modeling/rules.json": "4f263ada5d15524c69a30855d64dda9a7a4142e4bccec08a944c89ed4438bd36",
+      "benchmarks/modeling/speed/speed_blocks.json": "01261080413f6eb47e16df414ed04c205a21816ff4636a1061d151fe24e744f3",
+      "benchmarks/modeling/tasks/practice_step_block.json": "f8e6640f5877144b86d74af6044ac80923523a511b599b0d413bf1b069f5d53b",
+      "benchmarks/modeling/tasks/riveted_plate.json": "2ada4191bc61f11d49ca13452f2c6a1a836dba33dec9eba3adea367271440fbb",
+      "benchmarks/modeling/tasks/sf_housing.json": "300bef9b36643719f8f67f299640fdc332b2243a0b4210d75dbe39df181b3621",
+      "benchmarks/modeling/tasks/stone_stair_doorway.json": "6054af359b046fbc931ff08a22778a45c6ad4b72f728b3ea04b4520435ca2474",
+      "benchmarks/modeling/tasks/weathered_rock.json": "56d0300c9a4a76fb0120ad37260d240b9aa4a163e13908b392848b47feaf859f",
       "benchmarks/results/m3-pro-145e664-examples.csv": "c39212e08bdfc3b8192fde45235b02bd544d5b944d82fee319eaf3059ff1bade",
       "benchmarks/results/m3-pro-145e664-examples.json": "9ae3a04537fe61f9ccee46479be5f1ad089470a347cae85f0decf295f6195657",
       "benchmarks/results/m3-pro-145e664-frames.csv": "66733575fed2fecc1333cc8250ec8ac4663a97d9b92fe6b44801c09858be113d",

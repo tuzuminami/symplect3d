@@ -1,0 +1,205 @@
+# Modeling benchmark
+
+[日本語](modeling-benchmark.ja.md) | [简体中文](modeling-benchmark.zh-CN.md)
+
+This benchmark asks one question: does the same AI agent reach a given shape sooner, with fewer tokens and fewer revisions, when it writes scene text for symplect3d than when it drives Blender through Python, without a worse picture? The rules below were written before the first run. They are made so that symplect3d can lose.
+
+**State:** the tasks, the checks, the harness and the rules exist. The Blender arm runs. The symplect3d arm is **not measured**, because symplect3d has no scene text yet ([#189](https://github.com/tuzuminami/symplect3d/issues/189), [#190](https://github.com/tuzuminami/symplect3d/issues/190), [#191](https://github.com/tuzuminami/symplect3d/issues/191)). No benchmark task has been run, so there is no result.
+
+| Part | Place |
+|---|---|
+| Runs, records, speed | `scripts/model_bench.py` |
+| Blind packet, judgement, hidden tasks | `scripts/model_judge.py` |
+| Checks and reference views | `scripts/model_geometry.py` |
+| Start and measurement of both engines | `scripts/model_engine.py` |
+| Tasks, rules, prompts, adapter of the baseline | `benchmarks/modeling/` |
+
+## Run it
+
+It needs macOS (the engines are confined with `sandbox-exec`), Python 3.10 or later with the OpenCV and NumPy versions of the Checks workflow, Claude Code and Blender. The tests need neither an agent nor Blender and run on Linux too.
+
+```bash
+# Practice: one very simple task that is never judged.
+python3 scripts/model_bench.py plan out/modeling/practice \
+  --tasks benchmarks/modeling/tasks/practice_step_block.json --repeats 1
+python3 scripts/model_bench.py run out/modeling/practice
+python3 scripts/model_bench.py status out/modeling/practice
+
+# Evaluate the submitted scene again and compare meshes and pictures.
+python3 scripts/model_bench.py replay out/modeling/practice practice_step_block-blender-1
+```
+
+A run calls a paid model. `run` continues where it stopped. Name the built program with `--symplect3d` once that arm exists. A campaign of `benchmark` tasks is refused if one of the public tasks is missing or changed, if a hidden task has no published commitment, or if the number of repeats differs from the rules.
+
+Keep campaigns under the ignored `out/`. Publish a result only after the owner has reviewed it.
+
+## Tasks
+
+| Task | What it tests |
+|---|---|
+| `sf_housing` | exact sizes, chamfers, recessed bolts, a cut-out |
+| `stone_stair_doorway` | repeated blocks, an arch along a curve, worn edges |
+| `weathered_rock` | a natural form within limits, cracks, chipped faces |
+| `riveted_plate` | dents, seams, rivets, rust streaks |
+| `practice_step_block` | nothing. It shows that the harness works |
+
+Every task file holds the specification, the limits, the fixed cameras, the scripted conditions and what the owner judges. The reference views are drawn from the numbers in the file. No external picture, model or texture is used, and no task shows a person.
+
+The limits are the same for both arms and all tasks: 3600 s of work, 400,000 fresh tokens and 30 revisions.
+
+## Checks
+
+Both engines hand over the same evidence, and the checks see nothing else: one closed triangle mesh per named object, and pictures of fixed cameras.
+
+- **Dimensions:** extents, gaps, positions, and even steps on an arc, within the tolerance of the task.
+- **Grounding and contact:** the lowest point of an object, and the top of what it stands on.
+- **Intersections:** how deep two objects enter each other. An object that is not a closed solid fails.
+- **Solids:** how much of a given box is filled, for cut-outs, chamfers and recesses.
+- **Relief:** how far a worn surface departs from its ideal shape, and on what share of it.
+- **Silhouette:** overlap (intersection over union) with the reference in every view.
+- **Names and counts:** every part exists as often as stated. Unknown names fail.
+- **Pictures:** every picture exists in the right size. The mask that the engine rendered must match the mesh that it handed over, with an overlap of at least 0.98, so an engine cannot show one shape and hand over another.
+
+The silhouette and Clay pictures that the owner rates are drawn by the harness from the meshes of both arms, in the same way.
+
+## The same conditions for both arms
+
+- The model is `claude-opus-5-6` with effort `high`. The task text, limits, tools, messages and review are the same. Only the section *Engine* of the prompt differs, and a test checks this.
+- The agent has the tools Read, Write and Edit in an empty folder, and `check`, `preview` and `submit`. It cannot run commands. It gets the results of the scripted checks in both arms, so the Blender arm does not have to write its own.
+- Personal instructions, memories, skills, plugins, other tools and this repository are not loaded. Each run has its own folder and cannot read another one. A random first line keeps the prompt cache of one run from helping the next.
+- The engine runs without network, without the home folder and with an empty home of its own.
+- Blender gets its full Python API, modifiers and nodes. Its process stays open between requests, which is its faster way. Previews use EEVEE and final pictures use Cycles on the CPU with denoising.
+- The runs of both arms alternate, and the arm that starts changes from repeat to repeat.
+
+## What is recorded
+
+Each attempt writes `record.json` with `schema_version`. A value is either `{"status": "measured", "value": …, "unit": …}` or `{"status": "not_measured", "reason": …}`. A value that could not be measured is never 0 and never an estimate.
+
+- **Time:** the clock starts when the task is sent to the agent and stops when a submission is accepted. It runs while the agent or the engine works. It stands still while the harness computes checks and sheets, and during the final render, which are recorded separately. The owner rates after all runs, so waiting for the owner is never part of it.
+- **Tokens:** input, cache creation, cache read and output, as the agent program reports them. *Fresh* is input + cache creation + output. *Processed* is fresh + cache read. If a run is cut off, the count is incomplete and the value is not measured. The reason gives the lower bound.
+- **Revisions:** every changed scene that is run by `check`, `preview` or `submit`. Running the same text again is not a new one.
+- **Previews:** median and 95th percentile, separately for the first one of a process, with its start, and for later ones. The 95th percentile needs at least 20 runs.
+- **Memory:** the peak of the engine process, from the operating system. In a run it also covers the final render.
+- Also: the final pictures and meshes with hashes, every condition with its measured value, every revision, the prompt, the transcript, the versions of model, agent program and engine, and the machine with its load.
+
+User name, host name, home path and mail addresses are removed from the records.
+
+## Failures, repeats and resuming
+
+- `plan` fixes the order of all runs and copies rules, tasks and prompts. Later changes of the repository do not change a campaign. Publish the ledger head that `plan` prints, for example in the Issue, before the first run.
+- A run that fails, times out or crashes ends alone. The next one starts with new processes and a new folder.
+- `ledger.jsonl` only grows. Each line holds the hash of the line before, and each finished attempt the hash of its record. A missing, changed or additional attempt is found and refused. With the published head this also covers a ledger that was rewritten as a whole.
+- A run that is done is never repeated. A run that was cut off is recorded as `interrupted` when work resumes.
+- Only faults from outside the work are repeated, at most twice: `api_error`, `harness_error`, `interrupted` and `wrong_model`. The reason is recorded. Time, token or revision limits and giving up are results, and they are not repeated.
+
+## Judging rules
+
+`benchmarks/modeling/rules.json` holds the numbers.
+
+1. Every task is done three times by each arm.
+2. A run **reaches the target** if its submission was accepted within all limits and the owner answers yes to "Would you accept this as finished work?" for its final picture. Every other run counts as infinitely slow and costly.
+3. symplect3d **beats** the baseline in a metric of a task if both hold:
+   - its median is clearly better: time and tokens at most 0.90 times those of the baseline, revisions at least one fewer, and
+   - it is better in at least 7 of the 9 pairs of runs. Ties do not count. This is the guard against luck. With three repeats it is a fixed threshold, not a test of significance.
+4. Tokens must be beaten both as fresh and as processed tokens, so neither way of counting can be chosen afterwards.
+5. symplect3d **wins a task** if it beats the baseline in time, tokens and revisions, and the median rating of its final pictures is not lower.
+6. It **wins the benchmark** if it wins more than half of all tasks, among them at least one hidden task, and its mean rating over all tasks is not lower at any of the four stages.
+7. The judgement is made twice, once as recorded and once with every repeated symplect3d run counted as failed. It is a win only if both are.
+8. Otherwise the verdict is `no_win`, and the report shows which metric of which task was lost. Practice tasks, open runs or a missing commitment give `not_judged`.
+
+Time of rendering alone is never a win.
+
+## Blind rating
+
+```bash
+python3 scripts/model_judge.py packet out/modeling/CAMPAIGN out/modeling/packet
+python3 scripts/model_judge.py judge out/modeling/CAMPAIGN \
+  --ratings ratings.json --key out/modeling/packet-key.json --json out/modeling/report.json
+```
+
+The packet is a page with pictures. Codes are random and differ between the stages, the order is random, and the pictures carry no metadata. The stages come in order: silhouette, Clay, lighting, final. Each entry gets 1 to 5 points. Give the rater only the folder. The key stays apart, and its hash is on the page, so it cannot be exchanged later. The person who makes the packet should not be the one who rates. Lighting and final pictures come from two renderers, and a person who knows them may recognize the style. Ask the rater to write down such guesses in the comments.
+
+## Hidden tasks
+
+Somebody who does not work on symplect3d writes a hidden task in the same format, with a random `nonce` of at least 32 characters, and keeps the file. Only its commitment is published:
+
+```bash
+python3 scripts/model_judge.py seal hidden-task.json    # prints the label and the SHA-256
+python3 scripts/model_judge.py verify hidden-task.json  # later: does it match the commitment?
+```
+
+Add the output to `sealed` in `benchmarks/modeling/hidden.json` before the work on #189 to #191 is finished, and update its hash in `compliance/sources.json`. The list is empty now, so no campaign can be judged yet.
+
+## Contract of the symplect3d arm
+
+This is what #189 to #191 have to offer. It is the same contract that the Blender adapter meets. The names of the commands belong to this contract. The language of the scene text does not: `scene.s3d` is a provisional name for one text file.
+
+| Command | Answer |
+|---|---|
+| `symplect3d scene contract` | prints `{"evidence_contract": 1}`, exit 0 |
+| `symplect3d scene evidence SCENE --request FILE --out DIR` | writes the evidence into the new folder `DIR` |
+| `symplect3d scene serve` | stays open and reads one JSON object per line from standard input: `{"scene": …, "request": …, "out": …}`. It answers each with one line `{"evidence": OUT, "exit": N}` on standard output and ends at the end of the input |
+
+Exit codes: 0 written, 1 the scene has an error, 2 invalid request. For exit 1, `DIR/log.txt` says what is wrong and where, with line and column. An error in one request must not end `serve`.
+
+The request:
+
+```json
+{"schema_version": 1, "quality": "preview", "size": [640, 480], "samples": 16, "meshes": true,
+ "views": {"hero": {"projection": "perspective", "position": [1, -2, 1], "target": [0, 0, 0],
+                    "up": [0, 0, 1], "fov_y_deg": 30},
+           "front": {"projection": "orthographic", "position": [0, -3, 0], "target": [0, 0, 0],
+                     "up": [0, 0, 1], "height_m": 0.4}},
+ "images": [{"view": "front", "stage": "mask"}, {"view": "hero", "stage": "final"}]}
+```
+
+The answer in `DIR`:
+
+```json
+{"schema_version": 1, "units": "m", "up": "z",
+ "engine": {"name": "symplect3d", "version": "0.7.0"},
+ "objects": [{"name": "body", "mesh": "meshes/0000.ply"}],
+ "images": [{"view": "front", "stage": "mask", "path": "images/front_mask.png"}]}
+```
+
+- **Objects:** names match `[a-z][a-z0-9_]{0,63}` and are unique. With `"meshes": false` the list is empty. `ground` is the ground plane and is not checked.
+- **Meshes:** binary little-endian PLY with `float` `x y z`, optional normals `nx ny nz`, and `property list uchar uint vertex_indices` (or `int`) with triangles only. World coordinates in metres, Z up, faces outwards, closed. The surface may depart from the true one by at most a quarter of the tolerance of the checked size. The smallest tolerance of the public tasks is 1 mm, which makes 0.25 mm.
+- **Images:** PNG, 8 bits per channel, exactly `size`.
+  - `mask`: the objects black on white, without the ground and without soft edges
+  - `draft`: a quick neutral view of the shape
+  - `lighting`: the lights of the scene on a grey material
+  - `final`: the materials and lights of the scene
+- **Ground:** if the scene has no `ground`, a plane at z = 0 is added to every stage except `mask`.
+- **Paths** in the manifest are relative and stay within `DIR`.
+- The program needs no network, no home folder and no other program, and it writes only below `DIR` and the temporary folder.
+
+When the contract is met, add `benchmarks/modeling/arms/symplect3d.md`, the guide for the agent, and `benchmarks/modeling/arms/symplect3d_speed_scene.s3d`, which builds the same 41 objects as the Blender one. Both arms then run without a change of the harness.
+
+### What the tasks need at least
+
+- From the scene text (#189): metres with Z up, stable names, positions and rotations, materials, lights and a world, errors with line and column
+- From the shapes (#190): boxes with flat or round edges, cylinders, union, difference and intersection, copies at listed places and along an arc, and wear: uneven surfaces, chips, cracks, dents, rust that follows the shape
+- From the loop (#191): the three commands above, a closed mesh for each object, orthographic and perspective cameras, the four stages
+
+## Speed and size
+
+`speed` measures the engines without an agent, on a scene of 41 objects in which one object moves between the runs:
+
+```bash
+python3 scripts/model_bench.py speed blender --runs 20 --json out/modeling/speed-blender.json
+python3 scripts/model_bench.py speed symplect3d --symplect3d target/release/symplect3d \
+  --label v0.6.1 --runs 20 --json out/modeling/speed-v0.6.1.json
+```
+
+It starts a new process for each picture (`process`) and also keeps one open (`resident`). It records the first and the later times with median and 95th percentile, the peak memory, the size of the program, the picture size and samples, and the machine with its load. Blender is measured in both ways. Compare like with like: the first with the first, the later with the later.
+
+For a symplect3d without scene text the preview rows are not measured. One more row times the built-in scene `sunset_pole_clouds` as a baseline for later versions of symplect3d. It shows other content than the preview scene, so it must not be compared with Blender. The targets for speed and size are in [#188](https://github.com/tuzuminami/symplect3d/issues/188). Close other programs before you take numbers that you want to keep.
+
+## Limits of the method
+
+- A model does not write the same text twice, so a repeated run does not give the same scene. `replay` evaluates the saved text again and compares the meshes and pictures instead.
+- Three repeats show large differences only.
+- The model knows Blender's Python API from its training and has never seen the scene text of symplect3d. This is part of the question, and it favours Blender.
+- Without an API key or token, the agent program uses the account that is signed in. Its mail address is then part of the context of the agent, in both arms alike, although no instructions or memories are loaded. Set `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` to use an empty settings folder. That way has not been tried with a real key.
+- The program of the agent adds some text of its own, for example the date and the folder. It is the same for both arms.
+- The silhouette check compares shapes, not looks. Wear, material and light are judged by the owner.
