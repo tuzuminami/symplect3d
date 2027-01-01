@@ -33,13 +33,13 @@ On a shared machine, limit the load with `CARGO_BUILD_JOBS=2` and `RAYON_NUM_THR
 
 ### What runs automatically
 
-GitHub Actions runs `.github/workflows/checks.yml` on every pull request and on `main`. `.github/workflows/macos.yml` runs the macOS tests on `main`: after a push, once a day and on request. A newer run cancels an older one, so not every commit gets its own macOS result. If a change can behave differently on macOS, run `cargo test` there or start the workflow by hand on your branch.
+GitHub Actions runs `.github/workflows/checks.yml` on every pull request and on `main`. `.github/workflows/macos.yml` runs the macOS tests, with those of the modeling benchmark and its sandbox, on `main`: after a push, once a day and on request. A newer run cancels an older one, so not every commit gets its own macOS result. If a change can behave differently on macOS, run the tests there or start the workflow by hand on your branch.
 
 | Check | Automated on | Still needed locally |
 | --- | --- | --- |
 | Tests with default features | Linux with Rust 1.85.0 and stable and Windows with stable; macOS with stable on `main` only | |
 | Formatting, Clippy and rustdoc, with and without `wgpu` | Linux with Rust 1.85.0 and stable | |
-| Python script tests | Linux with Python 3.10 | |
+| Python script tests | Linux with Python 3.10; `scripts/test_model_bench.py` also on macOS, on `main` only | |
 | GPU kernels and GPU renders | Linux with stable, on Mesa's lavapipe without a GPU | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --features wgpu` on a real GPU if you change GPU code or the CPU code it repeats |
 | Smoke renders | No | If a change can affect an image |
 | Performance | No | If a change is meant to affect speed |
