@@ -655,10 +655,10 @@ top camera eye=0,0,500 target=0,0,0 fov=30 up=0,1,0
 sun light dir=-1,-2,3
 ```
 
-- The first line that is not blank is `schema_version 1`. Every other line is blank or `name op key=value ...`, with spaces or tabs between words, none inside a value, and `,` between the elements of a list. There are no comments, expressions or includes. A name can be used before its line.
+- The first line that is not blank is `schema_version 1`. Every other line is blank or `name op key=value ...`, with spaces or tabs between words, none inside a value, and `,` between the elements of a list. A carriage return is accepted only right before a line feed. There are no comments, expressions or includes. A name can be used before its line.
 - Coordinates are right-handed and **Z is up**. The front of a scene is seen from -Y, looking towards +Y.
-- Lengths are in **millimetres**, angles in degrees and colors linear RGB. The file stays in millimetres. Conversion to metres belongs to the output side of the planned `scene evidence` command.
-- A name is `[a-z][a-z0-9_]{0,63}` and is unique in the file.
+- Lengths are in **millimetres**, angles in degrees and colors linear RGB. The file stays in millimetres. Conversion to metres belongs to the output side of the planned `scene evidence` command. Sizes are compared after the conversion to metres or radians, so values that differ only before it count as equal.
+- A name is `[a-z][a-z0-9_]{0,63}` and is unique in the file. `schema_version` is a reserved name.
 - `ground` is reserved for the ground of the scene and has to be a shape. The benchmark of #192 leaves it out of its geometry checks and requires it to stay below z = 5 mm. That height limit is **not implemented yet**.
 - A scene needs at least one shape with `show=1`, at least one camera and exactly one light.
 - Every shape also takes `pos`, `rot`, `scale`, `mat` and `show=0|1`: it is scaled, turned about its own X, Y and Z in this order, then moved to `pos`. Every guide also takes `rot`, which turns an arc, patch or band about its `center`, and a line or path about the origin. Angles are counterclockwise seen from the positive end of the axis.
@@ -685,7 +685,7 @@ sun light dir=-1,-2,3
 | `camera` | `eye(3)` `target(3)` `fov` `up?(3)` | Camera with vertical field of view `fov`. The default `up` is `0,0,1`, so a view straight down needs `up`, such as `0,1,0` |
 | `light` | `dir(3)` `rgb?(3)` | Sun. `dir` points towards it |
 
-Limits: 1 MiB per file, 16 KiB per line, 4,096 definitions, 64 definitions in a chain of references, 256 corners per profile, and after expansion 65,535 surfaces and 262,144 loft triangles. The command exits with `0` for a valid file, `2` for an invalid one, with the file, line, column and reason (`invalid_scene` with `--errors json`), and `1` if the file cannot be read.
+Limits: 1 MiB per file, 16 KiB per line, 4,096 definitions, 64 definitions in a chain of references, 256 corners per profile, and after expansion 65,535 surfaces and 262,144 loft triangles. A reference to a material does not count towards the chain. The surface and triangle counts are lower bounds: for example, the copies of a `spacing` count as one. The command exits with `0` for a valid file, `2` for an invalid one, with the file, line, column and reason (`invalid_scene` with `--errors json`), and `1` if the file cannot be read.
 
 ### Rust library usage
 
