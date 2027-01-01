@@ -1,0 +1,398 @@
+{
+  "schema_version": 1,
+  "id": "riveted_plate",
+  "title": "Riveted, dented and rusted steel plate",
+  "purpose": "benchmark",
+  "brief": [
+    "Two steel plates stand upright on a base, joined by a riveted strap. The front is -y.",
+    "base: a block 1.300 wide (x), 0.200 deep (y) and 0.050 high (z), centred at x = 0, y = 0, standing on the ground.",
+    "plate_1 and plate_2: two sheets 0.010 thick, from y = -0.005 to y = 0.005 and z = 0.050 to z = 0.850. One spans x = -0.600 to -0.002, the other x = 0.002 to 0.600, so a seam of 0.004 stays open.",
+    "strap: a flat bar over the seam, from x = -0.050 to 0.050, y = -0.013 to -0.005 and z = 0.050 to 0.850.",
+    "rivet_1 to rivet_26: round heads of radius 0.010 that stand 0.006 proud of the surface below them, towards -y. Sixteen sit on the strap at x = -0.030 and 0.030, in eight rows evenly spaced from z = 0.110 to z = 0.790. Ten sit on the plates at x = -0.570 and 0.570, at z = 0.110, 0.280, 0.450, 0.620 and 0.790.",
+    "At least four separate dents push into the front of the plates, two or more on each plate. Their centres lie between |x| = 0.130 and 0.470 and between z = 0.200 and 0.700, away from the strap and the rivets. They are smooth hollows 0.006 to 0.012 deep in the real shape and about 0.100 wide where they are half as deep. The back of the sheet bulges by up to the same amount.",
+    "Look: weathered steel with remains of paint. Rust starts at rivets, seams and edges, and runs down in streaks."
+  ],
+  "owner_judges": [
+    "Dents look pushed in by force, and light shows them.",
+    "Rust follows rivets, seams and gravity."
+  ],
+  "limits": {"active_s": 3600, "fresh_tokens": 400000, "revisions": 30},
+  "size": {"final": [1280, 960], "preview": [640, 480]},
+  "views": [
+    {
+      "name": "front",
+      "projection": "orthographic",
+      "position": [0, -5, 0.43],
+      "target": [0, 0, 0.43],
+      "up": [0, 0, 1],
+      "height_m": 1.0
+    },
+    {
+      "name": "right",
+      "projection": "orthographic",
+      "position": [5, 0, 0.43],
+      "target": [0, 0, 0.43],
+      "up": [0, 0, 1],
+      "height_m": 1.0
+    },
+    {
+      "name": "hero",
+      "projection": "perspective",
+      "position": [-0.95, -2.15, 0.95],
+      "target": [0, 0, 0.42],
+      "up": [0, 0, 1],
+      "fov_y_deg": 30,
+      "render": true
+    },
+    {
+      "name": "detail",
+      "projection": "perspective",
+      "position": [0.42, -0.8, 0.62],
+      "target": [0.14, 0, 0.46],
+      "up": [0, 0, 1],
+      "fov_y_deg": 32,
+      "render": true
+    }
+  ],
+  "parts": [
+    {"part": "base", "count": [1, 1]},
+    {"part": "plate", "count": [2, 2]},
+    {"part": "strap", "count": [1, 1]},
+    {"part": "rivet", "count": [26, 26]}
+  ],
+  "checks": [
+    {
+      "id": "base width",
+      "type": "extent",
+      "part": "base",
+      "axis": "x",
+      "measure": "size",
+      "value": 1.3,
+      "tol": 0.005
+    },
+    {
+      "id": "base depth",
+      "type": "extent",
+      "part": "base",
+      "axis": "y",
+      "measure": "size",
+      "value": 0.2,
+      "tol": 0.004
+    },
+    {
+      "id": "base height",
+      "type": "extent",
+      "part": "base",
+      "axis": "z",
+      "measure": "max",
+      "value": 0.05,
+      "tol": 0.002
+    },
+    {
+      "id": "base on the ground",
+      "type": "extent",
+      "part": "base",
+      "axis": "z",
+      "measure": "min",
+      "value": 0,
+      "tol": 0.001
+    },
+    {
+      "id": "plate width",
+      "type": "extent",
+      "part": "plate",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.598,
+      "tol": 0.004,
+      "each": true
+    },
+    {
+      "id": "plate height",
+      "type": "extent",
+      "part": "plate",
+      "axis": "z",
+      "measure": "size",
+      "value": 0.8,
+      "tol": 0.004,
+      "each": true
+    },
+    {
+      "id": "plates on the base",
+      "type": "extent",
+      "part": "plate",
+      "axis": "z",
+      "measure": "min",
+      "value": 0,
+      "tol": 0.002,
+      "each": true,
+      "relative_to": {"part": "base", "measure": "max"}
+    },
+    {
+      "id": "plate front",
+      "type": "extent",
+      "part": "plate",
+      "axis": "y",
+      "measure": "min",
+      "value": -0.005,
+      "tol": 0.002,
+      "each": true
+    },
+    {
+      "id": "plate back",
+      "type": "extent",
+      "part": "plate",
+      "axis": "y",
+      "measure": "max",
+      "value": 0.0115,
+      "tol": 0.0075,
+      "each": true
+    },
+    {
+      "id": "open seam",
+      "type": "gap",
+      "part": "plate",
+      "axis": "x",
+      "value": 0.004,
+      "tol": 0.0015
+    },
+    {
+      "id": "strap width",
+      "type": "extent",
+      "part": "strap",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.1,
+      "tol": 0.003
+    },
+    {
+      "id": "strap height",
+      "type": "extent",
+      "part": "strap",
+      "axis": "z",
+      "measure": "size",
+      "value": 0.8,
+      "tol": 0.004
+    },
+    {
+      "id": "strap front",
+      "type": "extent",
+      "part": "strap",
+      "axis": "y",
+      "measure": "min",
+      "value": -0.013,
+      "tol": 0.0015
+    },
+    {
+      "id": "strap centred",
+      "type": "extent",
+      "part": "strap",
+      "axis": "x",
+      "measure": "center",
+      "value": 0,
+      "tol": 0.002
+    },
+    {
+      "id": "rivet diameter",
+      "type": "extent",
+      "part": "rivet",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.02,
+      "tol": 0.002,
+      "each": true
+    },
+    {
+      "id": "rivet places",
+      "type": "positions",
+      "part": "rivet",
+      "axes": ["x", "z"],
+      "at": [
+        [-0.03, 0.11], [-0.03, 0.2071], [-0.03, 0.3043], [-0.03, 0.4014],
+        [-0.03, 0.4986], [-0.03, 0.5957], [-0.03, 0.6929], [-0.03, 0.79],
+        [0.03, 0.11], [0.03, 0.2071], [0.03, 0.3043], [0.03, 0.4014],
+        [0.03, 0.4986], [0.03, 0.5957], [0.03, 0.6929], [0.03, 0.79],
+        [-0.57, 0.11], [-0.57, 0.28], [-0.57, 0.45], [-0.57, 0.62],
+        [-0.57, 0.79], [0.57, 0.11], [0.57, 0.28], [0.57, 0.45], [0.57, 0.62],
+        [0.57, 0.79]
+      ],
+      "tol": 0.004
+    },
+    {
+      "id": "rivet heads on the strap",
+      "type": "level",
+      "parts": ["rivet"],
+      "side": "-y",
+      "at": [
+        [-0.03, 0.11], [-0.03, 0.2071], [-0.03, 0.3043], [-0.03, 0.4014],
+        [-0.03, 0.4986], [-0.03, 0.5957], [-0.03, 0.6929], [-0.03, 0.79],
+        [0.03, 0.11], [0.03, 0.2071], [0.03, 0.3043], [0.03, 0.4014],
+        [0.03, 0.4986], [0.03, 0.5957], [0.03, 0.6929], [0.03, 0.79]
+      ],
+      "window": [[-0.002, -0.002], [0.002, 0.002]],
+      "step_m": 0.0005,
+      "value": -0.019,
+      "tol": 0.002,
+      "min_share": 0.95
+    },
+    {
+      "id": "rivet heads on the plates",
+      "type": "level",
+      "parts": ["rivet"],
+      "side": "-y",
+      "at": [
+        [-0.57, 0.11], [-0.57, 0.28], [-0.57, 0.45], [-0.57, 0.62], [-0.57, 0.79],
+        [0.57, 0.11], [0.57, 0.28], [0.57, 0.45], [0.57, 0.62], [0.57, 0.79]
+      ],
+      "window": [[-0.002, -0.002], [0.002, 0.002]],
+      "step_m": 0.0005,
+      "value": -0.011,
+      "tol": 0.002,
+      "min_share": 0.95
+    },
+    {
+      "id": "dents in plate 1",
+      "type": "relief",
+      "parts": ["plate"],
+      "side": "-y",
+      "window": [[-0.596, 0.054], [-0.006, 0.846]],
+      "step_m": 0.004,
+      "square_m": 0.2,
+      "depth_m": 0.004,
+      "share": [0.002, 0.15],
+      "spots": 2,
+      "spot_m": 0.02
+    },
+    {
+      "id": "dents in plate 2",
+      "type": "relief",
+      "parts": ["plate"],
+      "side": "-y",
+      "window": [[0.006, 0.054], [0.596, 0.846]],
+      "step_m": 0.004,
+      "square_m": 0.2,
+      "depth_m": 0.004,
+      "share": [0.002, 0.15],
+      "spots": 2,
+      "spot_m": 0.02
+    },
+    {"id": "no intersection", "type": "no_intersection", "tol": 0.0015},
+    {"id": "silhouette front", "type": "silhouette", "view": "front", "min_iou": 0.97},
+    {"id": "silhouette right", "type": "silhouette", "view": "right", "min_iou": 0.85},
+    {"id": "silhouette hero", "type": "silhouette", "view": "hero", "min_iou": 0.97}
+  ],
+  "reference": {
+    "parts": [
+      {
+        "part": "base",
+        "bounds": [[-0.65, -0.1, 0], [0.65, 0.1, 0.05]],
+        "cell_m": 0.01,
+        "ops": [
+          {
+            "op": "add",
+            "shape": "box",
+            "min": [-0.65, -0.1, 0],
+            "max": [0.65, 0.1, 0.05]
+          }
+        ]
+      },
+      {
+        "part": "plate",
+        "cell_m": 0.004,
+        "each": [
+          {
+            "bounds": [[-0.6, -0.005, 0.05], [-0.002, 0.018, 0.85]],
+            "ops": [
+              {
+                "op": "dent",
+                "center_xz": [-0.33, 0.6],
+                "radius": 0.095,
+                "depth": 0.012
+              },
+              {
+                "op": "dent",
+                "center_xz": [-0.22, 0.27],
+                "radius": 0.09,
+                "depth": 0.01
+              },
+              {
+                "op": "add",
+                "shape": "box",
+                "min": [-0.6, -0.005, 0.05],
+                "max": [-0.002, 0.005, 0.85]
+              }
+            ]
+          },
+          {
+            "bounds": [[0.002, -0.005, 0.05], [0.6, 0.018, 0.85]],
+            "ops": [
+              {
+                "op": "dent",
+                "center_xz": [0.27, 0.34],
+                "radius": 0.105,
+                "depth": 0.012
+              },
+              {
+                "op": "dent",
+                "center_xz": [0.38, 0.66],
+                "radius": 0.09,
+                "depth": 0.01
+              },
+              {
+                "op": "add",
+                "shape": "box",
+                "min": [0.002, -0.005, 0.05],
+                "max": [0.6, 0.005, 0.85]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "part": "strap",
+        "bounds": [[-0.05, -0.013, 0.05], [0.05, -0.005, 0.85]],
+        "cell_m": 0.0025,
+        "ops": [
+          {
+            "op": "add",
+            "shape": "box",
+            "min": [-0.05, -0.013, 0.05],
+            "max": [0.05, -0.005, 0.85]
+          }
+        ]
+      },
+      {
+        "part": "rivet",
+        "bounds": [[-0.01, -0.019, -0.01], [0.01, -0.013, 0.01]],
+        "cell_m": 0.0015,
+        "at": [
+          [-0.03, 0, 0.11], [-0.03, 0, 0.2071], [-0.03, 0, 0.3043],
+          [-0.03, 0, 0.4014], [-0.03, 0, 0.4986], [-0.03, 0, 0.5957],
+          [-0.03, 0, 0.6929], [-0.03, 0, 0.79], [0.03, 0, 0.11],
+          [0.03, 0, 0.2071], [0.03, 0, 0.3043], [0.03, 0, 0.4014],
+          [0.03, 0, 0.4986], [0.03, 0, 0.5957], [0.03, 0, 0.6929],
+          [0.03, 0, 0.79], [-0.57, 0.008, 0.11],
+          [-0.57, 0.008, 0.28], [-0.57, 0.008, 0.45],
+          [-0.57, 0.008, 0.62], [-0.57, 0.008, 0.79],
+          [0.57, 0.008, 0.11], [0.57, 0.008, 0.28],
+          [0.57, 0.008, 0.45], [0.57, 0.008, 0.62],
+          [0.57, 0.008, 0.79]
+        ],
+        "ops": [
+          {
+            "op": "add",
+            "shape": "ellipsoid",
+            "center": [0, -0.013, 0],
+            "radii": [0.01, 0.006, 0.01]
+          },
+          {
+            "op": "keep",
+            "shape": "half_space",
+            "normal": [0, 1, 0],
+            "offset": -0.013
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -116,6 +116,19 @@ class ProvenanceTest(unittest.TestCase):
         self.write("moved.py", "import " + "bpy")
         self.cli("prohibited source")
 
+    def test_blender_api_only_in_the_two_scripts_of_the_benchmark(self):
+        code = "import " + "bpy\n" + "bpy" + ".data\n"
+        for name in GATE.BLENDER_SCRIPTS:
+            with self.subTest(name):
+                GATE.check_markers(name, code)
+                for text in (code + "# see blender" + "/source/tool.c\n",
+                             code + "# SPDX-License-Identifier: GP" + "L-2.0-or-later\n"):
+                    with self.assertRaises(ValueError):
+                        GATE.check_markers(name, text)
+        for name in ("benchmarks/modeling/arms/other.py", "scripts/blender_evidence.py", "src/lib.rs"):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "prohibited source"):
+                GATE.check_markers(name, code)
+
     def test_prohibited_license_in_register_cannot_regenerate(self):
         original = self.notices.read_bytes()
         self.sources["SYM"]["selected"] = "GPL" + "-3.0-only"

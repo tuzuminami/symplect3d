@@ -58,6 +58,11 @@ DEDICATION = re.compile(
 EXTERNAL_ASSET_DOCS = {"README.md", "README.ja.md", "README.zh-CN.md",
                        "docs/guide.md", "docs/guide.ja.md", "docs/guide.zh-CN.md"}
 FORBIDDEN = re.compile(r"\b(?:blender|engine/third_party)/|\b(?:import|from)\s+bpy\b|\bbpy\.", re.I)
+# The modeling benchmark drives Blender as a separate program. Only these two files run inside
+# it, and all of their code was written for this project. Every other mark stays prohibited.
+BLENDER_SCRIPTS = {"benchmarks/modeling/arms/blender_evidence.py",
+                   "benchmarks/modeling/arms/blender_speed_scene.py"}
+BLENDER_API = re.compile(r"\b(?:import|from)\s+bpy\b|\bbpy\.")
 
 # Dependency licenses in order of preference. Anything else needs review.
 APPROVED = ("MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "Zlib", "ISC", "Unicode-3.0")
@@ -103,6 +108,8 @@ def check_markers(name, text):
     if name == "scripts/test_release_check.py":
         text = re.sub(r'/home[/]somebody(?=/x |")', "", text)
     normalized = re.sub(r"[\\/]+", "/", text)
+    if name in BLENDER_SCRIPTS:
+        normalized = BLENDER_API.sub("", normalized)
     require(not LOCAL_PATH.search(normalized), f"{name}: local home path")
     require(not FORBIDDEN.search(normalized), f"{name}: prohibited source")
     require(name in EXTERNAL_ASSET_DOCS or not DEDICATION.search(text),
