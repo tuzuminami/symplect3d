@@ -46,6 +46,7 @@ TOOLS = {
     "preview": "Run the scene file. Returns its log, the scripted conditions and one picture with "
                "every fixed camera.",
     "submit": "Hand in the scene file. Ends the work if every scripted condition holds."}
+LAST_WORDS_S = 600  # For an agent whose scene was accepted. More would be an endless run.
 TOKENS = {"input": "input_tokens", "cache_creation": "cache_creation_input_tokens",
           "cache_read": "cache_read_input_tokens", "output": "output_tokens"}
 
@@ -125,15 +126,16 @@ class Campaign:
         self.events = self._read()
 
     def _read(self):
-        before, events = "", []
+        before, events, self.heads = "", [], []
         data = self.ledger.read_bytes()
         if not data.endswith(b"\n"):
-            raise LedgerError("the last line of the ledger is incomplete")
+            raise LedgerError("the last line of the ledger is incomplete. The command `run` repairs it")
         for number, line in enumerate(data.splitlines(), 1):
             event = json.loads(line)
             if event.get("previous") != before:
                 raise LedgerError(f"ledger line {number} does not follow the line before")
             before = sha256(line)
+            self.heads.append(before)
             events.append(event)
         self.head = before
         if not events or events[0].get("event") != "planned" or (
@@ -152,6 +154,7 @@ class Campaign:
             stream.flush()
             os.fsync(stream.fileno())
         self.head = sha256(line)
+        self.heads.append(self.head)
         self.events.append(json.loads(line))
 
     @classmethod
@@ -212,6 +215,8 @@ class Campaign:
                 path = folder / "record.json"
                 if not path.is_file() or file_hash(path) != finish["record_sha256"]:
                     raise LedgerError(f"{slot}: the record of attempt {number} is missing or changed")
+                if geometry.load_json(path)["artifacts"] != artifacts(folder):
+                    raise LedgerError(f"{slot}: files of attempt {number} are missing, changed or new")
         stray = {p for p in (self.folder / "runs").glob("*/*") if p.is_dir()} - known
         if stray:
             raise LedgerError(f"attempts without a line in the ledger: "
@@ -224,17 +229,36 @@ class Campaign:
             return None
         return geometry.load_json(self.directory(slot, finished[-1]["attempt"]) / "record.json")
 
+    @classmethod
     @contextlib.contextmanager
-    def lock(self):
-        """Only one process runs or writes a campaign, so runs never share the computer."""
+    def locked(cls, folder):
+        """Only one process runs or writes a campaign, so runs never share the computer.
+
+        A power cut can leave half a line at the end of the ledger. It is cut off here, and a
+        new line says so.
+        """
         import fcntl
-        with (self.folder / "lock").open("w") as stream:
+        folder = Path(folder)
+        with (folder / "lock").open("w") as stream:
             try:
                 fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise LedgerError("another process is running this campaign") from None
-            self.events = self._read()
-            yield
+            data = (folder / "ledger.jsonl").read_bytes()
+            whole = data[:data.rfind(b"\n") + 1]
+            torn = data[len(whole):]
+            if torn:
+                write_atomic(folder / "ledger.jsonl", whole.decode())
+            campaign = cls(folder)
+            if torn:
+                campaign.append("repaired", removed_bytes=len(torn), removed_sha256=sha256(torn))
+            yield campaign
+
+
+def artifacts(folder):
+    """Hash of every file of an attempt but its record, which holds these hashes."""
+    return {path.relative_to(folder).as_posix(): file_hash(path) for path in sorted(folder.rglob("*"))
+            if path.is_file() and path != folder / "record.json"}
 
 
 # --- Records -------------------------------------------------------------------------
@@ -369,6 +393,7 @@ class Session:
         self.ended_by = None    # Stop that closed the session
         self.submission = None  # Evidence folder, hashes and checks of the accepted scene
         self.final_render = 0.0
+        self.overran = False    # The agent did not stop after its scene was accepted
 
     def begin(self):
         self.watch.switch(True)
@@ -511,28 +536,30 @@ class ToolServer(threading.Thread):
 
     def __init__(self, session, path):
         super().__init__(daemon=True)
-        self.session, self.error = session, None
+        self.session = session
         self.socket = socket.socket(socket.AF_UNIX)
         self.socket.bind(str(path))
         self.socket.listen(1)
 
     def run(self):
-        try:
+        # Only errors of the socket itself mean nothing: the agent or the harness closed it.
+        with contextlib.suppress(OSError):
             while True:
                 connection, _ = self.socket.accept()
-                with connection, connection.makefile("rwb") as stream:
+                with contextlib.suppress(OSError), connection, connection.makefile("rwb") as stream:
                     for line in stream:
-                        reply = self.answer(json.loads(line))
+                        reply = self.contained(line)
                         if reply is not None:
                             stream.write(json.dumps(reply).encode() + b"\n")
                             stream.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        except OSError:
-            pass  # The socket was closed.
-        except Exception as error:  # Reported by the harness, which then ends the attempt.
-            self.error = error
+
+    def contained(self, line):
+        """Answer a message. A fault of the harness, such as a full disk, ends the attempt."""
+        try:
+            return self.answer(json.loads(line))
+        except Exception as error:
             self.session.end("harness_error", f"{type(error).__name__}: {error}")
+            return None
 
     def answer(self, message):
         if "id" not in message:
@@ -673,11 +700,12 @@ def run_agent(command, env, work, content, session, usage, transcript, terms, li
                         session.end("token_limit", "the token limit was reached")
                     if session.ended_by:
                         asked = time.monotonic()
-                        # An accepted agent may still say a last sentence.
-                        grace = 60 if session.submission else 0
+                        # An accepted agent still says a last sentence.
+                        grace = LAST_WORDS_S if session.submission else 0
                 elif time.monotonic() - asked > grace + 20:
                     child.stop()
                 elif time.monotonic() - asked > grace:
+                    session.overran = session.submission is not None
                     child.stop(signal.SIGINT)
                 time.sleep(0.25 if asked is None else 1)
         try:
@@ -714,6 +742,23 @@ def without_pictures(value):
     return [without_pictures(v) for v in value] if isinstance(value, list) else value
 
 
+OUTSIDE = re.compile(r"overloaded|rate.?limit|usage limit|hit your .*limit|credit balance|connection|"
+                     r"timed? ?out|log ?in\b|authenticat|internal server error|api error:? 5\d\d", re.I)
+
+
+def failure(result, code):
+    """Status and detail for an agent program that failed.
+
+    A fault of the service or of the program says nothing about the work, so the run is repeated.
+    Any other error, such as a context that grew too long, is a result of the work.
+    """
+    result = result or {}
+    text = str(result.get("result") or result.get("subtype") or f"exit code {code}")
+    status = result.get("api_error_status")
+    outside = not result or OUTSIDE.search(text) or (status and status not in (400, 413))
+    return "api_error" if outside else "agent_error", f"the agent program failed: {text[:300]}"
+
+
 def verdict(session, usage, code, rules, seen):
     """Status of an attempt, from what ended it. Returns status and detail."""
     models = set((usage.result or {}).get("modelUsage", {}))
@@ -728,13 +773,15 @@ def verdict(session, usage, code, rules, seen):
             return "token_limit", "the final count is above the token limit"
         if status == "submitted" and session.active() > session.task["limits"]["active_s"]:
             return "time_limit", "the submission came after the time limit"
+        if status == "submitted" and session.overran:
+            return "overran", f"the agent went on for {LAST_WORDS_S} s after its scene was accepted"
         if status == "submitted" and not complete:
-            return "api_error", "the scene was accepted, but the final token count is missing"
+            status, detail = failure(usage.result, code)
+            return status, f"the scene was accepted, but the final token count is missing: {detail}"
         return status, detail
     result = usage.result
     if result is None or result.get("is_error"):
-        text = str((result or {}).get("result") or (result or {}).get("subtype") or f"exit code {code}")
-        return "api_error", f"the agent program failed: {text[:300]}"
+        return failure(result, code)
     return "gave_up", "the agent stopped without an accepted submission"
 
 
@@ -840,13 +887,13 @@ def output_of(*command):
 
 
 def campaign_files(tasks, arms):
-    files = {"rules.json": (DATA / "rules.json").read_bytes()}
+    files = {name: (DATA / name).read_bytes() for name in ("rules.json", "hidden.json")}
     for path in tasks:
         files[f"tasks/{geometry.load_task(path)['id']}.json"] = Path(path).read_bytes()
     for path in [*sorted((DATA / "prompts").glob("*.md")), *(DATA / f"arms/{arm}.md" for arm in arms)]:
         if path.is_file():
             files[path.name] = path.read_bytes()
-    for name in ("model_bench.py", "model_engine.py", "model_geometry.py"):
+    for name in ("model_bench.py", "model_engine.py", "model_geometry.py", "model_judge.py"):
         files[name] = (ROOT / "scripts" / name).read_bytes()
     files["blender_evidence.py"] = engines.ADAPTER.read_bytes()
     return files
@@ -904,7 +951,7 @@ def command_plan(args, error):
 
 def check_code(campaign):
     """The code and prompts in use are the ones that the plan copied."""
-    folders = {"rules.json": DATA, "blender_evidence.py": DATA / "arms", "blender.md": DATA / "arms",
+    folders = {"rules.json": DATA, "hidden.json": DATA, "blender_evidence.py": DATA / "arms", "blender.md": DATA / "arms",
                "symplect3d.md": DATA / "arms", "system.md": DATA / "prompts", "task.md": DATA / "prompts"}
     for name, digest in campaign.plan["files"].items():
         if not name.startswith("tasks/") and file_hash(folders.get(name, ROOT / "scripts") / name) != digest:
@@ -912,13 +959,19 @@ def check_code(campaign):
 
 
 def close_unfinished(campaign, terms):
-    """An attempt that has no end was cut off. It stays in the ledger as interrupted."""
+    """An attempt that has no end was cut off. It stays in the ledger as interrupted.
+
+    If only the last line is missing, the record is already complete, and its result counts.
+    """
     for slot in campaign.plan["slots"]:
         for attempt in campaign.attempts(slot["slot"]):
             if "finish" in attempt:
                 continue
             folder = campaign.directory(slot["slot"], attempt["attempt"])
             folder.mkdir(parents=True, exist_ok=True)
+            if (folder / "record.json").is_file():
+                log_finish(campaign, slot, attempt["attempt"], folder)
+                continue
             record = base_record(campaign, slot, attempt["attempt"], attempt["retry_reason"])
             record["started"] = attempt["time"]
             record["metrics"] = empty_metrics("the harness was cut off")
@@ -927,14 +980,41 @@ def close_unfinished(campaign, terms):
 
 
 def finish(campaign, slot, number, folder, record):
-    write_json(folder / "record.json", record)
+    write_json(folder / "record.json", {**record, "artifacts": artifacts(folder)})
+    log_finish(campaign, slot, number, folder)
+
+
+def log_finish(campaign, slot, number, folder):
+    record = geometry.load_json(folder / "record.json")
+    if (record["slot"], record["attempt"]) != (slot["slot"], number):
+        raise LedgerError(f"{slot['slot']}: the record of attempt {number} belongs to another one")
     campaign.append("finished", slot=slot["slot"], attempt=number, status=record["status"],
                     detail=record["detail"], record_sha256=file_hash(folder / "record.json"))
 
 
+def agent_fault(program):
+    """Why the agent program cannot work, or None. Asked before an attempt starts, so that a
+    missing program or login does not use up the repeats."""
+    if not program or not shutil.which(program):
+        return "the agent program was not found. Name it with --agent"
+    with tempfile.TemporaryDirectory() as folder:
+        env, account = agent_environment(Path(folder))
+        try:
+            if subprocess.run([program, "--version"], env=env, capture_output=True, timeout=60).returncode:
+                return "the agent program does not start"
+            if account == "token":
+                return None
+            # The answer names the account, so nothing of it is shown.
+            answer = subprocess.run([program, "auth", "status"], env=env, capture_output=True, timeout=60)
+            signed_in = answer.returncode == 0 and json.loads(answer.stdout).get("loggedIn") is True
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            return f"the agent program does not answer: {type(error).__name__}"
+    return None if signed_in else "the agent program is not signed in"
+
+
 def command_run(args, error, attempt=attempt_run):
-    campaign, terms = Campaign(args.folder), private_terms()
-    with campaign.lock():
+    terms = private_terms()
+    with Campaign.locked(args.folder) as campaign:
         campaign.verify()
         check_code(campaign)
         close_unfinished(campaign, terms)
@@ -953,6 +1033,9 @@ def command_run(args, error, attempt=attempt_run):
             if missing:
                 write_unavailable(campaign, slot, missing, terms)
                 continue
+            fault = agent_fault(args.agent)
+            if fault:
+                raise engines.Unavailable(f"{fault}. No attempt was started")
             folder = campaign.directory(slot["slot"], number)
             campaign.append("started", slot=slot["slot"], attempt=number, retry_reason=reason)
             folder.mkdir(parents=True)
@@ -1199,7 +1282,8 @@ def main(argv=None):
         return relay(argv[1])
     parser, args = parse_arguments(argv)
     try:
-        if args.command == "run" and args.engine_mode and Campaign(args.folder).plan["purpose"] != "practice":
+        if args.command == "run" and args.engine_mode and geometry.load_json(
+                args.folder / "plan.json")["purpose"] != "practice":
             parser.error("the engine mode of benchmark tasks is in rules.json")
         return {"plan": command_plan, "run": command_run, "status": command_status, "replay": command_replay,
                 "speed": command_speed}[args.command](args, parser.error)

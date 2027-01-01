@@ -62,12 +62,16 @@ def stage_pictures(task, folder):
 
 
 def make_packet(campaign, folder, shuffle=None):
-    """Write the packet and, beside it, the key. Returns the hash of the key.
+    """Write the packet and, beside it, the key. Returns the hash of the key, which the ledger
+    holds as well.
 
     Every picture is encoded again, so it carries no metadata. Codes are random and differ
     between stages, so a guess at one stage does not help at the next one.
     """
     campaign.verify()
+    bench.check_code(campaign)
+    if campaign.plan["purpose"] == "benchmark" and (left := unfinished(campaign)):
+        raise Refused("the packet must hold every run. " + "; ".join(left))
     shuffle = shuffle or random.SystemRandom().shuffle
     folder, key_path = Path(folder), Path(f"{folder}-key.json")
     if folder.exists() or key_path.exists():
@@ -99,6 +103,7 @@ def make_packet(campaign, folder, shuffle=None):
         entry["images"] = names
     bench.write_json(key_path, key)
     digest = bench.file_hash(key_path)
+    campaign.append("packet", key_sha256=digest, entries=len(entries))
     tasks = {name: campaign.task(name) for name in {e["task"] for e in entries}}
     bench.write_atomic(folder / "index.html", page(entries, tasks, digest))
     return digest
@@ -150,12 +155,22 @@ document.querySelector('button').onclick = () => {{
 
 
 def open_ratings(campaign, ratings, key_path, low, high):
-    """Ratings by slot and stage. Refuses a changed key and missing or unknown entries."""
+    """Ratings by slot and stage. Refuses a changed key and missing or unknown entries.
+
+    A submission that the packet left out would look like a failed run, so it is refused too.
+    """
     if ratings.get("key_sha256") != bench.file_hash(key_path):
         raise Refused("the key is not the one that the packet was made with")
+    if packet_line(campaign, ratings["key_sha256"]) is None:
+        raise Refused("the ledger knows no packet with this key")
     key = geometry.load_json(key_path)
     if key["campaign"] != campaign.plan["campaign"] or set(ratings["ratings"]) != set(key["codes"]):
         raise Refused("the ratings do not cover exactly the entries of the packet")
+    submitted = [slot["slot"] for slot in campaign.plan["slots"]
+                 if (campaign.record(slot["slot"]) or {}).get("status") == "submitted"]
+    if sorted((e["slot"], e["stage"]) for e in key["codes"].values()) != sorted(
+            (slot, stage) for slot in submitted for stage in STAGES):
+        raise Refused("the packet does not hold every stage of every submission exactly once")
     opened = {}
     for code, entry in key["codes"].items():
         rating = ratings["ratings"][code]
@@ -237,25 +252,49 @@ def overall(tasks, hidden):
             "win": 2 * len(won) > len(tasks) and any(n in hidden for n in won) and not lower}
 
 
-def obstacles(campaign, problems):
-    """Why the campaign cannot be judged at all. An open slot is not a failure of an arm."""
-    if campaign.plan["purpose"] != "benchmark":
-        return ["practice tasks are never judged"]
+def unfinished(campaign):
+    """Runs without a result. An open slot is not a failure of an arm."""
     states = {slot["slot"]: campaign.state(slot["slot"]) for slot in campaign.plan["slots"]}
-    return problems + [f"{slot}: {state}, so it has no result" for slot, state in states.items()
-                       if state in ("open", "retry")]
+    return [f"{slot}: {state}, so it has no result" for slot, state in states.items()
+            if state in ("open", "retry")]
 
 
-def judge(campaign, ratings, key_path):
+def packet_line(campaign, key_hash):
+    """Place in the ledger of the packet with that key, or None."""
+    return next((n for n, e in enumerate(campaign.events)
+                 if e["event"] == "packet" and e["key_sha256"] == key_hash), None)
+
+
+def unpublished(campaign, published, key_hash):
+    """What the published heads leave open. Who keeps the files could rewrite the whole ledger,
+    and only a head that others have seen shows it."""
+    unknown = [head for head in published if head not in campaign.heads]
+    if unknown:
+        raise Refused(f"the ledger was rewritten. It lacks the published head {unknown[0]}")
+    missing, line = [], packet_line(campaign, key_hash)
+    if campaign.heads[0] not in published:
+        missing.append("the ledger head of the plan was not published")
+    if line is not None and not set(published) & set(campaign.heads[line:]):
+        missing.append("no ledger head was published after the packet was made")
+    return missing
+
+
+def judge(campaign, ratings, key_path, published):
     campaign.verify()
+    bench.check_code(campaign)
     tasks = {slot["task"] for slot in campaign.plan["slots"]}
     problems, hidden = bench.plan_problems(
         {name: campaign.plan["files"][f"tasks/{name}.json"] for name in tasks}, campaign.rules)
     report = {"schema_version": 1, "campaign": campaign.plan["campaign"], "ledger_head": campaign.head,
+              "published_heads": published,
+              "packets": sum(e["event"] == "packet" for e in campaign.events),
+              "ledger_repairs": sum(e["event"] == "repaired" for e in campaign.events),
               "attempts": [{"slot": s["slot"], "attempts": [
                   {"status": a.get("finish", {}).get("status", "running"), "retry_reason": a["retry_reason"]}
                   for a in campaign.attempts(s["slot"])]} for s in campaign.plan["slots"]]}
-    problems = obstacles(campaign, problems)
+    problems += unfinished(campaign) + unpublished(campaign, published, ratings.get("key_sha256"))
+    if campaign.plan["purpose"] != "benchmark":
+        problems = ["practice tasks are never judged"]
     if problems:
         return {**report, "verdict": "not_judged", "reasons": problems}
     scale = campaign.rules["rating"]
@@ -289,16 +328,22 @@ def main(argv=None):
     judged.add_argument("campaign", type=Path)
     judged.add_argument("--ratings", type=Path, required=True)
     judged.add_argument("--key", type=Path, required=True)
+    judged.add_argument("--published", nargs="+", required=True, metavar="HEAD",
+                        help="every ledger head that was published, from the plan to the packet")
     judged.add_argument("--json", type=Path, required=True)
     commands.add_parser("seal").add_argument("task", type=Path)
     commands.add_parser("verify").add_argument("tasks", type=Path, nargs="+")
     args = parser.parse_args(argv)
     try:
         if args.command == "packet":
-            print(f"key sha256 {make_packet(bench.Campaign(args.campaign), args.folder)}")
+            with bench.Campaign.locked(args.campaign) as campaign:
+                print(f"key sha256 {make_packet(campaign, args.folder)}")
+                print(f"ledger head {campaign.head}")
+            print("Publish the ledger head before the rating starts.")
             print("Give the rater the folder only. Keep the key file apart until the ratings are in.")
         elif args.command == "judge":
-            report = judge(bench.Campaign(args.campaign), geometry.load_json(args.ratings), args.key)
+            report = judge(bench.Campaign(args.campaign), geometry.load_json(args.ratings), args.key,
+                           args.published)
             bench.write_json(args.json, finite(report))
             print(report["verdict"], *report.get("reasons", []), sep="\n")
             return 1 if report["verdict"] == "not_judged" else 0

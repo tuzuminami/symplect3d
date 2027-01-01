@@ -82,8 +82,9 @@ for line in sys.stdin:
 
 # Speaks like the agent program: starts the tool server of its command line and uses it.
 AGENT = """#!{python}
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 if sys.argv[1:] == ["--version"]: print("0.0 fake agent"); sys.exit()
+if sys.argv[1:] == ["auth", "status"]: print(json.dumps({{"loggedIn": {signed_in!r}}})); sys.exit()
 option = lambda name: sys.argv[sys.argv.index(name) + 1]
 prompt = json.loads(sys.stdin.readline())
 server = json.loads(option("--mcp-config"))["mcpServers"]["bench"]
@@ -104,6 +105,7 @@ for scene, tool in {steps!r}:
     say(type="user", message={{"content": [
         {{"type": "image", "source": {{"type": "base64", "data": part["data"]}}}} if part["type"] == "image" else part
         for part in answer]}})
+if {fail!r} == "HANG": time.sleep(60)
 if {fail!r}: say(type="result", subtype="error", is_error=True, result={fail!r}); sys.exit(1)
 say(type="result", subtype="success", is_error=False, duration_api_ms=1500, modelUsage={{{model!r}: {{
     "inputTokens": 10, "cacheCreationInputTokens": 200, "cacheReadInputTokens": 3000, "outputTokens": 40}}}})
@@ -207,6 +209,15 @@ class CheckTest(unittest.TestCase):
         opened = geometry.Mesh(a.vertices, a.faces[2:])
         self.assertFalse(self.check(spec, {"a": opened, "b": box([0.5, 0, 0], [2, 1, 1])}), "not a solid")
 
+    def test_rounded_seams_are_closed(self):
+        cube = box([0, 0, 0], [1, 1, 1])
+        corners = cube.vertices[cube.faces].reshape(-1, 3)
+        faces = np.arange(len(corners)).reshape(-1, 3)
+        noise = np.random.default_rng(1).uniform(-1, 1, corners.shape)
+        self.assertEqual(geometry.Mesh(corners + 4e-7 * noise, faces).open_edges(), 0)
+        self.assertGreater(geometry.Mesh(corners + 2e-5 * noise, faces).open_edges(), 0)
+        self.assertGreater(geometry.Mesh(corners + 4e-7 * noise, faces[1:]).open_edges(), 0)
+
     def test_cutout(self):
         spec = {"type": "solid", "parts": ["a"], "min": [0.4, 0, 0], "max": [0.6, 1, 1], "fill": [0, 0.05]}
         halves = {"a_1": box([0, 0, 0], [0.4, 1, 1]), "a_2": box([0.6, 0, 0], [1, 1, 1])}
@@ -218,8 +229,32 @@ class CheckTest(unittest.TestCase):
                   "a_3": box([0.55, 0, 0], [1, 1, 1])}
         flat = {"a": box([0, 0, 0], [1, 1, 1])}
         window = {"parts": ["a"], "side": "+z", "window": [[0.05, 0.05], [0.95, 0.95]], "step_m": 0.02}
-        self.both({"type": "level", "value": 1, "tol": 0.01, "min_share": 0.95, **window}, flat, groove)
-        self.both({"type": "relief", "square_m": 0.3, "depth_m": 0.05, "share": [0.05, 0.3], **window}, groove, flat)
+        level = {"type": "level", "value": 1, "tol": 0.01, "min_share": 0.95, **window}
+        self.both(level, flat, groove)
+        relief = {"type": "relief", "square_m": 0.3, "depth_m": 0.05, "share": [0.05, 0.3], **window}
+        self.both(relief, groove, flat)
+        # A window at each of two places. The groove is at only one of them.
+        places = {**level, "window": [[-0.02, -0.02], [0.02, 0.02]], "step_m": 0.01}
+        self.both({**places, "at": [[0.2, 0.5], [0.5, 0.5]]}, flat, groove)
+        self.assertTrue(self.check({**places, "at": [[0.2, 0.5], [0.8, 0.5]]}, groove))
+
+    def test_separate_dents(self):
+        def pits(*centres):
+            # Blocks side by side, lower where a pit is.
+            edges = sorted({0, 1, *(e for c in centres for e in (c - 0.05, c + 0.05))})
+            return {f"a_{n}": box([low, 0, 0], [high, 1, 0.9 if any(abs((low + high) / 2 - c) < 0.05
+                                                                    for c in centres) else 1])
+                    for n, (low, high) in enumerate(zip(edges, edges[1:]))}
+        task = {"parts": [{"part": "a", "count": [0, 9]}], "views": [VIEW], "checks": [
+            {"id": "dents", "type": "relief", "parts": ["a"], "side": "+z", "step_m": 0.02, "square_m": 0.3,
+             "window": [[0, 0], [1, 1]], "depth_m": 0.05, "share": [0.01, 0.5], "spots": 2, "spot_m": 0.06}]}
+
+        def failed(objects):
+            return [r["check"] for r in geometry.check_geometry(task, objects, {}) if r["status"] != "pass"]
+        self.assertEqual(failed(pits(0.3, 0.7)), [])
+        self.assertEqual(failed(pits(0.3)), ["dents, separate"])
+        task["checks"][0]["spot_m"] = 0.5
+        self.assertEqual(failed(pits(0.3, 0.7)), ["dents, separate"], "specks do not count")
 
     def test_silhouette(self):
         cube = {"a": box([-.5, -.5, 0], [.5, .5, 1])}
@@ -236,6 +271,9 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(failed({"a": cube, "detail_x": cube}), [])
         self.assertEqual(failed({"a_1": cube, "a_2": cube}), ["count a"])
         self.assertEqual(failed({"a": cube, "extra": cube}), ["known names"])
+        opened = geometry.Mesh(cube.vertices, cube.faces[1:])
+        self.assertEqual(failed({"a": opened}), ["closed objects"])
+        self.assertEqual(failed({"a": cube, "detail_x": opened}), ["closed objects"])
 
 
 VIEW = {"name": "front", "projection": "orthographic", "position": [0, -5, .5], "target": [0, 0, .5],
@@ -250,6 +288,34 @@ def own_checks(path):
 
 
 class TaskTest(unittest.TestCase):
+    def test_every_rivet_and_recess_is_checked(self):
+        """Faults at places that a look at the first rivet or recess would miss."""
+        def parts(name, part):
+            task = geometry.load_task(TASKS / f"{name}.json")
+            task["reference"]["parts"] = [p for p in task["reference"]["parts"] if p["part"] == part]
+            task["checks"] = [c for c in task["checks"] if c["type"] == "level" and "at" in c]
+
+            def failed(objects):
+                return [r["check"] for r in geometry.check_geometry(task, objects, {})
+                        if r["check"] in {c["id"] for c in task["checks"]} and r["status"] != "pass"]
+            return geometry.reference(task), failed
+        rivets, failed = parts("riveted_plate", "rivet")
+        self.assertEqual(failed(rivets), [])
+
+        def without(x, z):
+            def there(mesh):
+                low, high = mesh.bounds()
+                return low[0] < x < high[0] and low[2] < z < high[2]
+            left = {name: mesh for name, mesh in rivets.items() if not there(mesh)}
+            self.assertEqual(len(left), len(rivets) - 1)
+            return left
+        self.assertEqual(failed(without(0.03, 0.79)), ["rivet heads on the strap"])
+        self.assertEqual(failed(without(0.57, 0.79)), ["rivet heads on the plates"])
+        body, failed = parts("sf_housing", "body")
+        self.assertEqual(failed(body), [])
+        plug = box([0.145, -0.15, 0.185], [0.175, -0.12, 0.215])
+        self.assertEqual(failed({**body, "body_plug": plug}), ["bolt recesses"])
+
     def test_every_reference_meets_its_own_conditions(self):
         paths = [*TASKS.glob("*.json"), bench.DATA / "speed/speed_blocks.json"]
         self.assertEqual(len(paths), 6)
@@ -292,6 +358,14 @@ class EvidenceTest(Folder):
             change(out)
         return task, geometry.load_evidence(out), size
 
+    def ground(self, top):
+        def change(out):
+            geometry.write_ply(out / "meshes/ground.ply", box([-1, -1, -0.1], [1, 1, top]))
+            data = json.loads((out / "manifest.json").read_text())
+            data["objects"].append({"name": "ground", "mesh": "meshes/ground.ply"})
+            (out / "manifest.json").write_text(json.dumps(data))
+        return change
+
     def failed(self, change=None, size=None):
         task, evidence, asked = self.evidence(change)
         return [r["check"] for r in geometry.check_images(task, evidence, size or asked, 0.98) if r["status"] != "pass"]
@@ -314,6 +388,9 @@ class EvidenceTest(Folder):
         self.assertEqual(self.failed(flat), ["image hero final"])
         self.assertEqual(self.failed(other_mask), ["image front mask"])
         self.assertEqual(len(self.failed(size=[64, 48])), 5)
+        self.assertEqual(self.failed(self.ground(0.004)), [])
+        with self.assertRaisesRegex(geometry.EvidenceError, "ground must stay below"):
+            self.evidence(self.ground(0.3))
         for edit in (lambda d: d.update(units="cm"), lambda d: d["objects"][0].update(mesh="../x.ply"),
                      lambda d: d["objects"].append(d["objects"][0])):
             with self.assertRaises(geometry.EvidenceError):
@@ -388,7 +465,7 @@ class SessionTest(Folder):
         self.assertIn("FAIL base width", self.use(session, WIDE, "submit")[0])
         self.assertIsNone(session.ended_by)
         text, picture = self.use(session, GOOD, "preview")
-        self.assertIn("16 of 16 scripted conditions hold", text)
+        self.assertIn("17 of 17 scripted conditions hold", text)
         self.assertEqual(picture[:4], b"\x89PNG")
         self.assertIn("Accepted", self.use(session, GOOD, "submit")[0])
         self.assertEqual(session.ended_by.status, "submitted")
@@ -438,7 +515,32 @@ class SessionTest(Folder):
         self.assertIsNone(session.submission)
 
 
+    def test_a_fault_of_the_harness_ends_the_attempt(self):
+        session = self.session()
+        server = bench.ToolServer(session, self.root / "tools.sock")
+        self.addCleanup(server.close)
+        line = json.dumps({"id": 1, "method": "tools/call", "params": {"name": "check"}})
+        with mock.patch.object(session, "call", side_effect=OSError(28, "No space left on device")):
+            self.assertIsNone(server.contained(line))
+        self.assertEqual(session.ended_by.status, "harness_error")
+        self.assertIn("No space left", session.ended_by.detail)
+
+
 class UsageTest(unittest.TestCase):
+    def test_only_faults_from_outside_may_be_repeated(self):
+        def status(**result):
+            return bench.failure(result, 1)[0]
+        retryable = geometry.load_json(bench.DATA / "rules.json")["retryable"]
+        self.assertEqual(bench.failure(None, 139)[0], "api_error")
+        for text in ("API Error: 529 Overloaded", "You've hit your session limit", "Connection error.",
+                     "Request timed out", "Please run /login", "API Error: 500"):
+            self.assertEqual(status(result=text), "api_error", text)
+        self.assertEqual(status(result="?", api_error_status=503), "api_error")
+        for more in ({"result": "Prompt is too long", "api_error_status": 400}, {"subtype": "error_during_execution"},
+                     {"result": "response exceeded the 32000 output token maximum"}):
+            self.assertEqual(status(**more), "agent_error", more)
+        self.assertFalse({"agent_error", "overran"} & set(retryable))
+
     def test_tokens(self):
         counts = {"inputTokens": 1, "cacheCreationInputTokens": 20, "cacheReadInputTokens": 300, "outputTokens": 4000}
         usage = bench.Usage()
@@ -452,6 +554,8 @@ class UsageTest(unittest.TestCase):
 
 
 class CampaignCase(Folder):
+    fault = None  # What the check of the agent program finds
+
     def plan(self, arms=("blender",), repeats=2, task=None):
         path = self.root / "block.json"
         path.write_text(json.dumps(task or block_task()))
@@ -473,11 +577,13 @@ class CampaignCase(Folder):
             result = next(results)
             if isinstance(result, BaseException):
                 raise result
+            (folder / "transcript.jsonl").write_text("said")
             record = bench.base_record(campaign, slot, number, reason)
             record["metrics"] = bench.empty_metrics("fake")
             return bench.finish_record(record, result, "fake", terms)
         command = functools.partial(bench.command_run, attempt=attempt)
-        with mock.patch.object(bench, "command_run", command):
+        with mock.patch.object(bench, "command_run", command), \
+                mock.patch.object(bench, "agent_fault", lambda program: self.fault):
             self.code = self.main("run", self.folder, "--blender", self.fake, *more)
         return seen
 
@@ -525,6 +631,37 @@ class CampaignTest(CampaignCase):
         self.assertEqual(record["status"], "interrupted")
         self.assertEqual(self.states(), ["done", "done"])
 
+    def test_a_power_cut_loses_no_result(self):
+        self.plan(repeats=3)
+        self.run_fake(["gave_up"], "--count", 1)
+        ledger = self.folder / "ledger.jsonl"
+        lines = ledger.read_bytes().splitlines(True)
+        # The record was written, but only half of the last line.
+        ledger.write_bytes(b"".join(lines[:-1]) + lines[-1][:40])
+        self.assertEqual(self.main("status", self.folder), 1)
+        self.assertIn("`run` repairs it", self.said.getvalue())
+        self.assertEqual(self.run_fake(["submitted"], "--count", 1), [("block-blender-2", 1, None)])
+        self.assertEqual(self.states(), ["done", "done", "open"])
+        campaign = bench.Campaign(self.folder)
+        repaired = [e for e in campaign.events if e["event"] == "repaired"]
+        self.assertEqual([(e["removed_bytes"], e["removed_sha256"]) for e in repaired],
+                         [(40, bench.sha256(lines[-1][:40]))])
+        self.assertEqual(campaign.record("block-blender-1")["status"], "gave_up")
+
+    def test_a_missing_login_uses_up_no_attempt(self):
+        self.plan(repeats=1)
+        self.fault = "the agent program is not signed in"
+        self.assertEqual(self.run_fake([]), [])
+        self.assertEqual((self.code, self.states()), (1, ["open"]))
+        self.assertIn("not signed in", self.said.getvalue())
+        self.assertEqual(len(bench.Campaign(self.folder).events), 1)
+        for signed_in in (True, False):
+            agent = program(self.root / "agent", AGENT, steps=[], model="m", fail="", signed_in=signed_in)
+            with mock.patch.dict(os.environ):
+                os.environ.pop("ANTHROPIC_API_KEY", None), os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+                self.assertEqual(bench.agent_fault(str(agent)) is None, signed_in)
+        self.assertIn("not found", bench.agent_fault(str(self.root / "nothing")))
+
     def test_changes_are_found(self):
         def drop_line(folder):
             lines = (folder / "ledger.jsonl").read_bytes().splitlines(True)
@@ -543,6 +680,9 @@ class CampaignTest(CampaignCase):
 
         def stray(folder):
             (folder / "runs/block-blender-2/2").mkdir(parents=True)
+
+        def new_file(folder):
+            (folder / "runs/block-blender-2/1/extra.txt").write_text("x")
         self.plan(repeats=2)
         self.run_fake(["gave_up", "submitted"])
         kept = {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}
@@ -550,19 +690,21 @@ class CampaignTest(CampaignCase):
                 "dropped run": drop_line, "record": edit("runs/block-blender-1/1/record.json", "gave_up", "submitted"),
                 "ledger": edit("ledger.jsonl", "gave_up", "api_error"), "plan": edit("plan.json", '"repeats": 2', '"repeats": 1'),
                 "rules": edit("rules.json", "0.9", "0.99"), "task": edit("tasks/block.json", '"tol"', '"tol" '),
-                "missing record": remove_record, "attempt without a line": stray}.items():
+                "missing record": remove_record, "attempt without a line": stray, "new file": new_file,
+                "file of a run": edit("runs/block-blender-2/1/transcript.jsonl", "said", "sold")}.items():
             with self.subTest(name):
                 change(self.folder)
                 self.assertEqual(self.main("status", self.folder), 1)
                 for path, data in kept.items():
                     path.write_bytes(data)
+                (self.folder / "runs/block-blender-2/1/extra.txt").unlink(missing_ok=True)
                 if (extra := self.folder / "runs/block-blender-2/2").exists():
                     extra.rmdir()
                 self.assertEqual(self.main("status", self.folder), 0)
 
     def test_one_runner_at_a_time(self):
         self.plan()
-        with bench.Campaign(self.folder).lock():
+        with bench.Campaign.locked(self.folder):
             self.run_fake([])
         self.assertIn("another process", self.said.getvalue())
         self.assertEqual(self.code, 1)
@@ -593,7 +735,8 @@ class WholeRunTest(CampaignCase):
         task["limits"].update(limits)
         self.plan(repeats=1, task=task)
         rules = geometry.load_json(bench.DATA / "rules.json")
-        agent = program(self.root / "agent", AGENT, steps=steps, model=model or rules["model"], fail=fail)
+        agent = program(self.root / "agent", AGENT, steps=steps, model=model or rules["model"], fail=fail,
+                        signed_in=True)
         with mock.patch.object(engines, "Engine", functools.partial(engines.Engine, sandboxed=False)):
             self.assertEqual(self.main("run", self.folder, "--blender", self.fake, "--agent", agent), 0, self.said.getvalue())
         self.out = self.folder / "runs/block-blender-1/1"
@@ -634,8 +777,18 @@ class WholeRunTest(CampaignCase):
                 self.assertNotIn(chunk, data)
         key = json.loads((self.root / "packet-key.json").read_text())
         self.assertEqual(len(key["codes"]), 4)
+        self.assertEqual(bench.Campaign(self.folder).events[-1]["key_sha256"], digest)
         with self.assertRaises(judge.Refused):
             judge.make_packet(bench.Campaign(self.folder), packet)
+        # Neither a changed picture nor changed code gets into a packet.
+        with mock.patch.object(bench, "ROOT", self.root), self.assertRaises(OSError):
+            judge.make_packet(bench.Campaign(self.folder), self.root / "other")
+        picture = self.out / "submission/images/hero_final.png"
+        kept = picture.read_bytes()
+        picture.write_bytes((self.out / "submission/images/hero_lighting.png").read_bytes() + b"x")
+        with self.assertRaises(bench.LedgerError):
+            judge.make_packet(bench.Campaign(self.folder), self.root / "other")
+        picture.write_bytes(kept)
 
         with mock.patch.object(engines, "Engine", functools.partial(engines.Engine, sandboxed=False)):
             replay = ("replay", self.folder, "block-blender-1", "--blender", self.fake)
@@ -646,13 +799,15 @@ class WholeRunTest(CampaignCase):
     def test_ends_without_a_submission(self):
         cases = {
             "gave_up": ([(json.dumps(WIDE), "submit")], {}), "api_error": ([], {"fail": "overloaded"}),
+            "agent_error": ([], {"fail": "Prompt is too long"}),
+            "overran": ([(json.dumps(GOOD), "submit")], {"fail": "HANG"}),
             "wrong_model": ([(json.dumps(GOOD), "submit")], {"model": "other"}),
             "token_limit": ([(json.dumps(GOOD), "submit")], {"fresh_tokens": 249}),
             "time_limit": ([("SLEEP", "check")], {"active_s": 1})}
         for status, (steps, more) in cases.items():
             # The picture of the reference takes seconds and is tested in the run above.
             small = mock.patch.object(bench, "reference_sheet", lambda *a: np.zeros((8, 8, 3), np.uint8))
-            with self.subTest(status), small:
+            with self.subTest(status), small, mock.patch.object(bench, "LAST_WORDS_S", 1):
                 record = self.go(steps, **more)
                 self.assertEqual(record["status"], status, record["detail"])
                 self.folder.rename(self.root / f"done-{status}")
@@ -730,6 +885,7 @@ class JudgeTest(Folder):
         patch.start()
         self.addCleanup(patch.stop)
         self.rules = (SCRIPTS.parent / "benchmarks/modeling/rules.json").read_bytes()
+        (self.data / "rules.json").write_bytes(self.rules)
 
     def report(self, ours=None, theirs=None, by_task=None, rate=None, retried=(), skip=(), purpose="benchmark"):
         """`ours` and `theirs` are (time, fresh, revisions) or a status, for each repeat."""
@@ -770,7 +926,50 @@ class JudgeTest(Folder):
         path.write_text(json.dumps(key))
         self.ratings = {"schema_version": 1, "key_sha256": bench.file_hash(path), "ratings": ratings}
         self.campaign, self.key = campaign, path
-        return judge.judge(campaign, self.ratings, path)
+        campaign.append("packet", key_sha256=bench.file_hash(path), entries=len(ratings))
+        self.published = [campaign.heads[0], campaign.head]
+        return judge.judge(campaign, self.ratings, path, self.published)
+
+    def test_published_heads(self):
+        self.report()
+
+        def verdict(*heads):
+            report = judge.judge(self.campaign, self.ratings, self.key, list(heads))
+            return report["verdict"], report.get("reasons")
+        first, last = self.published
+        self.assertEqual(verdict(first, last)[0], "win")
+        self.assertEqual(verdict(last), ("not_judged", ["the ledger head of the plan was not published"]))
+        self.assertEqual(verdict(first, self.campaign.heads[-2]),
+                         ("not_judged", ["no ledger head was published after the packet was made"]))
+        with self.assertRaisesRegex(judge.Refused, "rewritten"):
+            verdict(first, last, "0" * 64)
+
+    def test_a_packet_cannot_leave_out_a_submission(self):
+        self.report()
+        key = json.loads(self.key.read_text())
+        for code in [c for c, e in key["codes"].items() if e["slot"] == "one-blender-1"]:
+            del key["codes"][code], self.ratings["ratings"][code]
+        self.key.write_text(json.dumps(key))
+        self.ratings["key_sha256"] = bench.file_hash(self.key)
+        with self.assertRaisesRegex(judge.Refused, "no packet with this key"):
+            judge.judge(self.campaign, self.ratings, self.key, self.published)
+        self.campaign.append("packet", key_sha256=self.ratings["key_sha256"], entries=0)
+        with self.assertRaisesRegex(judge.Refused, "every stage of every submission"):
+            judge.judge(self.campaign, self.ratings, self.key, [*self.published, self.campaign.head])
+
+    def test_no_packet_of_an_unfinished_benchmark(self):
+        self.report(skip={"one-symplect3d-2"})
+        with self.assertRaisesRegex(judge.Refused, "one-symplect3d-2: open"):
+            judge.make_packet(self.campaign, self.root / "packet")
+
+    def test_rules_cannot_change_before_the_judgement(self):
+        self.report()
+        (self.data / "rules.json").write_bytes(self.rules + b" ")
+        for action in (lambda: judge.make_packet(self.campaign, self.root / "packet"),
+                       lambda: judge.judge(self.campaign, self.ratings, self.key, self.published)):
+            with self.assertRaisesRegex(bench.LedgerError, "rules.json changed"):
+                action()
+        self.assertIn("model_judge.py", bench.campaign_files([], []))
 
     def test_win_and_the_reasons_against_it(self):
         report = self.report()
@@ -836,7 +1035,16 @@ class JudgeTest(Folder):
             ratings = copy.deepcopy(self.ratings)
             change(ratings)
             with self.assertRaises(judge.Refused):
-                judge.judge(self.campaign, ratings, self.key)
+                judge.judge(self.campaign, ratings, self.key, self.published)
+
+    def test_the_key_cannot_be_exchanged(self):
+        self.report()
+        key = json.loads(self.key.read_text())
+        ours, theirs = (key["codes"][f"one-{arm}-1-final"] for arm in engines.ARMS)
+        ours["slot"], theirs["slot"] = theirs["slot"], ours["slot"]
+        self.key.write_text(json.dumps(key))
+        with self.assertRaisesRegex(judge.Refused, "the key is not the one"):
+            judge.judge(self.campaign, self.ratings, self.key, self.published)
 
     def test_order_of_the_packet(self):
         self.report()

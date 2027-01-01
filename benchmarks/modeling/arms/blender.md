@@ -8,3 +8,7 @@ Add your own lights, world and materials. The harness adds the fixed cameras, ch
 render engine, image size and samples, and renders. Previews use EEVEE and final pictures
 use Cycles with denoising, so materials should work in both. What the script prints is
 returned to you. Blender's `name.001` is read as `name_001`.
+
+Meshes are taken with the render settings of the modifiers, not with those of the viewport.
+Objects that are hidden from the camera are refused, and handlers do not run during a render.
+Displacement in a material is drawn as bump, so put real relief into the mesh.

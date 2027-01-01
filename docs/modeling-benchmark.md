@@ -55,8 +55,10 @@ Both engines hand over the same evidence, and the checks see nothing else: one c
 - **Grounding and contact:** the lowest point of an object, and the top of what it stands on.
 - **Intersections:** how deep two objects enter each other. An object that is not a closed solid fails.
 - **Solids:** how much of a given box is filled, for cut-outs, chamfers and recesses.
-- **Relief:** how far a worn surface departs from its ideal shape, and on what share of it.
+- **Relief:** how far a worn surface departs from its ideal shape, and on what share of it. Where a task asks for several dents, each must be a separate one.
 - **Silhouette:** overlap (intersection over union) with the reference in every view.
+- **Closed objects:** every object is a closed solid without open edges, also the extra pieces named `detail_…`. Points within 1 µm count as the same point, because rounding can split a seam. The `detail_` pieces are left out of the intersection check, since they may be set into a part.
+- **Ground:** the scene's own `ground` must stay below z = 0.005, so nothing can hide in it.
 - **Names and counts:** every part exists as often as stated. Unknown names fail.
 - **Pictures:** every picture exists in the right size. The mask that the engine rendered must match the mesh that it handed over, with an overlap of at least 0.98, so an engine cannot show one shape and hand over another.
 
@@ -68,7 +70,7 @@ The silhouette and Clay pictures that the owner rates are drawn by the harness f
 - The agent has the tools Read, Write and Edit in an empty folder, and `check`, `preview` and `submit`. It cannot run commands. It gets the results of the scripted checks in both arms, so the Blender arm does not have to write its own.
 - Personal instructions, memories, skills, plugins, other tools and this repository are not loaded. Each run has its own folder and cannot read another one. A random first line keeps the prompt cache of one run from helping the next.
 - The engine runs without network, without the home folder and with an empty home of its own.
-- Blender gets its full Python API, modifiers and nodes. Its process stays open between requests, which is its faster way. Previews use EEVEE and final pictures use Cycles on the CPU with denoising.
+- Blender gets its full Python API, modifiers and nodes. The adapter hands over the shape as the final render sees it: with the render settings of the modifiers, and with curves and text as meshes. Objects that are hidden from the camera are refused, handlers do not run, and displacement in a material is drawn as bump, so the pictures and the checked meshes show the same shape. Its process stays open between requests, which is its faster way. Previews use EEVEE and final pictures use Cycles on the CPU with denoising.
 - The runs of both arms alternate, and the arm that starts changes from repeat to repeat.
 
 ## What is recorded
@@ -86,11 +88,13 @@ User name, host name, home path and mail addresses are removed from the records.
 
 ## Failures, repeats and resuming
 
-- `plan` fixes the order of all runs and copies rules, tasks and prompts. Later changes of the repository do not change a campaign. Publish the ledger head that `plan` prints, for example in the Issue, before the first run.
+- `plan` fixes the order of all runs and copies the rules, tasks, prompts and hidden commitments, and the code of the checks and of the judgement. Later changes of the repository do not change a campaign, and changed code is refused.
+- Publish the ledger head, for example in the Issue: after `plan`, before the first run, after each session of `run`, and after `packet`. `status` prints it again. A published head proves everything before it. What happened between two published heads rests on the word of whoever ran it.
 - A run that fails, times out or crashes ends alone. The next one starts with new processes and a new folder.
-- `ledger.jsonl` only grows. Each line holds the hash of the line before, and each finished attempt the hash of its record. A missing, changed or additional attempt is found and refused. With the published head this also covers a ledger that was rewritten as a whole.
-- A run that is done is never repeated. A run that was cut off is recorded as `interrupted` when work resumes.
-- Only faults from outside the work are repeated, at most twice: `api_error`, `harness_error`, `interrupted` and `wrong_model`. The reason is recorded. Time, token or revision limits and giving up are results, and they are not repeated.
+- `ledger.jsonl` only grows. Each line holds the hash of the line before, and each finished attempt the hash of its record, which holds the hashes of all its files. A missing, changed or additional attempt is found and refused. With the published heads this also covers a ledger that was rewritten as a whole.
+- A run that is done is never repeated. A run that was cut off is recorded as `interrupted` when work resumes. If its record was already complete, that record counts. A last ledger line that a crash cut in half is removed, and the repair is recorded.
+- Only faults from outside the work are repeated, at most twice: `api_error`, `harness_error`, `interrupted` and `wrong_model`. The reason is recorded. Everything else is a result and is not repeated: the limits of time, tokens and revisions, giving up, an agent program that ends with an error of its own (`agent_error`), and a run whose accepted submission turns out to be over a limit (`overran`).
+- Before each attempt, `run` checks that the agent program exists and is signed in. If not, it stops without starting the attempt.
 
 ## Judging rules
 
@@ -105,7 +109,7 @@ User name, host name, home path and mail addresses are removed from the records.
 5. symplect3d **wins a task** if it beats the baseline in time, tokens and revisions, and the median rating of its final pictures is not lower.
 6. It **wins the benchmark** if it wins more than half of all tasks, among them at least one hidden task, and its mean rating over all tasks is not lower at any of the four stages.
 7. The judgement is made twice, once as recorded and once with every repeated symplect3d run counted as failed. It is a win only if both are.
-8. Otherwise the verdict is `no_win`, and the report shows which metric of which task was lost. Practice tasks, open runs or a missing commitment give `not_judged`.
+8. Otherwise the verdict is `no_win`, and the report shows which metric of which task was lost. Practice tasks, open runs, a missing commitment or ledger heads that were not published give `not_judged`.
 
 Time of rendering alone is never a win.
 
@@ -114,10 +118,11 @@ Time of rendering alone is never a win.
 ```bash
 python3 scripts/model_judge.py packet out/modeling/CAMPAIGN out/modeling/packet
 python3 scripts/model_judge.py judge out/modeling/CAMPAIGN \
-  --ratings ratings.json --key out/modeling/packet-key.json --json out/modeling/report.json
+  --ratings ratings.json --key out/modeling/packet-key.json --json out/modeling/report.json \
+  --published HEAD_OF_THE_PLAN HEAD_AFTER_THE_PACKET
 ```
 
-The packet is a page with pictures. Codes are random and differ between the stages, the order is random, and the pictures carry no metadata. The stages come in order: silhouette, Clay, lighting, final. Each entry gets 1 to 5 points. Give the rater only the folder. The key stays apart, and its hash is on the page, so it cannot be exchanged later. The person who makes the packet should not be the one who rates. Lighting and final pictures come from two renderers, and a person who knows them may recognize the style. Ask the rater to write down such guesses in the comments.
+The packet is a page with pictures. It always holds every accepted submission of the campaign, and it can only be made when all runs are done. Making one is recorded in the ledger, and the report says how many were made. Codes are random and differ between the stages, the order is random, and the pictures carry no metadata. The stages come in order: silhouette, Clay, lighting, final. Each entry gets 1 to 5 points. Give the rater only the folder. The key stays apart, and its hash is on the page, so it cannot be exchanged later. The person who makes the packet should not be the one who rates. Lighting and final pictures come from two renderers, and a person who knows them may recognize the style. Ask the rater to write down such guesses in the comments.
 
 ## Hidden tasks
 
@@ -163,13 +168,14 @@ The answer in `DIR`:
 ```
 
 - **Objects:** names match `[a-z][a-z0-9_]{0,63}` and are unique. With `"meshes": false` the list is empty. `ground` is the ground plane and is not checked.
-- **Meshes:** binary little-endian PLY with `float` `x y z`, optional normals `nx ny nz`, and `property list uchar uint vertex_indices` (or `int`) with triangles only. World coordinates in metres, Z up, faces outwards, closed. The surface may depart from the true one by at most a quarter of the tolerance of the checked size. The smallest tolerance of the public tasks is 1 mm, which makes 0.25 mm.
+- **Meshes:** binary little-endian PLY with `float` `x y z`, optional normals `nx ny nz`, and `property list uchar uint vertex_indices` (or `int`) with triangles only. World coordinates in metres, Z up, faces outwards. Every object is closed, with no gap wider than 1 µm. The surface may depart from the true one by at most a quarter of the tolerance of the checked size. The smallest tolerance of the public tasks is 1 mm, which makes 0.25 mm.
 - **Images:** PNG, 8 bits per channel, exactly `size`.
   - `mask`: the objects black on white, without the ground and without soft edges
   - `draft`: a quick neutral view of the shape
   - `lighting`: the lights of the scene on a grey material
   - `final`: the materials and lights of the scene
-- **Ground:** if the scene has no `ground`, a plane at z = 0 is added to every stage except `mask`.
+- **Ground:** if the scene has no `ground`, a plane at z = 0 is added to every stage except `mask`. A `ground` of the scene itself stays below z = 0.005.
+- **The same shape:** the pictures show exactly the meshes that are handed over. What a mesh cannot hold, such as displacement or an object hidden from the camera, must be refused or drawn without changing the silhouette.
 - **Paths** in the manifest are relative and stay within `DIR`.
 - The program needs no network, no home folder and no other program, and it writes only below `DIR` and the temporary folder.
 

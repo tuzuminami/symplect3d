@@ -9,7 +9,7 @@
     "plate_1 and plate_2: two sheets 0.010 thick, from y = -0.005 to y = 0.005 and z = 0.050 to z = 0.850. One spans x = -0.600 to -0.002, the other x = 0.002 to 0.600, so a seam of 0.004 stays open.",
     "strap: a flat bar over the seam, from x = -0.050 to 0.050, y = -0.013 to -0.005 and z = 0.050 to 0.850.",
     "rivet_1 to rivet_26: round heads of radius 0.010 that stand 0.006 proud of the surface below them, towards -y. Sixteen sit on the strap at x = -0.030 and 0.030, in eight rows evenly spaced from z = 0.110 to z = 0.790. Ten sit on the plates at x = -0.570 and 0.570, at z = 0.110, 0.280, 0.450, 0.620 and 0.790.",
-    "At least four dents push into the front of the plates, away from the strap and the rivets. They are smooth hollows about 0.100 wide and 0.006 to 0.012 deep in the real shape, and the back of the sheet bulges by up to the same amount.",
+    "At least four separate dents push into the front of the plates, two or more on each plate. Their centres lie between |x| = 0.130 and 0.470 and between z = 0.200 and 0.700, away from the strap and the rivets. They are smooth hollows 0.006 to 0.012 deep in the real shape and about 0.100 wide where they are half as deep. The back of the sheet bulges by up to the same amount.",
     "Look: weathered steel with remains of paint. Rust starts at rivets, seams and edges, and runs down in streaks."
   ],
   "owner_judges": [
@@ -139,6 +139,16 @@
       "each": true
     },
     {
+      "id": "plate back",
+      "type": "extent",
+      "part": "plate",
+      "axis": "y",
+      "measure": "max",
+      "value": 0.0115,
+      "tol": 0.0075,
+      "each": true
+    },
+    {
       "id": "open seam",
       "type": "gap",
       "part": "plate",
@@ -213,7 +223,13 @@
       "type": "level",
       "parts": ["rivet"],
       "side": "-y",
-      "window": [[-0.032, 0.108], [-0.028, 0.112]],
+      "at": [
+        [-0.03, 0.11], [-0.03, 0.2071], [-0.03, 0.3043], [-0.03, 0.4014],
+        [-0.03, 0.4986], [-0.03, 0.5957], [-0.03, 0.6929], [-0.03, 0.79],
+        [0.03, 0.11], [0.03, 0.2071], [0.03, 0.3043], [0.03, 0.4014],
+        [0.03, 0.4986], [0.03, 0.5957], [0.03, 0.6929], [0.03, 0.79]
+      ],
+      "window": [[-0.002, -0.002], [0.002, 0.002]],
       "step_m": 0.0005,
       "value": -0.019,
       "tol": 0.002,
@@ -224,7 +240,11 @@
       "type": "level",
       "parts": ["rivet"],
       "side": "-y",
-      "window": [[-0.572, 0.448], [-0.568, 0.452]],
+      "at": [
+        [-0.57, 0.11], [-0.57, 0.28], [-0.57, 0.45], [-0.57, 0.62], [-0.57, 0.79],
+        [0.57, 0.11], [0.57, 0.28], [0.57, 0.45], [0.57, 0.62], [0.57, 0.79]
+      ],
+      "window": [[-0.002, -0.002], [0.002, 0.002]],
       "step_m": 0.0005,
       "value": -0.011,
       "tol": 0.002,
@@ -235,22 +255,26 @@
       "type": "relief",
       "parts": ["plate"],
       "side": "-y",
-      "window": [[-0.54, 0.07], [-0.07, 0.83]],
+      "window": [[-0.596, 0.054], [-0.006, 0.846]],
       "step_m": 0.004,
       "square_m": 0.2,
       "depth_m": 0.004,
-      "share": [0.008, 0.15]
+      "share": [0.002, 0.15],
+      "spots": 2,
+      "spot_m": 0.02
     },
     {
       "id": "dents in plate 2",
       "type": "relief",
       "parts": ["plate"],
       "side": "-y",
-      "window": [[0.07, 0.07], [0.54, 0.83]],
+      "window": [[0.006, 0.054], [0.596, 0.846]],
       "step_m": 0.004,
       "square_m": 0.2,
       "depth_m": 0.004,
-      "share": [0.008, 0.15]
+      "share": [0.002, 0.15],
+      "spots": 2,
+      "spot_m": 0.02
     },
     {"id": "no intersection", "type": "no_intersection", "tol": 0.0015},
     {"id": "silhouette front", "type": "silhouette", "view": "front", "min_iou": 0.97},

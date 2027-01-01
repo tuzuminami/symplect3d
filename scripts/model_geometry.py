@@ -21,6 +21,7 @@ STAGES = ("mask", "draft", "lighting", "final")  # Images that an engine can ren
 NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 GROUND = "ground"
 DETAIL = "detail"
+GROUND_TOP = 0.005  # The ground is not checked, so nothing of it may stand up.
 MAX_TRIANGLES = 20_000_000
 MAX_IMAGE_SIDE = 8192
 FRAGMENTS = 2_000_000
@@ -62,16 +63,37 @@ class Mesh:
         return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6)
 
     def open_edges(self):
-        """Edges that are not shared by two opposite triangles, after merging equal points."""
-        _, weld = np.unique(self.vertices, axis=0, return_inverse=True)
-        f = weld.reshape(-1)[self.faces]
-        f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
-        edges = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
-        sign = np.where(edges[:, 0] < edges[:, 1], 1, -1)
-        _, index = np.unique(np.sort(edges, axis=1), axis=0, return_inverse=True)
-        index = index.reshape(-1)
-        balance = np.bincount(index, weights=sign)
-        return int(np.count_nonzero(balance))
+        """Edges that are not shared by two opposite triangles, after merging points within 1 µm."""
+        points, weld = np.unique(self.vertices, axis=0, return_inverse=True)
+        faces = weld.reshape(-1)[self.faces]
+        edges = unpaired_edges(faces)
+        if len(edges):  # Perhaps a seam whose two sides were rounded differently.
+            rim, to = np.unique(edges), np.arange(len(points))
+            to[rim] = rim[join_points(points[rim])]
+            edges = unpaired_edges(to[faces])
+        return len(edges)
+
+
+def unpaired_edges(f):
+    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
+    edges = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    sign = np.where(edges[:, 0] < edges[:, 1], 1, -1)
+    edges, index = np.unique(np.sort(edges, axis=1), axis=0, return_inverse=True)
+    return edges[np.bincount(index.reshape(-1), weights=sign, minlength=len(edges)) != 0]
+
+
+def join_points(points, near=1e-6):
+    """For every point the index of one that stands for all points near it.
+
+    Two near points share a cell in at least one of four shifted grids, because each of the
+    three axes can part them in one grid only.
+    """
+    to = np.arange(len(points))
+    for shift in range(4):
+        cells = np.floor(points[to].astype(float) / (4 * near) + shift / 4)
+        _, first, group = np.unique(cells, axis=0, return_index=True, return_inverse=True)
+        to = to[first[group.reshape(-1)]]
+    return to
 
 
 def merge(meshes):
@@ -200,10 +222,13 @@ def load_evidence(root):
         need(isinstance(name, str) and NAME.fullmatch(name),
              f"object name {name!r} must match {NAME.pattern}")
         need(name not in objects, f"duplicate object {name!r}")
-        if part_of(name, (GROUND,)):
-            continue
         try:
-            objects[name] = read_ply(inside(root, item.get("mesh")))
+            mesh = read_ply(inside(root, item.get("mesh")))
+            if part_of(name, (GROUND,)):
+                need(mesh.bounds()[1][2] <= GROUND_TOP,
+                     f"the ground must stay below z = {GROUND_TOP}. Use detail_ for anything on it")
+                continue
+            objects[name] = mesh
         except EvidenceError as error:
             raise EvidenceError(f"object {name!r}: {error}") from error
     for item in data["images"]:
@@ -486,13 +511,22 @@ def heights(mesh, side, low, high, step):
 
 
 def recess(mesh, side, low, high, step, square):
-    """Depth of the surface below its own mean in a square around each point of a window."""
+    """Depth of the surface below its own mean in a square around each point of a window.
+
+    Returns the depth, and where the whole square lies on the surface and in the window.
+    """
     height, hit = heights(mesh, side, low, high, step)
     size = max(3, int(round(square / step)) | 1)
     full = cv2.erode(hit.astype(np.uint8), np.ones((size, size), np.uint8),
                      borderType=cv2.BORDER_CONSTANT, borderValue=0) > 0
     mean = cv2.blur(np.where(hit, height, 0), (size, size))
-    return ((mean - height) * (1 if side[0] == "+" else -1))[full]
+    return np.where(full, (mean - height) * (1 if side[0] == "+" else -1), 0), full
+
+
+def spots(mask, pixels):
+    """Number of separate areas with at least that many pixels."""
+    _, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    return int(np.count_nonzero(stats[1:, cv2.CC_STAT_AREA] >= pixels))
 
 
 # --- Reference shapes ----------------------------------------------------------------
@@ -726,6 +760,9 @@ class Checker:
             counts_ok &= low <= count <= high
             self.add(f"count {part['part']}", low <= count <= high, count, [low, high])
         self.add("known names", not self.stray, sorted(self.stray)[:8], [])
+        opened = [f"{name}: {count} open edges" for name, mesh in sorted(self.objects.items())
+                  if (count := mesh.open_edges())]
+        self.add("closed objects", not opened, opened[:8], [])
         for spec in self.task["checks"]:
             parts = spec.get("parts", [spec["part"]] if "part" in spec else [])
             if any(not self.groups[part] for part in parts) or not self.objects:
@@ -808,20 +845,33 @@ class Checker:
                  "not a solid" if share is None else share, spec["fill"])
 
     def check_level(self, spec):
-        """The surface seen from one side lies at a coordinate over most of a window."""
-        height, hit = heights(merge(self.pick(spec["parts"])), spec["side"], *spec["window"],
-                              spec["step_m"])
-        near = hit & (np.abs(np.where(hit, height, 0) - spec["value"]) <= spec["tol"])
-        share = float(near.mean())
+        """The surface seen from one side lies at a coordinate over most of a window.
+
+        With `at`, the window is repeated around each of these points, and the worst counts.
+        """
+        mesh, shares = merge(self.pick(spec["parts"])), []
+        for place in spec.get("at", [[0, 0]]):
+            height, hit = heights(mesh, spec["side"], *(np.add(c, place) for c in spec["window"]),
+                                  spec["step_m"])
+            near = hit & (np.abs(np.where(hit, height, 0) - spec["value"]) <= spec["tol"])
+            shares.append(float(near.mean()))
+        share = min(shares)
         self.add(spec["id"], share >= spec["min_share"], share, [spec["min_share"], 1])
 
     def check_relief(self, spec):
-        """Cracks or dents: points deeper than their surroundings cover a share of a window."""
-        deep = recess(merge(self.pick(spec["parts"])), spec["side"], *spec["window"],
+        """Cracks or dents: points deeper than their surroundings cover a share of a window.
+
+        With `spots`, they also form at least that many separate areas of `spot_m` squared.
+        """
+        depth, full = recess(merge(self.pick(spec["parts"])), spec["side"], *spec["window"],
                       spec["step_m"], spec["square_m"])
-        share = float(np.mean(deep >= spec["depth_m"])) if len(deep) else 0.0
+        deep = full & (depth >= spec["depth_m"])
+        share = np.count_nonzero(deep) / max(1, np.count_nonzero(full))
         low, high = spec["share"]
         self.add(spec["id"], low <= share <= high, share, spec["share"])
+        if "spots" in spec:
+            count = spots(deep, (spec["spot_m"] / spec["step_m"]) ** 2)
+            self.add(f"{spec['id']}, separate", count >= spec["spots"], count, [spec["spots"], "more"])
 
     def check_silhouette(self, spec):
         view = next(v for v in self.task["views"] if v["name"] == spec["view"])

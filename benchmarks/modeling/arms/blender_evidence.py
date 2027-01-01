@@ -52,6 +52,32 @@ def run_scene(path):
             return log.getvalue(), False
 
 
+def clear_handlers():
+    """Drop functions that would run during a render, so that no picture gets other objects."""
+    for name in dir(bpy.app.handlers):
+        if name.startswith(("render_", "frame_change_", "depsgraph_update_")):
+            getattr(bpy.app.handlers, name).clear()
+
+
+def require_visible():
+    """What is handed over must also be what the final pictures show."""
+    def walk(layer):
+        yield layer
+        for child in layer.children:
+            yield from walk(child)
+    for layer in walk(bpy.context.view_layer.layer_collection):
+        if not layer.exclude and (layer.holdout or layer.indirect_only):
+            raise ValueError(f"collection {layer.name!r} is a holdout or indirect only, so pictures lack it")
+    for obj in bpy.context.scene.objects:
+        if obj.type in GEOMETRY and not obj.hide_render and not (
+                obj.visible_camera and not obj.is_holdout and not obj.is_shadow_catcher):
+            raise ValueError(f"object {obj.name!r} is hidden from the camera. Delete it or set hide_render")
+    for material in bpy.data.materials:
+        if material.displacement_method != "BUMP":
+            material.displacement_method = "BUMP"  # Only Cycles would move the surface.
+            print(f"material {material.name!r}: displacement is drawn as bump")
+
+
 def corner_mesh(obj, matrix):
     """World positions and normals of every triangle corner, or None without faces."""
     try:
@@ -74,7 +100,8 @@ def corner_mesh(obj, matrix):
     finally:
         obj.to_mesh_clear()
     world = np.array(matrix, float)
-    p = points.reshape(-1, 3)[corners] @ world[:3, :3].T + world[:3, 3]
+    # Move each vertex once. Its copies in the corners then stay equal, and the mesh closed.
+    p = (points.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]).astype("<f4")[corners]
     n = normals.reshape(-1, 3)[loops] @ np.linalg.pinv(world[:3, :3])
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
     if np.linalg.det(world[:3, :3]) < 0:  # A mirrored object would turn inside out.
@@ -91,10 +118,40 @@ def write_ply(path, data):
     path.write_bytes(header.encode() + data.tobytes() + faces.tobytes())
 
 
-def write_meshes(out):
+class Handover(bpy.types.RenderEngine):
+    """Writes the meshes as a render sees them. Modifiers, for example a subdivision, have
+    other settings for the viewport, which is what a script gets outside a render."""
+    bl_idname, bl_label = "BENCHMARK_HANDOVER", "Benchmark handover"
+    out = found = error = None
+
+    def render(self, depsgraph):
+        try:
+            Handover.found = write_objects(Handover.out, depsgraph)
+        except Exception as error:  # Blender would only print it.
+            Handover.error = error
+
+
+bpy.utils.register_class(Handover)
+
+
+def write_meshes(request, out):
     (out / "meshes").mkdir()
-    found, names = [], set()
-    for item in bpy.context.evaluated_depsgraph_get().object_instances:
+    Handover.out, Handover.found, Handover.error = out, None, None
+    scene = bpy.context.scene
+    engine = scene.render.engine
+    scene.render.engine = Handover.bl_idname
+    scene.render.use_compositing = scene.render.use_sequencer = False
+    scene.camera = add_camera(next(iter(request["views"].values())))
+    bpy.ops.render.render()
+    scene.render.engine = engine
+    if Handover.error or Handover.found is None:
+        raise ValueError(str(Handover.error or "the scene could not be rendered"))
+    return Handover.found
+
+
+def write_objects(out, depsgraph):
+    found, names, shapes = [], set(), {}
+    for item in depsgraph.object_instances:
         obj = item.object
         source = obj.original
         if obj.type not in GEOMETRY or source.hide_render or not item.show_self:
@@ -105,6 +162,12 @@ def write_meshes(out):
         data = corner_mesh(obj, item.matrix_world)
         if data is None:
             continue
+        # A render lists curves, text and the like a second time, as the mesh made from them.
+        if source.type != "MESH":
+            same = shapes.setdefault(source.name, [])
+            if obj.type == "MESH" and any(len(s) == len(data) and np.allclose(s, data, atol=1e-5) for s in same):
+                continue
+            same.append(data)
         if name in names:
             raise ValueError(f"two objects are called {name}")
         names.add(name)
@@ -225,10 +288,15 @@ def evidence(scene, request_path, out):
     log, ok = run_scene(scene)
     try:
         if ok:
+            clear_handlers()
             bpy.context.view_layer.update()
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                require_visible()
+            log += printed.getvalue()
             manifest = {"schema_version": 1, "units": "m", "up": "z",
                         "engine": {"name": "blender", "version": bpy.app.version_string},
-                        "objects": write_meshes(out) if request["meshes"] else [],
+                        "objects": write_meshes(request, out) if request["meshes"] else [],
                         "images": write_images(request, out)}
             (out / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
     except (RuntimeError, ValueError, AttributeError) as error:

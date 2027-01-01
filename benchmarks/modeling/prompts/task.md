@@ -10,7 +10,8 @@ Units are metres. Z points up and the front faces -y.
 
 Objects are found by name. An object called `part` or `part_...` belongs to that part.
 Extra pieces need a name that starts with `detail_`. A ground plane at z = 0 is added
-unless you add an object called `ground`. Every object must be a closed solid.
+unless you add an object called `ground`, which must stay flat and below z = 0.005.
+Every other object must be a closed solid without open edges, also the `detail_` ones.
 
 ## What a person judges
 
