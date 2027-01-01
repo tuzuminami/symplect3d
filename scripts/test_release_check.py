@@ -1235,6 +1235,15 @@ class ReleaseGateTest(unittest.TestCase):
             ("another commit", "fail",
              lambda j: j["Rust stable / macOS"].update(commit="b" * 40)),
         ]
+        # The GPU job counts like the others.
+        gpu = "GPU on lavapipe / Linux"
+        cases += [
+            (f"{gpu} is not recorded", "not run", lambda j: j.pop(gpu)),
+            (f"{gpu} did not run", "not run", lambda j: j[gpu].update(result="not run")),
+            (f"{gpu} failed", "fail", lambda j: j[gpu].update(result="fail")),
+            (f"{gpu} tested another commit", "fail",
+             lambda j: j[gpu].update(commit="c" * 40)),
+        ]
         for reason, verdict, change in cases:
             with self.subTest(reason=reason):
                 edit(self.fresh() / "rev01.json", lambda d: change(d["jobs"]))

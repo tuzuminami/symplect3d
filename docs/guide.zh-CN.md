@@ -45,7 +45,7 @@
 
 ### macOS 实测 · 2027-01-01 JST
 
-本章的数值都来自一台 Mac。测试数量和工具版本对应 v0.6.0。音频耗时用 v0.4.0 的代码测得，冒烟渲染耗时在 v0.3.0 和 v0.2.0 上测得，两者都没有重新测量。音频计时期间的 load average 约为 4。
+本章的数值都来自一台 Mac。工具版本对应 v0.6.0。测试数量还包括此后的改动。音频耗时用 v0.4.0 的代码测得，冒烟渲染耗时在 v0.3.0 和 v0.2.0 上测得，两者都没有重新测量。音频计时期间的 load average 约为 4。
 
 | 项目 | 本机实测结果 |
 | --- | --- |
@@ -53,11 +53,11 @@
 | CPU / GPU / RAM | Apple M3 Pro · 5 个性能核心 + 6 个能效核心 · 14 核 GPU · 18 GB RAM |
 | Rust / Cargo | `1.101.0` · Clippy、rustdoc 和测试在 `1.85.0` 上同样通过 |
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
-| `cargo test --locked` | **1221 passed, 0 failed**，11 ignored · 库 344 + 命令行 38 + 集成 741 + 示例 19 + 文档 79 · 编译器警告 0 |
-| `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**，11 ignored |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1261 passed, 0 failed**，11 ignored · 包含在 Apple M3 Pro 上通过 Metal 运行的 `tests/gpu.rs` 中 13 项和 `tests/gpu_render.rs` 中 6 项测试 |
+| `cargo test --locked` | **1251 passed, 0 failed**，11 ignored · 库 344 + 命令行 61 + 集成 748 + 示例 19 + 文档 79 · 编译器警告 0 |
+| `cargo test --locked --features adult-motion` | **1259 passed, 0 failed**，11 ignored |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1295 passed, 0 failed**，11 ignored · 包含在 Apple M3 Pro 上通过 Metal 运行的 `tests/gpu.rs` 中 13 项和 `tests/gpu_render.rs` 中 6 项测试 |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy 在 `--features wgpu`、`--features adult-motion` 和 `--all-features` 下同样通过，rustdoc 在 `--features wgpu` 和 `--all-features` 下同样通过 |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **264 passed, 0 failed** |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py scripts/test_check_gpu_ci.py` | **274 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` 同样通过 |
 | 风声 · `sunset_pole_clouds` · 3.00 秒 | `9.7 ms`（9 次的中位数） · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | 风声 · `snow_shore_macro` · 3.00 秒 | `7.9 ms`（9 次的中位数） · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |
@@ -619,12 +619,15 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 | `benchmark` | `--width`, `--height`, `--runs`, `--threads`, `--estimate`, `--json` | 本机的渲染耗时，以及计划画面的估算 |
 | `autotune` | `--width`, `--height`, `--runs`, `--json` | 推荐线程数；不修改任何设置 |
 | `parity` | `--scene`, `--width`, `--height`, `--frame`, `--samples`, `--runs`, `--threads`, `--json`, `--gpu-allow-software` | 同一帧在 CPU 和 GPU 上的耗时，以及两幅画面的差距。需要特性 `wgpu` |
+| `parity report` | `--json`, `--threads`, `--gpu-allow-software` | 可分享的 JSON 文件：GPU 的粒子状态在每一步是否与 CPU 逐位相同，以及画面的差距。需要特性 `wgpu` |
+| `parity compare` | `<a.json>`、`<b.json>` | 两份文件的粒子状态首次出现差异的步。任何构建都可使用 |
 
 - `--scene` 可选 `sunset_pole_clouds`（`pole`，默认）或 `snow_shore_macro`（`shore`）。`--pass` 可选 `beauty`、`clay`、`both`（默认）、`split` 或 `timeline`。
 - 宽、高、帧数、帧率与采样数必须为正整数。单边上限为 32,768 px，单帧最多 67,108,864 个像素，每像素最多 16,777,216 次采样。帧号从 0 开始，必须在 `u32` 范围内。
 - `--region X,Y,W,H` 只渲染画面的这一部分。像素的比特与渲染整帧时相同，报告和 `geometry_hash` 描述的是该区域。
 - `--shutter` 接受能整除 360 的角度，例如 180 表示半帧。像素的每个采样取各自的瞬间。只有 1 个采样时没有模糊。运动的形状最多呈现为与采样数相同的若干清晰副本，相机保持静止，所有瞬间会一次性准备好。
 - `--gpu` 用 GPU 绘制，需要特性 `wgpu`。它支持所有 `--pass` 以及 `--region`、`--shutter` 和 `--qa-json`，采样数最多 4,096。运动文件仍由 CPU 计算。没有该特性的构建中，`--gpu` 和 `parity` 以退出码 `2` 结束，并给出构建命令。它不能与 `--proof` 同时使用，否则以退出码 `2` 结束，因为证明记录的是 CPU 输出的字节。
+- `parity report` 每次执行相同的小规模计算，使不同 GPU 的文件可以互相比较。粒子状态必须逐位相同，而画面只需在 `parity` 的阈值之内。布料、软体和刚体只在 CPU 上运行，不在比较范围内。两份文件之间或与 CPU 之间的状态不同时，`parity compare` 以退出码 `1` 结束。无法比较时也以 `1` 结束，包括版本或设置不同、源代码未知，以及提交不同且 CPU 状态也不同的情况。详见[分享您的 GPU 结果](gpu-verification.zh-CN.md#5-分享您的-gpu-结果)。
 - `--motion <path.flo>` 把每个像素到下一帧的运动写成 Middlebury 格式的 `.flo` 文件，并附带 `_mask.png`（0 未知，64 画面外，128 被遮挡，255 可见）和 `_ids.png`（表面 ID）。多帧时每个文件名都带帧号。除非指定 `--motion-background`，水面和天空没有运动数据。
 - 另有三个选项可与 `--motion` 搭配。单独使用 `--motion` 时写出的文件保持不变；只有 `--motion-background` 会填补原先未知的像素。`--motion-background` 为天空、云和水面提供运动。这是近似值：云按位于平均深度的一个点移动，水面随细波漂移，同时被波浪抬升。`--motion-backward` 增加到上一帧的运动 `_back.flo` 和 `_back_mask.png`，第 0 帧全部为未知。`--motion-masks` 增加 `_validity.png`（有反向运动时还有 `_back_validity.png`）：255 可安全扭曲对齐，192 在任一帧中位于物体边缘，128 被遮挡，64 画面外，0 未知。比较对齐后的画面时，只使用值为 255 的像素。
 - `--profile` 可选 `legacy`（默认，即 v0.3.0 的声音）或 `balanced`。legacy 声音的大部分能量低于 200 Hz，小型扬声器无法播放。`balanced` 削弱低频轰鸣，并加入随阵风和波浪变化的流动声与嘶声。在 30 秒的音频中，200 Hz 以下的能量占比，风声从 81% 降至 31%，浪声从 88% 降至 16%。`asmr-snow` 和 `asmr-surf` 是近距离的安静场所，不能与 `--scene` 同时使用。其 200 Hz 以下的能量占比低于 0.3%。它们由模型合成，并非录音。
@@ -1369,6 +1372,7 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 | `src/hdr.rs` | 线性图像、合成缓冲区、16 位 PNG、Radiance HDR 和 OpenEXR |
 | `src/post.rs` | 色调曲线之前的曝光与泛光（仅 Beauty） |
 | `src/machine.rs` | 命令行内部模块：`info`、`benchmark`、`autotune` 和 `parity` |
+| `src/parity_report.rs`, `src/parity_report/` | 命令行内部模块：`parity report` 和 `parity compare` |
 | `src/output.rs` | 非公开模块，在写入完成后将 PNG、报告与 WAV 重命名为指定的文件名 |
 | `src/scenes/` | 可直接运行的内置场景（`sunset_pole_clouds`、`snow_shore_macro`） |
 | `examples/cloth_drape.rs` | 让四种布料落到球上，输出耗时与状态哈希，并写出 OBJ 网格 |

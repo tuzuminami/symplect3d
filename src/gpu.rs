@@ -279,6 +279,8 @@ pub struct Kernel {
 #[derive(Debug)]
 pub struct Gpu {
     info: GpuInfo,
+    /// The driver and its details, as the driver gives them.
+    driver: [String; 2],
     device: Arc<wgpu::Device>,
     queue: wgpu::Queue,
     layout: wgpu::BindGroupLayout,
@@ -294,7 +296,7 @@ pub struct Gpu {
 
 /// Lists compute-capable adapters, the preferred one first. The environment variable
 /// `WGPU_BACKEND` (`vulkan`, `metal`, `dx12` or `gl`) restricts the search.
-fn adapters() -> Vec<(GpuInfo, wgpu::Adapter)> {
+fn adapters() -> Vec<(GpuInfo, [String; 2], wgpu::Adapter)> {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
     let mut found: Vec<_> = instance
         .enumerate_adapters(wgpu::Backends::all())
@@ -319,12 +321,13 @@ fn adapters() -> Vec<(GpuInfo, wgpu::Adapter)> {
     found
         .into_iter()
         .map(|(info, adapter)| {
+            let driver = [info.driver.clone(), info.driver_info.clone()];
             let info = GpuInfo {
                 software: is_software(&info),
                 api: info.backend.to_str(),
                 name: info.name,
             };
-            (info, adapter)
+            (info, driver, adapter)
         })
         .collect()
 }
@@ -351,7 +354,7 @@ fn is_software(info: &wgpu::AdapterInfo) -> bool {
 impl Gpu {
     /// Lists the adapters that can run compute kernels, the preferred one first.
     pub fn list() -> Vec<GpuInfo> {
-        adapters().into_iter().map(|(info, _)| info).collect()
+        adapters().into_iter().map(|(info, ..)| info).collect()
     }
 
     /// Opens the first hardware GPU that reproduces the bits of the CPU. This compiles a
@@ -364,9 +367,9 @@ impl Gpu {
     /// software adapters to test kernels on a machine without a GPU.
     pub fn open_where(mut accept: impl FnMut(&GpuInfo) -> bool) -> Result<Self, GpuError> {
         let mut result = Err(GpuError::NoAdapter);
-        for (info, adapter) in adapters() {
+        for (info, driver, adapter) in adapters() {
             if accept(&info) {
-                result = Self::connect(info, &adapter);
+                result = Self::connect(info, driver, &adapter);
                 if result.is_ok() {
                     break;
                 }
@@ -375,7 +378,11 @@ impl Gpu {
         result
     }
 
-    fn connect(info: GpuInfo, adapter: &wgpu::Adapter) -> Result<Self, GpuError> {
+    fn connect(
+        info: GpuInfo,
+        driver: [String; 2],
+        adapter: &wgpu::Adapter,
+    ) -> Result<Self, GpuError> {
         let available = adapter.limits();
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("symplect3d"),
@@ -409,6 +416,7 @@ impl Gpu {
         let flags = adapter.get_downlevel_capabilities().flags;
         let mut gpu = Self {
             info,
+            driver,
             device: Arc::new(device),
             queue,
             layout,
@@ -462,6 +470,17 @@ impl Gpu {
     /// The adapter in use.
     pub fn info(&self) -> &GpuInfo {
         &self.info
+    }
+
+    /// The name of the driver in use. It is empty if the driver does not tell, as with Metal
+    /// and OpenGL ES. DirectX 12 gives a version number here.
+    pub fn driver(&self) -> &str {
+        &self.driver[0]
+    }
+
+    /// More about the driver in use, usually its version. It can be empty.
+    pub fn driver_info(&self) -> &str {
+        &self.driver[1]
     }
 
     /// Whether kernels built on [NATIVE] use native `f32`. It is false on devices whose
@@ -910,6 +929,37 @@ mod tests {
             "",
             ""
         ));
+    }
+
+    /// [Gpu::native] names the arithmetic in the comparisons of the example gpu_particles, so it
+    /// has to hold for the built-in kernels. A native kernel has a second pipeline, which runs
+    /// its doubtful items again.
+    #[test]
+    fn the_built_in_kernels_are_native_where_the_gpu_is() {
+        if Gpu::list().is_empty() {
+            let required = std::env::var("SYMPLECT3D_REQUIRE_GPU").as_deref() == Ok("1");
+            assert!(!required, "no GPU adapter found");
+            eprintln!("skipped: no GPU adapter");
+            return;
+        }
+        let mut gpu = Gpu::open_where(|_| true).unwrap();
+        let wind = WindField {
+            base_velocity: Vec3::X,
+            gust_amplitude: 1.0,
+            gust_frequency_hz: 1.0,
+            turbulence_scale: 1.0,
+        };
+        for native in [true, false] {
+            gpu.set_native(native);
+            gpu.fbm3(&[Vec3::ONE], 1).unwrap();
+            let mut field = ParticleField::with_capacity(1);
+            field.push(Vec3::ZERO, Vec3::NEG_Y, 0.004);
+            gpu.step_particles(&mut field, &wind, Vec3::NEG_Y, 1.0, 0.5, &[0.0])
+                .unwrap();
+            for kernel in [&gpu.fbm3, &gpu.particles] {
+                assert_eq!(kernel.get().unwrap().exact.is_some(), gpu.native());
+            }
+        }
     }
 
     #[test]
