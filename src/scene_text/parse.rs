@@ -356,7 +356,8 @@ fn number(token: Token) -> Result<f32, SceneError> {
     if lex::is_non_finite(text) {
         return Err(pos.error(format!("non-finite number {}", quote(text))));
     }
-    if !lex::is_number(text) {
+    // `key_value` let only numbers and names through, and no name starts like a number.
+    if !text.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
         return Err(pos.error(format!("expected a number, got {}", quote(text))));
     }
     let value: f32 = text

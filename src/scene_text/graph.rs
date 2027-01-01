@@ -6,20 +6,20 @@ use super::record::*;
 use super::{SceneError, MAX_DEPTH, MAX_SURFACES, MAX_TRIANGLES};
 
 /// The references that shape the geometry. A material is not one of them.
-fn references(item: &Item) -> Vec<Ref> {
+fn references(item: &Item) -> std::borrow::Cow<'_, [Ref]> {
     let Item::Shape(shape) = item else {
-        return Vec::new();
+        return Default::default();
     };
     match &shape.geometry {
-        Geometry::Boolean { a, b, .. } | Geometry::SmoothUnion { a, b, .. } => vec![*a, *b],
-        Geometry::Loft { sections, .. } => sections.clone(),
-        Geometry::Sweep { profile, path, .. } => vec![*profile, *path],
-        Geometry::Place { part, on, .. } => vec![*part, *on],
+        Geometry::Boolean { a, b, .. } | Geometry::SmoothUnion { a, b, .. } => vec![*a, *b].into(),
+        Geometry::Loft { sections, .. } => sections.into(),
+        Geometry::Sweep { profile, path, .. } => vec![*profile, *path].into(),
+        Geometry::Place { part, on, .. } => vec![*part, *on].into(),
         Geometry::Sphere { .. }
         | Geometry::Box { .. }
         | Geometry::Cylinder { .. }
         | Geometry::Capsule { .. }
-        | Geometry::Torus { .. } => Vec::new(),
+        | Geometry::Torus { .. } => Default::default(),
     }
 }
 
@@ -78,7 +78,7 @@ fn order(spec: &Spec) -> Result<Vec<usize>, SceneError> {
 }
 
 /// Names the definitions of a cycle that `back` closes.
-fn cycle(spec: &Spec, stack: &[(usize, Vec<Ref>, usize)], back: Ref) -> SceneError {
+fn cycle(spec: &Spec, stack: &[(usize, impl Sized, usize)], back: Ref) -> SceneError {
     let start = stack
         .iter()
         .position(|&(index, ..)| index == back.index)

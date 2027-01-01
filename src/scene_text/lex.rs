@@ -132,7 +132,7 @@ pub(super) fn is_identifier(text: &str) -> bool {
 }
 
 /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`
-pub(super) fn is_number(text: &str) -> bool {
+fn is_number(text: &str) -> bool {
     let plain = text.strip_prefix('-').unwrap_or(text);
     let (plain, exponent) = match plain.split_once(['e', 'E']) {
         Some((plain, exponent)) => (plain, exponent.strip_prefix(['+', '-']).or(Some(exponent))),
