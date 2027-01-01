@@ -2,7 +2,7 @@
 
 [English](gpu-verification.md) · **日本語** · [简体中文](gpu-verification.zh-CN.md)
 
-このドキュメントでは、CUDA 非依存・ベンダー中立の `symplect3d` GPU 計算およびプレビュー描画機能（`--features wgpu`）について、ローカルの macOS（Metal）開発環境および Google Colab（ヘッドレス Vulkan・NVIDIA GPU）での検証手順と QA の切り分けをまとめます。
+このドキュメントでは、CUDA 非依存・ベンダー中立の `symplect3d` GPU 計算およびプレビュー描画機能（`--features wgpu`）について、ローカルの macOS（Metal）開発環境および Google Colab（ヘッドレス Vulkan・NVIDIA GPU）での検証手順と QA の切り分けをまとめます。自作のシーンを GPU へ移す場合は、[CPU から GPU への切り替え Tips](cpu-to-gpu-tips.ja.md) を参照してください。
 
 ## CPU Ground Truth と GPU アクセラレータの QA 分離
 

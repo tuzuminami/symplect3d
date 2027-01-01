@@ -71,6 +71,8 @@ cargo build --release --features adult-motion   # 二次的な揺れ
 
 **▶ ブラウザから NVIDIA GPU で試す：**[Google Colab の手順書](examples/colab/README.ja.md)は、Colab をはじめて使う方向けに書いています。
 
+**自作のシーンを GPU へ移す：**[CPU から GPU への切り替え Tips](docs/cpu-to-gpu-tips.ja.md)で、移すと得かどうかの判断と、正しく移せたかの確かめ方を、実際の動画を例に説明しています。
+
 二次的な揺れをご自身のプロジェクトで使う場合は、次を実行します。
 
 ```bash

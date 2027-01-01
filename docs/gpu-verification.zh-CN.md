@@ -2,7 +2,7 @@
 
 [English](gpu-verification.md) · [日本語](gpu-verification.ja.md) · **简体中文**
 
-本指南介绍如何为 `symplect3d` 的无 CUDA、厂商中立 GPU 计算与预览渲染功能（`--features wgpu`）配置并运行本地 macOS（Metal）开发环境以及 Google Colab（无头 Vulkan / NVIDIA GPU）验证流程。
+本指南介绍如何为 `symplect3d` 的无 CUDA、厂商中立 GPU 计算与预览渲染功能（`--features wgpu`）配置并运行本地 macOS（Metal）开发环境以及 Google Colab（无头 Vulkan / NVIDIA GPU）验证流程。如需把自己的场景迁移到 GPU，请参阅[从 CPU 迁移到 GPU 的技巧](cpu-to-gpu-tips.zh-CN.md)。
 
 ## CPU 基准真值（Ground Truth）与 GPU 加速器的 QA 分离
 

@@ -71,6 +71,8 @@ cargo build --release --features adult-motion   # 次级运动
 
 **▶ 在浏览器中用 NVIDIA GPU 试用：**[Google Colab 分步指南](examples/colab/README.zh-CN.md)面向第一次使用 Colab 的读者。
 
+**把自己的场景迁移到 GPU：**[从 CPU 迁移到 GPU 的技巧](docs/cpu-to-gpu-tips.zh-CN.md)以一部真实影片为例，说明何时值得迁移，以及如何确认移植是否正确。
+
 在您自己的项目中使用次级运动：
 
 ```bash

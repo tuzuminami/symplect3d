@@ -71,6 +71,8 @@ cargo build --release --features adult-motion   # secondary motion
 
 **▶ Try it on an NVIDIA GPU in your browser:** the [step-by-step Google Colab guide](examples/colab/README.md) is written for first-time Colab users.
 
+**Moving your own scene to a GPU:** [Tips for moving from CPU to GPU](docs/cpu-to-gpu-tips.md) show when it pays off and how to check the port, based on a real film.
+
 Secondary motion in your own project:
 
 ```bash

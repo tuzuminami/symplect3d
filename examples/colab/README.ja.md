@@ -121,4 +121,5 @@ Cell 1 が失敗する場合は、GPU が割り当てられていません。手
 ## 関連資料
 
 - [GPU 検証の手引き](../../docs/gpu-verification.ja.md)：各検査が何を確認するか、macOS での検証方法
+- [CPU から GPU への切り替え Tips](../../docs/cpu-to-gpu-tips.ja.md)：移すと得かどうかの判断、正しく移せたかの確かめ方、ターミナルから Colab を一時的に使う手順
 - [symplect3d の README](../../README.ja.md)

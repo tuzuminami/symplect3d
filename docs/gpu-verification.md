@@ -2,7 +2,7 @@
 
 **English** · [日本語](gpu-verification.ja.md) · [简体中文](gpu-verification.zh-CN.md)
 
-This guide explains how to prepare and run vendor-neutral GPU verification for `symplect3d` (`--features wgpu`, zero CUDA) on local macOS (Metal) machines and on NVIDIA GPUs in Google Colab (headless Vulkan).
+This guide explains how to prepare and run vendor-neutral GPU verification for `symplect3d` (`--features wgpu`, zero CUDA) on local macOS (Metal) machines and on NVIDIA GPUs in Google Colab (headless Vulkan). To move your own scene to the GPU, see [Tips for moving a scene from CPU to GPU](cpu-to-gpu-tips.md).
 
 ## CPU Ground Truth vs. GPU Accelerator QA
 

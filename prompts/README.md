@@ -30,7 +30,7 @@ For the request the repository itself started from, see the [abstract version](o
 
 **Production workflows & prompts (v0.5.0)** [Two 4K ASMR films: snowy street corner, and Mediterranean shore with a crab](v050-snow-crab-asmr-tips.md)
 
-**Workflow tips** [Combining image generation with a coding agent](ai-image-prompt-workflow.md)
+**Workflow tips** [Combining image generation with a coding agent](ai-image-prompt-workflow.md) · [Moving a scene from CPU to GPU](../docs/cpu-to-gpu-tips.md) (with a request to copy)
 
 Every original request also refers to the [common rules](originals/common-rules.md). No request that is kept names the waterfall. It started from the [survey of overlooked uses](originals/waterfall-survey.md), and was made after a question from the owner about such a use. Only stills were made for 09. At 14.6 s per 4K frame, the film would have taken about 73 minutes.
 
