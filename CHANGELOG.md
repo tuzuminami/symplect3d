@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-02
+
+This release makes the agreement of a GPU with the CPU a file to share and to compare, and CI now runs the GPU code. The images of the built-in scenes and the WAV files of `audio` have the same bytes as in v0.6.0. The default build gains no dependency. No breaking changes.
+
 ### Added
 
 - CI runs the GPU tests, a bit comparison of the particle step and a small `parity` of both scenes on Mesa's lavapipe for every pull request. The GPU tests fail without an adapter, and the log names the driver and shows the particle, render and parity comparisons. This finds regressions of the shaders and of the comparisons, not differences of real GPUs.

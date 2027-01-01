@@ -1,6 +1,6 @@
 English | [日本語](guide.ja.md) | [简体中文](guide.zh-CN.md) | [Back to the introduction](../README.md)
 
-# symplect3d guide (v0.6.0)
+# symplect3d guide (v0.6.1)
 
 > **symplect3d** is a CUDA-independent Rust library and CLI for procedural 3D scenes, paired Beauty and Clay renders, and synthesized natural ambience.
 
@@ -267,7 +267,7 @@ On the v0.1.2 Linux VM, solving the tables took about 5 ms per skin. A 640×360 
 cargo test --locked --features adult-motion --lib soft_tissue
 ```
 
-The cargo feature `adult-motion`, off by default, adds `soft_tissue::SwayModel`, a Rust translation of one case, `400_bra`, of [NatuPy](https://github.com/mino-minomushi/NatuPy). It is for **adult avatars only**, and the caller has to confirm adulthood. It claims no medical accuracy and no garment performance. The command runs the tests of the model. To use it from your own crate, run `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0 --features adult-motion`.
+The cargo feature `adult-motion`, off by default, adds `soft_tissue::SwayModel`, a Rust translation of one case, `400_bra`, of [NatuPy](https://github.com/mino-minomushi/NatuPy). It is for **adult avatars only**, and the caller has to confirm adulthood. It claims no medical accuracy and no garment performance. The command runs the tests of the model. To use it from your own crate, run `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.1 --features adult-motion`.
 
 ### Pour liquids down skin
 
@@ -640,7 +640,7 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 ### Rust library usage
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.1
 ```
 
 Cargo ignores the release profile of a dependency. For the timings above, set `codegen-units = 1` and `lto = "fat"` under `[profile.release]` in your own workspace. The output does not depend on them.
@@ -1473,6 +1473,7 @@ The idea of a small set of sound effects, each with a clear use, a moment to ali
 - **v0.4.0** adds whitewater at rocks (spray, foam, bubbles and wet rock), layered cloth that a moving body does not cross, motion to the previous frame and of the background with validity masks, a balanced audio profile, saved collisions, an agent skill and, behind `adult-motion`, secondary motion for adult avatars. The default pictures and sounds have the bytes of v0.3.0.
 - **v0.5.0** adds GPU previews of the built-in scenes with a parity check behind `wgpu`, render proofs with `verify`, falling and lying snow, clear sea water, wet stone, two close ambiences, procedural gait and surfaces, and craft tips. The default output of the CPU has the bytes of v0.4.0.
 - **v0.6.0** adds skeletons with linear blend skinning and transfer of skin weights, layered garments moved by a skeleton, BS.1770 loudness, procedural sound effects with a measured catalog and the `sfx` command, and mixing at the times of events. The images of the built-in scenes and the sound of `audio` have the bytes of v0.5.0.
+- **v0.6.1** adds `parity report` and `parity compare`, which make the agreement of a GPU with the CPU a file to share, GPU checks on a software adapter in CI and tips for moving a scene from CPU to GPU. The images of the built-in scenes and the sound of `audio` have the bytes of v0.6.0.
 - **Under way:** speedups that change no bit ([#1](https://github.com/tuzuminami/symplect3d/issues/1)).
 - **Considered later:** breaking waves solved as a fluid. These are intentions, without a date.
 
@@ -1481,7 +1482,7 @@ The idea of a small set of sound effects, each with a clear use, a moment to ali
 - **Ported code and data.** `soft_tissue` (feature `adult-motion`) is a Rust translation of [NatuPy](https://github.com/mino-minomushi/NatuPy) by mino-minomushi (るー, `@ru__ru__ru__ru`, MIT). Sines, cosines, exponentials and powers follow [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines) (MIT).
 - **Design inspiration only, with no code or assets included.** [Intertidal](https://github.com/jeantimex/Intertidal) by Yong Su (MIT), [Physika](https://github.com/voyager-so/physika) by Nullframe, Inc. (MIT OR Apache-2.0) and [NeDO](https://github.com/zhojyu/nedo) by Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin and Anka He Chen (Apache-2.0). The set of sound effects was also inspired by the [SFX Kit](https://github.com/wyzowl/sfx-kit) by Wyzowl (CC0 1.0). The transfer of skin weights follows the method of [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode) by Rinat Abdrashitov (MIT), without its code; one test compares with values that it computed.
 - **Community verification.** `@kininarunote34` (きになるノート LAB) verified on Linux with a Ryzen 9 5950X (32 threads) and gave feedback on `--motion` and `audio`. `@proxyhikaru` verified CPU-only rendering on Windows 11 with a Core i7-13620H, with a custom scene. JukaStudio verified v0.3.0 with Rust 1.85.1 on the CPU, on Linux with 4 threads and on Windows with a Ryzen 7 9700X (16 threads), and compared it with Blender 4.5.9 LTS Cycles on the CPU ([#132](https://github.com/tuzuminami/symplect3d/issues/132)).
-- **AI workflow.** Codex Astra, Codex Sol, Claude Opus 5.6, Claude Sonnet 5.6 and Gemini 4 Neon took part in the development of this project.
+- **AI workflow.** Codex Astra, Codex Sol, Claude Opus 5.6, Claude Sonnet 5.6, Claude Mythos and Gemini 4 Neon took part in the development of this project.
 
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) lists the pinned commits and licenses.
 
