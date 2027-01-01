@@ -105,13 +105,20 @@ The job `GPU on lavapipe / Linux` of [Checks](../.github/workflows/checks.yml) r
 
 - `tests/gpu.rs` and `tests/gpu_render.rs`, one test at a time (`--test-threads=1`). `SYMPLECT3D_REQUIRE_GPU=1` is set, so a missing adapter fails them instead of skipping them. `SYMPLECT3D_REQUIRE_NATIVE_F32=1` is set too, so an adapter on which `Gpu::open` turns native f32 off fails them instead of leaving integer arithmetic only.
 - The unit tests of the library and the binary and the tests of the command line (`tests/cli.rs` and `tests/cli_json.rs`), all with the `wgpu` feature.
-- The GPU tests again without an adapter. Every test of `tests/gpu.rs` and `tests/gpu_render.rs` has to fail with `no GPU adapter found`, as do the unit test and the command line test that need an adapter.
+- The GPU tests again without an adapter. Every test of `tests/gpu.rs` and `tests/gpu_render.rs` has to fail with `no GPU adapter found`, as do the two unit tests and the command line test that need an adapter.
 - `gpu_particles` with 20,000 particles and 20 steps. It compares every bit of the state on the CPU and on the GPU, with native and with integer arithmetic.
 - `parity` of both built-in scenes at 640×360 with 1 sample.
 
 The log shows the name and version of the driver. The particle and render comparisons of the tests and `gpu_particles` print a `compared` line, and `parity` prints its table. The other tests show their name and result.
 
-A test run also succeeds when a test is ignored, and `gpu_particles` when it makes one comparison of two. So [`scripts/check_gpu_ci.py`](../scripts/check_gpu_ci.py) reads the output. It fails the job on an ignored or filtered-out test in the two GPU test files, on fewer tests or comparisons there than expected, without both particle comparisons of 120,000 words, and without a passing result for each scene. Change the numbers in the script when a test or a comparison is removed on purpose.
+A test run also succeeds when a test is ignored, and `gpu_particles` when it makes one comparison of two. So [`scripts/check_gpu_ci.py`](../scripts/check_gpu_ci.py) reads the output and looks for what has to have run:
+
+- The tests of the GPU code that the script lists by name, each as passed, and from each test its number of comparisons. Only the long tests without a GPU that the script lists may be ignored.
+- Without an adapter, the listed tests as failed, each for that reason, no other failure, and the other command line tests of the GPU as passed.
+- Both particle comparisons, one with native and one with integer arithmetic as `Gpu::native` reports them, each of 120,000 words after 20 steps.
+- A passing `parity` result for both scenes, at 640×360 with 1 sample.
+
+Change the script together with the tests and commands. It does not list every unit test, so it does not notice the removal of one that it does not name.
 
 **What a green run shows:** the shaders and the comparisons have no regression on lavapipe. The noise, arithmetic and particle kernels must return the bits of the CPU, so a result that differs in one bit fails. The renderer only has to stay within the thresholds of `parity`, so a smaller change of its shaders passes.
 

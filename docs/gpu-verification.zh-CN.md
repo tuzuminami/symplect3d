@@ -105,13 +105,20 @@ WGPU_BACKEND=vulkan LP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
 
 - 逐个运行（`--test-threads=1`）`tests/gpu.rs` 和 `tests/gpu_render.rs`。由于设置了 `SYMPLECT3D_REQUIRE_GPU=1`，找不到适配器时测试会失败，而不是跳过。同时设置了 `SYMPLECT3D_REQUIRE_NATIVE_F32=1`，因此如果某个适配器上 `Gpu::open` 关闭了原生 f32，测试会失败，而不是只用整数运算继续。
 - 在启用 `wgpu` feature 的情况下，运行库和可执行文件的单元测试以及命令行测试（`tests/cli.rs` 和 `tests/cli_json.rs`）。
-- 在没有适配器的情况下再次运行 GPU 测试。`tests/gpu.rs` 和 `tests/gpu_render.rs` 的每个测试，以及需要适配器的那个单元测试和命令行测试，都必须以 `no GPU adapter found` 失败。
+- 在没有适配器的情况下再次运行 GPU 测试。`tests/gpu.rs` 和 `tests/gpu_render.rs` 的每个测试，以及需要适配器的两个单元测试和一个命令行测试，都必须以 `no GPU adapter found` 失败。
 - 以 20,000 个粒子、20 步运行 `gpu_particles`，分别用原生运算和整数运算逐位比较 CPU 与 GPU 的状态。
 - 以 640×360、1 个采样对两个内置场景运行 `parity`。
 
 日志中会记录驱动的名称和版本。测试中的粒子与渲染比较以及 `gpu_particles` 会输出 `compared` 行，`parity` 会输出表格。其他测试记录测试名称和结果。
 
-测试被 `ignore` 时整体仍会成功，`gpu_particles` 只做了两项比较中的一项时也会成功。因此由 [`scripts/check_gpu_ci.py`](../scripts/check_gpu_ci.py) 读取输出。在两个 GPU 测试文件中出现被忽略或被过滤掉的测试、测试或比较的数量少于预期、缺少任意一项 120,000 个字的粒子比较，或任一场景没有通过结果时，任务会失败。有意删除某个测试或比较时，请修改脚本中的数量。
+测试被 `ignore` 时整体仍会成功，`gpu_particles` 只做了两项比较中的一项时也会成功。因此由 [`scripts/check_gpu_ci.py`](../scripts/check_gpu_ci.py) 读取输出，确认以下内容确实运行过：
+
+- 脚本中按名称列出的 GPU 代码测试全部通过，并且进行比较的测试各自输出了规定数量的比较。只有脚本中列出的、不使用 GPU 的耗时测试可以被忽略。
+- 在没有适配器时，列出的测试都因该原因而失败，没有其他失败，其余与 GPU 有关的命令行测试通过。
+- 两项粒子比较都存在：按 `Gpu::native` 报告的结果，原生运算和整数运算各一次，每次比较 20 步之后的 120,000 个字。
+- `parity` 在 640×360、1 个采样下对两个场景都给出通过结果。
+
+修改测试或命令时，请同时修改脚本。脚本没有列出全部单元测试，因此删除未列出的测试不会被发现。
 
 **通过能说明什么：** 在 lavapipe 上，着色器和比较逻辑没有退化。噪声、运算和粒子内核必须返回与 CPU 相同的位，因此结果哪怕只相差一位也会失败。渲染器只需保持在 `parity` 的阈值之内，因此比阈值更小的着色器改动会通过。
 
