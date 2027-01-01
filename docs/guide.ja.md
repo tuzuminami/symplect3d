@@ -1,6 +1,6 @@
 [English](guide.md) | 日本語 | [简体中文](guide.zh-CN.md) | [入口へ戻る](../README.ja.md)
 
-# symplect3d 詳しいガイド (v0.6.0)
+# symplect3d 詳しいガイド (v0.6.1)
 
 > **symplect3d** は、プロシージャル 3D シーンの構築、Beauty と Clay の同時レンダリング、自然環境音の合成を行う CUDA 非依存の Rust ライブラリと CLI です。
 
@@ -10,7 +10,7 @@
 
 - [1. 概要と設計思想](#1-概要と設計思想)
 - [2. 前提環境と動作検証済み環境](#2-前提環境と動作検証済み環境)
-  <br>[macOS での実測 · 2027-01-01 JST](#macos-での実測--2027-01-01-jst) · [Linux と Windows](#linux-と-windows) · [スモークレンダリング · 640×360](#スモークレンダリング--640360)
+  <br>[macOS での実測 · 2027-01-02 JST](#macos-での実測--2027-01-02-jst) · [Linux と Windows](#linux-と-windows) · [スモークレンダリング · 640×360](#スモークレンダリング--640360)
 - [3. 導入手順と使い方（クイックスタート）](#3-導入手順と使い方クイックスタート)
   <br>[ビルドと組み込みシーンの確認](#ビルドと組み込みシーンの確認) · [1 枚の絵を 7 段階で描く](#1-枚の絵を-7-段階で描く) · [両シーンのレンダリングと QA JSON の出力](#両シーンのレンダリングと-qa-json-の出力) · [OpenCV で 2 組の画像を検証](#opencv-で-2-組の画像を検証) · [ベンチマークと再現性の確認](#ベンチマークと再現性の確認) · [1 フレームのハードカットを確認](#1-フレームのハードカットを確認) · [布のシミュレーション](#布のシミュレーション) · [衝突を保存して好きなステップを描く](#衝突を保存して好きなステップを描く) · [糸のシミュレーション](#糸のシミュレーション) · [皮膚のシェーディング](#皮膚のシェーディング) · [成人アバターに二次的な揺れを加える](#成人アバターに二次的な揺れを加える) · [肌を流れる液体](#肌を流れる液体) · [台風に舞う葉](#台風に舞う葉) · [ししおどしの動きと打音](#ししおどしの動きと打音) · [水平線まで水面を描く](#水平線まで水面を描く) · [澄んだ水をのぞく](#澄んだ水をのぞく) · [潮だまりに波を打ち込む](#潮だまりに波を打ち込む) · [地面に雲を置く](#地面に雲を置く) · [斜面に粉の雲を流す](#斜面に粉の雲を流す) · [斜面に岩を転がす](#斜面に岩を転がす) · [動くものをぶれさせる](#動くものをぶれさせる) · [水平線をかすませる](#水平線をかすませる) · [何万個もの岩を置く](#何万個もの岩を置く) · [垂れた布をなめらかに描く](#垂れた布をなめらかに描く) · [マネキンに服を着せる](#マネキンに服を着せる) · [泡を壁に滑らせる](#泡を壁に滑らせる) · [2 フレーム間の動きを追う](#2-フレーム間の動きを追う) · [水風船のシミュレーション](#水風船のシミュレーション) · [ナメクジを這わせる](#ナメクジを這わせる) · [液を滴らせて糸を引く](#液を滴らせて糸を引く) · [縄をよる](#縄をよる) · [落ち葉を降らせる](#落ち葉を降らせる) · [レンズを通して見る](#レンズを通して見る) · [保存した状態から描く](#保存した状態から描く) · [GPU でのカーネル実行](#gpu-でのカーネル実行) · [自然環境音の合成とプレビュー動画の作成](#自然環境音の合成とプレビュー動画の作成) · [CLI リファレンス](#cli-リファレンス) · [Rust ライブラリとしての利用例](#rust-ライブラリとしての利用例) · [領域、追加の画像、状態の保存](#領域追加の画像状態の保存)
 - [4. 数式と実装の対応](#4-数式と実装の対応)
@@ -43,9 +43,9 @@
 
 ライブラリと CLI のビルドには Rust と Cargo **1.85 以上**（Edition 2021）が必要です。診断には Python **3.10 以上**、OpenCV、NumPy を、動画化には libx264 と libx265 に対応した FFmpeg と FFprobe を任意で使用します。
 
-### macOS での実測 · 2027-01-01 JST
+### macOS での実測 · 2027-01-02 JST
 
-この章の数値は、すべて 1 台の Mac で得たものです。ツールのバージョンは v0.6.0 のものです。テスト件数には、それ以降の変更も含みます。音声の時間は v0.4.0 のコードで、スモークレンダリングの所要時間は v0.3.0 と v0.2.0 で測定した値で、どちらも測り直していません。音声の時間を計測したときの load average は約 4 でした。
+この章の数値は、すべて 1 台の Mac で得たものです。テスト件数とツールのバージョンは v0.6.1 のものです。音声の時間は v0.4.0 のコードで、スモークレンダリングの所要時間は v0.3.0 と v0.2.0 で測定した値で、どちらも測り直していません。音声の時間を計測したときの load average は約 4 でした。
 
 | 項目 | この Mac での実測値 |
 | --- | --- |
@@ -267,7 +267,7 @@ v0.1.2 の Linux 仮想マシンでは、テーブルの計算は皮膚 1 種類
 cargo test --locked --features adult-motion --lib soft_tissue
 ```
 
-cargo の feature `adult-motion`（既定では無効）は、[NatuPy](https://github.com/mino-minomushi/NatuPy) のケース `400_bra` を Rust に移植した `soft_tissue::SwayModel` を追加します。**成人のアバター専用**で、呼び出し側が成人であることを確認する必要があります。医学的な正確さや衣類の性能は保証しません。上のコマンドはこのモデルのテストを実行します。自分のクレートで使う場合は `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0 --features adult-motion` を実行してください。
+cargo の feature `adult-motion`（既定では無効）は、[NatuPy](https://github.com/mino-minomushi/NatuPy) のケース `400_bra` を Rust に移植した `soft_tissue::SwayModel` を追加します。**成人のアバター専用**で、呼び出し側が成人であることを確認する必要があります。医学的な正確さや衣類の性能は保証しません。上のコマンドはこのモデルのテストを実行します。自分のクレートで使う場合は `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.1 --features adult-motion` を実行してください。
 
 ### 肌を流れる液体
 
@@ -643,7 +643,7 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 ### Rust ライブラリとしての利用例
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.1
 ```
 
 Cargo は依存クレートの release プロファイルを無視します。上記の速度を得るには、利用する側のワークスペースの `[profile.release]` に `codegen-units = 1` と `lto = "fat"` を設定してください。出力はこの設定に左右されません。
@@ -1477,6 +1477,7 @@ Claude Opus 5.6 などのマルチモーダルモデルに、元の 2 枚、診�
 - **v0.4.0** では、岩に当たる水のしぶき、泡、気泡と濡れた岩、動く体が貫通しない重ね着の布、前のフレームと背景の動きおよび有効性のマスク、balanced の音声プロファイル、衝突の保存、エージェント用スキル、`adult-motion` を有効にした場合の成人アバターの二次的な揺れを追加しました。既定の画像と音は v0.3.0 とバイト単位で同じです。
 - **v0.5.0** では、`wgpu` を有効にした場合の組み込みシーンの GPU 下見と比較、`verify` で照合できるレンダリングの証明、降る雪と積もる雪、澄んだ海水、濡れた石、近くで聞く 2 つの環境音、手続き的な歩き方と表面、制作のコツを追加しました。CPU の既定の出力は v0.4.0 とバイト単位で同じです。
 - **v0.6.0** では、線形ブレンドスキニングによる骨格と重みの転送、骨格で動く重ね着の衣類、BS.1770 のラウドネス、計測済みの一覧と `sfx` コマンドを備えた手続き的な効果音、出来事の時刻に合わせたミキシングを追加しました。組み込みシーンの画像と `audio` の音は v0.5.0 とバイト単位で同じです。
+- **v0.6.1** では、GPU と CPU の一致を共有できるファイルにする `parity report` と `parity compare`、CI のソフトウェアアダプタでの GPU の検査、シーンを CPU から GPU へ移すための Tips を追加しました。組み込みシーンの画像と `audio` の音は v0.6.0 とバイト単位で同じです。
 - **作業中:** 1 ビットも変えない高速化（[#1](https://github.com/tuzuminami/symplect3d/issues/1)）。
 - **今後の検討:** 流体として解く砕ける波。方向性であり、時期は決めていません。
 
@@ -1485,7 +1486,7 @@ Claude Opus 5.6 などのマルチモーダルモデルに、元の 2 枚、診�
 - **移植したコードとデータ。** `soft_tissue`（feature `adult-motion`）は、mino-minomushi（るー、`@ru__ru__ru__ru`）による [NatuPy](https://github.com/mino-minomushi/NatuPy)（MIT）の Rust 移植です。正弦、余弦、指数関数、べき乗は [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）に従います。
 - **設計の着想のみ（コードと素材は含みません）。** Yong Su 氏の [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、Nullframe, Inc. の [Physika](https://github.com/voyager-so/physika)（MIT OR Apache-2.0）、Jingyu Zhou、Chenyang Zhou、Junjie Cao、Miles Macklin、Anka He Chen の各氏による [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。効果音の構成の着想は Wyzowl の [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）から得ました。スキンウェイトの転送は、Rinat Abdrashitov 氏の [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）の手法に従っています。コードは含まず、1 つのテストが同実装の計算値と比較します。
 - **コミュニティによる検証。** `@kininarunote34`（きになるノート LAB）さんには、Linux の Ryzen 9 5950X（32 スレッド）で検証し、`--motion` と `audio` への意見をいただきました。`@proxyhikaru` さんには、Windows 11 の Core i7-13620H で CPU のみの描画と独自シーンを検証していただきました。JukaStudio さんは、Rust 1.85.1 と CPU を使い、Linux（4 スレッド）と Windows の Ryzen 7 9700X（16 スレッド）で v0.3.0 を検証し、Blender 4.5.9 LTS の Cycles（CPU）とも比較してくださいました（[#132](https://github.com/tuzuminami/symplect3d/issues/132)）。
-- **AI ワークフロー。** このプロジェクトの開発には、Codex Astra、Codex Sol、Claude Opus 5.6、Claude Sonnet 5.6、Gemini 4 Neon が参加しています。
+- **AI ワークフロー。** このプロジェクトの開発には、Codex Astra、Codex Sol、Claude Opus 5.6、Claude Sonnet 5.6、Claude Mythos、Gemini 4 Neon が参加しています。
 
 固定したコミットとライセンスは [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) にまとめています。
 

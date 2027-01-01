@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-02
+
+This release makes the agreement of a GPU with the CPU a file to share and to compare, and CI now runs the GPU code. The images of the built-in scenes and the WAV files of `audio` have the same bytes as in v0.6.0. The default build gains no dependency. No breaking changes.
+
 ### Added
 
 - CI runs the GPU tests, a bit comparison of the particle step and a small `parity` of both scenes on Mesa's lavapipe for every pull request. The GPU tests fail without an adapter, and the log names the driver and shows the particle, render and parity comparisons. This finds regressions of the shaders and of the comparisons, not differences of real GPUs. The job also checks what ran: it fails when one of the GPU tests that `scripts/check_gpu_ci.py` names does not run and pass, when a test that is not on its list of long tests is ignored, when a particle or `parity` comparison is missing or runs with other conditions, or when native f32 is not used.

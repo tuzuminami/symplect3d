@@ -90,6 +90,8 @@ Keep an optimization only if it lowers the CPU time. If a change alters the outp
    gh release create vX.Y.Z --verify-tag --title vX.Y.Z --notes-file path/to/notes.md
    ```
 
+   If the [GPU verification guides](docs/gpu-verification.md) link to a parity report of this release, build it from a clean checkout of the tag and add the file to the end of this command, with the name that the guides use.
+
 Before tagging, run `python3 scripts/release_check.py --binary target/release/symplect3d --out out/release-check --baseline <previous release binary> --full` and put the record in the notes. See [release checks](docs/release-checks.md).
 
 A release is finished only when `gh release view vX.Y.Z` shows it.
