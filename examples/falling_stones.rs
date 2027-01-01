@@ -594,7 +594,8 @@ fn replace<T>(path: &Path, write: impl FnOnce(&Path) -> io::Result<T>) -> io::Re
         .inspect_err(|_| drop(fs::remove_file(&temp)))
 }
 
-/// Gives `new` the owner, the group and the permissions of `old`, or fails.
+/// Gives `new` the owner, the group and the lower nine permission bits of `old`, or fails. Access
+/// control lists and the other bits are not copied.
 #[cfg(unix)]
 fn copy_access(old: &Metadata, new: &Path) -> io::Result<()> {
     let found = fs::metadata(new)?;
@@ -604,7 +605,7 @@ fn copy_access(old: &Metadata, new: &Path) -> io::Result<()> {
     fs::set_permissions(new, Permissions::from_mode(old.mode() & 0o777))
 }
 
-/// The old file is writable, and the standard library knows no other permission here.
+/// Copies nothing. The old file is writable, and the standard library knows no other permission here.
 #[cfg(not(unix))]
 fn copy_access(_: &Metadata, _: &Path) -> io::Result<()> {
     Ok(())

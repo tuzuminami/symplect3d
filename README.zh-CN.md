@@ -383,7 +383,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 - **按事件时间发声** — `audio::SoundTimeline` 按撞击（`rigid::impacts`）和落步（`Gait::strikes`）的时间、依听者位置混合声音，可参见示例 `falling_stones` 和 `scripts/sound_sheet.py`。
 - **响度** — `audio::measure_loudness` 按 ITU-R BS.1770 测量响度与真峰值，WAV 文件现在可以保持信号原有电平。
 
-目前还没有人用耳朵评判过新增的声音。内置场景的图像和 `audio` 的声音与 0.5.0 逐字节相同。在本次发布所用的 Mac 上，默认构建的 1221 项 Rust 测试通过（另有 11 项 ignored），256 项 Python 测试通过（[实测数据](docs/guide.zh-CN.md#macos-实测--2027-01-01-jst)）。全部改动及其限制见[更新日志](CHANGELOG.md)（英文）。
+项目所有者试听了供试听的音频，整体评价良好；没有逐个评价各个声音，也没有评价混音。内置场景的图像和 `audio` 的声音与 0.5.0 逐字节相同。在本次发布所用的 Mac 上，默认构建的 1221 项 Rust 测试通过（另有 11 项 ignored），256 项 Python 测试通过（[实测数据](docs/guide.zh-CN.md#macos-实测--2027-01-01-jst)）。全部改动及其限制见[更新日志](CHANGELOG.md)（英文）。
 
 ## 项目所有者的作品
 

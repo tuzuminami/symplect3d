@@ -513,8 +513,9 @@ impl Grains {
             // Most come in the middle of the spread.
             let share = 0.5 * (dice.roll() + dice.roll());
             let loud = dice.roll();
-            if let Some(start) = starts.get_mut(((self.from + self.spread * share) * RATE) as usize)
-            {
+            let frame = ((self.from + self.spread * share) * RATE) as usize;
+            // None begins in the first frame, where every sound is zero.
+            if let Some(start) = starts.get_mut(frame.max(1)) {
                 *start += scale * (0.15 + 0.85 * loud * loud);
             }
         }

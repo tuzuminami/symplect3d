@@ -149,6 +149,20 @@ fn every_sound_is_finite_free_of_clipping_and_offset_and_starts_and_ends_at_zero
             }
         }
     }
+    // With these seeds a grain is due in the first frame.
+    let ground = |ground| step(ground, 0.0);
+    cases.extend([
+        (Sfx::WaterDrop, 0.7, 1.0, 833),
+        (Sfx::WaterDrop, 0.7, 0.25, 556),
+        (Sfx::WaterDrop, 0.7, 4.0, 3_140),
+        (Sfx::WaterSplash, 0.7, 0.25, 8_757),
+        (Sfx::WaterSplash, 0.7, 1.0, 90_241),
+        (ground(FootstepGround::Concrete), 0.7, 1.0, 7_452),
+        (ground(FootstepGround::Limestone), 0.7, 1.0, 24_470),
+        (ground(FootstepGround::Basalt), 0.7, 1.0, 67_090),
+        (ground(FootstepGround::Snow), 0.7, 1.0, 45_086),
+        (step(FootstepGround::Concrete, 1.0), 0.7, 1.0, 2_974),
+    ]);
     cases.par_iter().for_each(|&(sfx, strength, size, seed)| {
         let sound = sound(sfx, strength, size, seed);
         let case = format!("{sfx:?}, strength {strength}, size {size}, seed {seed}");

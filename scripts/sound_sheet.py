@@ -10,6 +10,9 @@ examples/falling_stones.rs: an object with `schema_version` 1, `audio` with
 top to bottom, the strength of every event, the waveform of each channel, the
 spectrogram and the loudest events from close by. The tool fails if the list
 does not fit the file. It cannot tell how the sound is heard.
+
+The JSON file may have up to 64 MiB, and the names of the sounds and of the WAV
+file up to 255 characters.
 """
 
 import argparse
@@ -31,19 +34,58 @@ WIDTH, LEFT, RIGHT = 1600, 96, 28
 PLOT = WIDTH - LEFT - RIGHT
 MAX_SECONDS = 600
 MAX_EVENTS = 100_000
+MAX_JSON_BYTES = 64 * 2**20
+MAX_NAME = 255
+MAX_TEXT = 2 * MAX_NAME  # A name and what the sheet writes beside it.
 STATUSES = "whole", "cut", "outside", "over_limit"
 WINDOW = 2048
 LOW_HZ, HIGH_HZ, RANGE_DB = 50.0, 20_000.0, 80.0
 BEFORE_S, AFTER_S = 0.010, 0.040
 
 
+def check_text(words, what, longest):
+    """Refuses what cannot be drawn. OpenCV crashes on a lone surrogate, which JSON and names
+    of files can hold."""
+    if len(words) > longest:
+        raise ValueError(f"{what} has more than {longest} characters")
+    try:
+        words.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{what} is not valid Unicode: {words!a}") from error
+
+
+def wav_layout(stream):
+    """The valid bits of a sample and the bytes of the data, as the headers of the chunks give
+    them. The module wave rounds both."""
+    stream.seek(12)
+    bits = None
+    while len(head := stream.read(8)) == 8:
+        name, size = head[:4], int.from_bytes(head[4:], "little")
+        if name == b"data":
+            return bits, size
+        body = stream.tell()
+        if name == b"fmt ":
+            layout = stream.read(min(size, 20))
+            # The extensible format tells the valid bits apart from those of the container.
+            extensible = layout[:2] == b"\xfe\xff"
+            bits = int.from_bytes(layout[18:20] if extensible else layout[14:16], "little")
+        stream.seek(body + size + size % 2)
+    return bits, 0
+
+
 def read_wav(path):
     """Samples from -1 to 1 as [frame, channel], and the sample rate."""
     try:
-        with wave.open(str(path), "rb") as stream:
+        with open(path, "rb") as file, wave.open(file, "rb") as stream:
             channels, width, rate, frames = stream.getparams()[:4]
-            if channels not in (1, 2) or width not in (2, 3) or not 8000 <= rate <= 192_000:
+            start = file.tell()
+            bits, size = wav_layout(file)
+            file.seek(start)
+            depth_fits = bits in (16, 24) and bits == 8 * width
+            if channels not in (1, 2) or not depth_fits or not 8000 <= rate <= 192_000:
                 raise ValueError(f"expected 16 or 24 bits, 1 or 2 channels and 8 to 192 kHz: {path}")
+            if size % (channels * width):
+                raise ValueError(f"the data ends within a frame: {path}")
             if not 0 < frames <= MAX_SECONDS * rate:
                 raise ValueError(f"expected a sound of up to {MAX_SECONDS} s: {path}")
             data = stream.readframes(frames)
@@ -67,18 +109,27 @@ def number(value, what, low, high):
     return value
 
 
+def equals(value, wanted):
+    """Whether JSON gives this number. In Python, true equals 1."""
+    return not isinstance(value, bool) and value == wanted
+
+
 def read_events(path, frames, rate):
     """The events, after checking that they belong to a file of this length."""
+    with open(path, "rb") as stream:
+        text = stream.read(MAX_JSON_BYTES + 1)
+    if len(text) > MAX_JSON_BYTES:
+        raise ValueError(f"expected a JSON file of up to {MAX_JSON_BYTES} bytes: {path}")
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(text.decode("utf-8"))
     except (ValueError, RecursionError) as error:
         raise ValueError(f"invalid JSON file {path}: {error}") from error
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
+    if not isinstance(data, dict) or not equals(data.get("schema_version"), 1):
         raise ValueError(f"expected an object with schema_version 1: {path}")
     audio, events = data.get("audio"), data.get("events")
     if not isinstance(audio, dict) or not isinstance(events, list) or len(events) > MAX_EVENTS:
         raise ValueError(f"expected audio and up to {MAX_EVENTS} events: {path}")
-    if (audio.get("sample_rate_hz"), audio.get("frames")) != (rate, frames):
+    if not equals(audio.get("sample_rate_hz"), rate) or not equals(audio.get("frames"), frames):
         raise ValueError(f"the events belong to a sound of another length or rate: {path}")
     for i, event in enumerate(events):
         what = f"event {i}"
@@ -95,6 +146,7 @@ def read_events(path, frames, rate):
             number(gain, f"{what}: gains", 0, 1e12)
         if not isinstance(event.get("sound"), str) or event.get("status") not in STATUSES:
             raise ValueError(f"{what} needs a sound and a known status")
+        check_text(event["sound"], f"{what}: sound", MAX_NAME)
         # Half a sample, and a little for the rounding of the decimal numbers.
         if not isinstance(frame, int) or abs(frame - time * rate) > 0.5 + 1e-6 * rate:
             raise ValueError(f"{what}: audio_frame {frame} is not the one closest to {time} s")
@@ -144,6 +196,7 @@ class Sheet:
 
     def text(self, words, x, y, color=SOFT, size=20, align="left"):
         """Text whose baseline is at y."""
+        check_text(words, "a text of the sheet", MAX_TEXT)
         if FACE is None:
             font, scale = cv2.FONT_HERSHEY_SIMPLEX, size / 34
             width = cv2.getTextSize(words, font, scale, 1)[0][0]
@@ -267,6 +320,8 @@ def main(argv=None):
     try:
         if args.out.suffix.lower() != ".png":
             raise ValueError("the output must be a .png file")
+        check_text(args.wav.name, "the name of the WAV file", MAX_NAME)
+        check_text(str(args.out), "the path of the output", 4096)
         samples, rate = read_wav(args.wav)
         events = read_events(args.events, len(samples), rate)
         image = draw(samples, rate, events, args.wav.name, args.zoom)
