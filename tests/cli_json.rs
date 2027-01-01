@@ -800,6 +800,11 @@ fn problems(value: &Value, rule: &Value, schema: &Value, at: &str, found: &mut V
             ("minLength", Text(text)) if (text.len() as f64) < rule.number() => {
                 fail("too short".into());
             }
+            ("pattern", Text(text)) if rule.text() == "\\S" => {
+                if text.trim().is_empty() {
+                    fail("blank".into());
+                }
+            }
             ("pattern", Text(text)) => {
                 let digits = match rule.text() {
                     "^[0-9a-f]{16}$" => {
@@ -1212,6 +1217,8 @@ fn the_schema_of_parity_reports_finds_wrong_documents() {
         ("adapter", "path", text("name")),
         ("generator", "git_commit", Some(Number(1.0))),
         ("generator", "git_commit", text("unknown")),
+        ("generator", "version", text("   ")),
+        ("particles", "workload", text("   ")),
         ("adapter", "software", Some(Null)),
         ("particles", "comparison", text("threshold")),
         ("particles", "initial_hash", text("3357987308E37974")),
@@ -1490,14 +1497,29 @@ fn the_parity_report_of_this_gpu_matches_the_schema() {
     let note = "parity compare will not accept this report";
     assert_eq!(stdout.contains(note), !usable, "{stdout}");
     fs::write(dir.0.join("recorded.json"), RECORDED).unwrap();
-    let compare = ["parity", "compare", "recorded.json", "private/report.json"];
-    let output = dir.command(&compare).output().unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(output.status.success(), usable, "{stderr}");
-    if !usable {
-        assert!(
-            stderr.contains("not comparable: the second report"),
-            "{stderr}"
+    // The recorded report stays at its version, which a later one cannot be compared with.
+    let same_version =
+        report["generator"]["version"] == parse(RECORDED).unwrap()["generator"]["version"];
+    for (first, comparable) in [
+        ("private/report.json", true),
+        ("recorded.json", same_version),
+    ] {
+        let compare = ["parity", "compare", first, "private/report.json"];
+        let output = dir.command(&compare).output().unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            output.status.success(),
+            usable && comparable,
+            "{first}: {stderr}"
         );
+        if !comparable {
+            assert!(stderr.contains("not comparable: versions"), "{stderr}");
+        }
+        if !usable {
+            assert!(
+                stderr.contains("the second report is from a build"),
+                "{stderr}"
+            );
+        }
     }
 }

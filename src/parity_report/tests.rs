@@ -292,16 +292,32 @@ fn reports_under_other_conditions_get_no_verdict() {
             }
         }
     }
-    let mut short = sample();
-    let p = &mut short.particles;
-    p.steps = 19;
-    for trace in [Some(&mut p.cpu), p.native.as_mut(), Some(&mut p.exact)] {
-        let trace = trace.unwrap();
-        trace.steps.pop();
-        trace.one_launch = trace.steps[18];
+    // Steps that both reports lack could hide a difference, whatever their commits are.
+    for steps in [1, 19] {
+        let mut short = sample();
+        let p = &mut short.particles;
+        p.steps = steps;
+        for trace in [Some(&mut p.cpu), p.native.as_mut(), Some(&mut p.exact)] {
+            let trace = trace.unwrap();
+            trace.steps.truncate(steps as usize);
+            trace.one_launch = trace.steps[steps as usize - 1];
+        }
+        let short = read(&short);
+        let mut other = short.clone();
+        other.generator.git_commit = Some("f".repeat(40));
+        let lacks = |name| format!("the {name} report has a step count of {steps}, not 20");
+        for (pair, reasons) in [
+            ([&short, &good], vec![lacks("first")]),
+            ([&good, &short], vec![lacks("second")]),
+            ([&short, &short], vec![lacks("first"), lacks("second")]),
+            ([&short, &other], vec![lacks("first"), lacks("second")]),
+        ] {
+            let e = judge_quietly(pair).unwrap_err();
+            assert!(e.get_ref().unwrap().is::<NotComparable>(), "{e}");
+            let expected = format!("the reports are not comparable: {}", reasons.join("; "));
+            assert_eq!(e.to_string(), expected);
+        }
     }
-    let e = judge_quietly([&good, &short]).unwrap_err();
-    assert!(e.to_string().contains("step counts 20 and 19"), "{e}");
 
     // Two builds without a commit could come from any two sources.
     let mut unknown = sample();
@@ -404,33 +420,44 @@ fn a_report_with_wrong_contents_is_refused() {
         ("Example", "\u{2028}", "control character"),
         ("Example", "\u{2029}", "control character"),
         // Two empty texts would agree with each other.
-        ("0.6.0", "", "version must not be empty"),
-        ("x86_64", "", "arch must not be empty"),
-        ("\"linux\"", "\"\"", "os must not be empty"),
+        ("0.6.0", "", "version must not be blank"),
+        ("x86_64", "", "arch must not be blank"),
+        ("\"linux\"", "\"\"", "os must not be blank"),
         (
             "\"os_version\": null",
             "\"os_version\": \"\"",
-            "os_version must not be empty",
+            "os_version must not be blank",
         ),
-        ("\"vulkan\"", "\"\"", "api must not be empty"),
-        ("\"example\"", "\"\"", "driver must not be empty"),
+        ("\"vulkan\"", "\"\"", "api must not be blank"),
+        ("\"example\"", "\"\"", "driver must not be blank"),
         (
             "\"driver_info\": null",
             "\"driver_info\": \"\"",
-            "driver_info must not be empty",
+            "driver_info must not be blank",
         ),
         (
             "Other GPU (vulkan, hardware)",
             "",
-            "failed_adapters must not be empty",
+            "failed_adapters must not be blank",
         ),
-        ("snow_in_gusty_wind", "", "workload must not be empty"),
-        ("fnv1a64_f32_le", "", "state_hash must not be empty"),
-        ("snow_shore_macro", "", "scene must not be empty"),
+        ("snow_in_gusty_wind", "", "workload must not be blank"),
+        ("fnv1a64_f32_le", "", "state_hash must not be blank"),
+        ("snow_shore_macro", "", "scene must not be blank"),
         (
             "\"not_covered\": [",
             "\"not_covered\": [\"\",",
-            "not_covered must not be empty",
+            "not_covered must not be blank",
+        ),
+        ("0.6.0", "   ", "version must not be blank"),
+        ("snow_in_gusty_wind", " \\t", "workload must not be blank"),
+        // Whole numbers keep their value in any spelling.
+        ("\"steps\": 20", "\"steps\": 2.1e1", "hashes for 21 steps"),
+        ("\"steps\": 20", "\"steps\": 20.5", "steps must be a whole"),
+        ("\"samples\": 1", "\"samples\": 0.0", "be positive"),
+        (
+            "\"psnr_db\": 50.00",
+            "\"psnr_db\": -0.001",
+            "psnr_db is out of range",
         ),
         ("{", "[{", "not valid JSON"),
     ] {
@@ -446,6 +473,51 @@ fn a_report_with_wrong_contents_is_refused() {
     let added = text.replace("\"steps\": 20", "\"steps\": 20, \"later\": [{}]");
     let added = added.replacen('{', "{\"later\": 1,", 1);
     assert_eq!(Report::from_text(&added).unwrap(), read(&sample()));
+}
+
+/// The schema asks for integers, and JSON Schema does not care how they are written.
+#[test]
+fn whole_numbers_may_have_any_spelling_of_json() {
+    for (word, value) in [
+        ("0", Some(0)),
+        ("-0.0", Some(0)),
+        ("0e-99999999999", Some(0)),
+        ("20", Some(20)),
+        ("20.0", Some(20)),
+        ("2e1", Some(20)),
+        ("0.2E+2", Some(20)),
+        ("2000e-2", Some(20)),
+        ("18446744073709551615", Some(u64::MAX)),
+        ("18446744073709551616", None),
+        ("1e20", None),
+        ("1e99999999999", None),
+        ("20.5", None),
+        // A float would round this to 20.
+        ("20.00000000000000000001", None),
+        ("2e-1", None),
+        ("-1", None),
+    ] {
+        assert_eq!(whole(word), value, "{word}");
+    }
+    assert!(to_whole::<u8>(Value::Number("2.55e2".into()), "x").is_ok());
+    assert!(to_whole::<u8>(Value::Number("2.56e2".into()), "x").is_err());
+
+    let text = sample().to_json().to_string();
+    let mut other = text.clone();
+    for (from, to) in [
+        ("\"schema_version\": 1", "\"schema_version\": 1.0"),
+        ("\"steps\": 20", "\"steps\": 2e1"),
+        ("\"width\": 640", "\"width\": 6.4E2"),
+        ("\"frame\": 0", "\"frame\": 0.0"),
+        ("\"samples\": 1", "\"samples\": 1.0"),
+        ("\"max_channel_diff\": 255", "\"max_channel_diff\": 255.0"),
+        ("_mismatch_px\": 200", "_mismatch_px\": 2e2"),
+        ("_mismatch_px\": 30", "_mismatch_px\": 3e1"),
+    ] {
+        assert!(other.contains(from), "{from}");
+        other = other.replacen(from, to, 1);
+    }
+    assert_eq!(Report::from_text(&other).unwrap(), read(&sample()));
 }
 
 #[test]
@@ -484,6 +556,11 @@ fn numbers_that_no_picture_has_are_refused() {
         (Some(48.13), 0.9, 1, 0.0, true),
         (Some(106.55), 1.0, 1, 0.0, false),
         (Some(48.11), 0.9, 1, 0.0, false),
+        // The sum of the squares is 2 or 3 here, and would have to lie between whole numbers.
+        (Some(103.52), 1.0, 1, 0.0, true),
+        (Some(101.76), 1.0, 1, 0.0, true),
+        (Some(105.0), 1.0, 1, 0.0, false),
+        (Some(102.6), 1.0, 1, 0.0, false),
         // One outlier by 51 alone, and with all others by 2.
         (Some(72.38), 1.0, 51, one, true),
         (Some(42.10), 1.0, 51, one, true),
@@ -509,6 +586,23 @@ fn numbers_that_no_picture_has_are_refused() {
             is_possible(psnr_db, ssim, max, outlier_pct),
             possible,
             "{what}"
+        );
+    }
+    // A share of outliers without any, which the writer would round to 0.
+    for (max, outlier_pct, possible) in
+        [(1, "0.000004", false), (2, "1e-9", false), (2, "0.0", true)]
+    {
+        let text = image(Some(75.61), 1.0, max, 0.0).to_string();
+        let text = text.replace(
+            "\"outlier_pct\": 0.00000",
+            &format!("\"outlier_pct\": {outlier_pct}"),
+        );
+        assert!(text.contains(outlier_pct), "{text}");
+        let fields = Fields::new(json::parse(&text).unwrap(), "a picture").unwrap();
+        assert_eq!(
+            Distance::read(fields, 640 * 360).is_ok(),
+            possible,
+            "{text}"
         );
     }
     // Also if the picture does not claim to pass.

@@ -40,7 +40,7 @@
         },
         "version": {
           "type": "string",
-          "minLength": 1
+          "pattern": "\\S"
         },
         "git_commit": {
           "description": "The commit of the sources. null if the build did not know it, for example from a downloaded archive. Such a report cannot be compared with another.",
@@ -59,12 +59,12 @@
         },
         "arch": {
           "type": "string",
-          "minLength": 1
+          "pattern": "\\S"
         },
         "os": {
           "description": "For example linux, macos or windows.",
           "type": "string",
-          "minLength": 1
+          "pattern": "\\S"
         },
         "debug": {
           "description": "Whether this was a debug build. The bits do not depend on it.",
@@ -78,7 +78,7 @@
         "string",
         "null"
       ],
-      "minLength": 1
+      "pattern": "\\S"
     },
     "adapter": {
       "description": "The graphics adapter, as its driver describes it. In these texts and in failed_adapters, [removed] stands for a word that the system gave as the name of the user, the computer or the home directory. Other private words of a driver would stay.",
@@ -97,7 +97,7 @@
         "api": {
           "description": "For example vulkan, metal, dx12 or gl.",
           "type": "string",
-          "minLength": 1
+          "pattern": "\\S"
         },
         "software": {
           "description": "Whether the adapter runs on the CPU. Such a report says nothing about a GPU.",
@@ -109,7 +109,7 @@
             "string",
             "null"
           ],
-          "minLength": 1
+          "pattern": "\\S"
         },
         "driver_info": {
           "description": "Usually the version of the driver.",
@@ -117,7 +117,7 @@
             "string",
             "null"
           ],
-          "minLength": 1
+          "pattern": "\\S"
         }
       }
     },
@@ -126,7 +126,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "minLength": 1
+        "pattern": "\\S"
       }
     },
     "particles": {
@@ -151,20 +151,21 @@
         "workload": {
           "description": "Name of the simulation. So far only snow_in_gusty_wind.",
           "type": "string",
-          "minLength": 1
+          "pattern": "\\S"
         },
         "particles": {
           "type": "integer",
           "minimum": 1
         },
         "steps": {
+          "description": "`parity report` always takes 20. `parity compare` gives no verdict if either report has another number.",
           "type": "integer",
           "minimum": 1
         },
         "state_hash": {
           "description": "The hash function of a state. So far only fnv1a64_f32_le: FNV-1a with 64 bits over the little-endian bytes of the 32-bit floats. First comes x of the positions of all particles, then y of all, then z of all, and then x, y and z of the velocities in the same way. Equal hashes of two reports mean equal bits up to an accidental collision. Within a report, the bits themselves were compared.",
           "type": "string",
-          "minLength": 1
+          "pattern": "\\S"
         },
         "initial_hash": {
           "$ref": "#/$defs/hash"
@@ -279,7 +280,7 @@
             "properties": {
               "scene": {
                 "type": "string",
-                "minLength": 1
+                "pattern": "\\S"
               },
               "beauty": {
                 "$ref": "#/$defs/image_or_null"
@@ -314,7 +315,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "minLength": 1
+        "pattern": "\\S"
       }
     },
     "pass": {
@@ -378,7 +379,7 @@
       ]
     },
     "image": {
-      "description": "The distance of a picture from that of the CPU. All four numbers follow from the same differences, and `parity compare` refuses those that no picture of this size can have.",
+      "description": "The distance of a picture from that of the CPU. `parity compare` refuses a number out of its range, and a PSNR, largest difference and share of outliers that do not fit together for a picture of this size. It does not check `ssim` against the others, except for equal pictures.",
       "type": "object",
       "required": [
         "psnr_db",
@@ -388,7 +389,7 @@
       ],
       "properties": {
         "psnr_db": {
-          "description": "null if the pictures are equal.",
+          "description": "Of the sum of the squared differences, which is a whole number. null if the pictures are equal.",
           "type": [
             "number",
             "null"
@@ -407,7 +408,7 @@
           "maximum": 255
         },
         "outlier_pct": {
-          "description": "Share of the pixels that differ by more than 2 code values, in percent.",
+          "description": "Share of the pixels that differ by more than 2 code values, in percent. 0 if max_channel_diff is at most 2.",
           "type": "number",
           "minimum": 0,
           "maximum": 100

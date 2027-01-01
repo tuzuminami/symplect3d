@@ -8,7 +8,7 @@ use symplect3d::field::{ParticleField, WindField};
 use symplect3d::glam::Vec3;
 use symplect3d::math::hash3;
 
-use super::{Particles, Trace};
+use super::{Particles, Trace, STEPS};
 use crate::acts_on_terminal;
 use crate::proof::is_bidi_control;
 #[cfg(feature = "wgpu")]
@@ -31,7 +31,6 @@ const WORKLOAD: &str = "snow_in_gusty_wind";
 const STATE_HASH: &str = "fnv1a64_f32_le";
 /// The size of the simulation that the documentation of `gpu_particles` records.
 const COUNT: u32 = 20_000;
-pub(super) const STEPS: u32 = 20;
 /// The time between two steps in seconds.
 const DT: f32 = 1.0 / 60.0;
 const DRAG: f32 = 6.0;

@@ -53,9 +53,9 @@
 | CPU / GPU / RAM | Apple M3 Pro · 高性能 5 コア + 高効率 6 コア · 14 コア GPU · 18 GB RAM |
 | Rust / Cargo | `1.101.0` · Clippy、rustdoc、テストは `1.85.0` でも成功 |
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
-| `cargo test --locked` | **1250 passed, 0 failed**、11 ignored · ライブラリ 344 + コマンドライン 60 + 統合 748 + サンプル 19 + ドキュメント 79 · コンパイラ警告 0 |
-| `cargo test --locked --features adult-motion` | **1258 passed, 0 failed**、11 ignored |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1293 passed, 0 failed**、11 ignored · Apple M3 Pro（Metal）で実行する `tests/gpu.rs` の 13 件と `tests/gpu_render.rs` の 6 件を含む |
+| `cargo test --locked` | **1251 passed, 0 failed**、11 ignored · ライブラリ 344 + コマンドライン 61 + 統合 748 + サンプル 19 + ドキュメント 79 · コンパイラ警告 0 |
+| `cargo test --locked --features adult-motion` | **1259 passed, 0 failed**、11 ignored |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1294 passed, 0 failed**、11 ignored · Apple M3 Pro（Metal）で実行する `tests/gpu.rs` の 13 件と `tests/gpu_render.rs` の 6 件を含む |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy は `--features wgpu`、`--features adult-motion`、`--all-features` でも、rustdoc は `--features wgpu` と `--all-features` でも同じ |
 | `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **264 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` も同じ |

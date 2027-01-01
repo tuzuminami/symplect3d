@@ -179,17 +179,17 @@ This works in every build and needs no GPU. It compares the particle states of t
 | Two GPUs or two drivers, both from the same release tag or commit | Yes |
 | `out/vulkan.json` and `out/dx12.json` from the steps above | Yes |
 | The recorded [report of the M3 Pro](parity-reports/apple-m3-pro-metal.json) and yours from a later commit of version 0.6.0 | Yes, while the CPU gives the same states |
-| Two versions, such as 0.6.0 and a later release | No |
+| Two versions, such as the recorded report of 0.6.0 and yours from 0.6.1 or later | No |
 | Two commits with different states on the CPU | No |
 | One of them from a build with uncommitted changes or from a downloaded archive | No |
 
-For example, this compares your GPU with the recorded one:
+For example, this compares your GPU with the recorded one. That report is from version 0.6.0, so a build of another version ends with `not comparable` here:
 
 ```bash
 cargo run --release --locked -- parity compare docs/parity-reports/apple-m3-pro-metal.json out/parity-report.json
 ```
 
-The result is only the same if every GPU also agrees with its CPU. Two GPUs that differ from the CPU in the same way count as different. An adapter that is not known to round like the CPU has no states of `gpu::NATIVE`. If only one report has them, they are compared with the CPU of the other report. The last line names what was compared. The pictures of two reports are never compared with each other. The command checks that each file agrees with itself. It cannot tell who made a file or whether someone edited it.
+The result is only the same if every GPU also agrees with its CPU. Two GPUs that differ from the CPU in the same way count as different. An adapter that is not known to round like the CPU has no states of `gpu::NATIVE`. If only one report has them, they are compared with the CPU of the other report. The last line names what was compared. The pictures of two reports are never compared with each other. The command checks that both files hold all 20 steps, and that each agrees with itself: its results fit its hashes, and the numbers of its pictures are in range. PSNR, largest difference and share of outliers also have to fit together. This does not prove that such pictures exist. It cannot tell who made a file or whether someone edited it.
 
 | Result | Exit code | Code with `--errors json` |
 | --- | --- | --- |

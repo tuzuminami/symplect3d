@@ -32,6 +32,9 @@ pub use run::report;
 
 const SCHEMA: &str = "symplect3d.parity_report";
 const SCHEMA_VERSION: u32 = 1;
+/// How many steps the particles take in every report. [compare] asks for all of them, because
+/// two reports that were cut short could hide a difference.
+const STEPS: u32 = 20;
 /// Much more than a report of this version needs.
 const MAX_BYTES: u64 = 1 << 20;
 /// The physics that only runs on the CPU, so that a report says nothing about it.
@@ -145,7 +148,7 @@ impl Trace {
         }
         if let Some(cpu) = cpu {
             let equal = fields.bool("equal")?;
-            let step = fields.optional("first_different_step", Fields::to_number)?;
+            let step = fields.optional("first_different_step", to_whole)?;
             let difference = trace.difference(cpu);
             let fits = match difference {
                 Some(Difference::Step(first)) => step == Some(first),
@@ -273,12 +276,50 @@ fn to_decimal(value: Value, name: &str) -> Result<f64, String> {
 }
 
 fn decimal(fields: &mut Fields, name: &str, range: RangeInclusive<f64>) -> Result<f64, String> {
-    let number = to_decimal(fields.take(name)?, name)?;
+    to_decimal_in(range, fields.take(name)?, name)
+}
+
+fn to_decimal_in(range: RangeInclusive<f64>, value: Value, name: &str) -> Result<f64, String> {
+    let number = to_decimal(value, name)?;
     if range.contains(&number) {
         Ok(number)
     } else {
         Err(format!("{name} is out of range"))
     }
+}
+
+/// Reads a whole number in any spelling of JSON, because the schema takes `20.0` and `2e1` for
+/// 20 too. Another program that copies a report may write these.
+fn to_whole<T: TryFrom<u64>>(value: Value, name: &str) -> Result<T, String> {
+    match value {
+        Value::Number(word) => whole(&word).and_then(|number| T::try_from(number).ok()),
+        _ => None,
+    }
+    .ok_or_else(|| format!("{name} must be a whole number in range"))
+}
+
+/// The exact value of a number in JSON, unless it is negative, has a fraction or is too large.
+fn whole(word: &str) -> Option<u64> {
+    let (number, exponent) = word.split_once(['e', 'E']).unwrap_or((word, "0"));
+    let (integer, fraction) = number.split_once('.').unwrap_or((number, ""));
+    let digits = [integer.trim_start_matches('-'), fraction].concat();
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        return Some(0);
+    }
+    if integer.starts_with('-') {
+        return None;
+    }
+    // The value is `digits` without the zeros at the end, times a power of ten.
+    let significant = digits.trim_end_matches('0');
+    let zeros = (digits.len() - significant.len()) as i64;
+    let power = i64::from(exponent.parse::<i32>().ok()?) - fraction.len() as i64 + zeros;
+    let scale = 10_u64.checked_pow(power.try_into().ok()?)?;
+    significant.parse::<u64>().ok()?.checked_mul(scale)
+}
+
+fn whole_number<T: TryFrom<u64>>(fields: &mut Fields, name: &str) -> Result<T, String> {
+    to_whole(fields.take(name)?, name)
 }
 
 /// The written distance of a picture from that of the CPU, see
@@ -292,13 +333,16 @@ struct Distance {
 }
 
 impl Distance {
-    /// Refuses numbers that no two pictures of this size have.
+    /// Refuses numbers out of their range, and those that [is_possible](Self::is_possible)
+    /// rules out.
     fn read(mut fields: Fields, pixels: u64) -> Result<Self, String> {
         let what = fields.what;
         let distance = Self {
-            psnr_db: fields.optional("psnr_db", to_decimal)?,
+            psnr_db: fields.optional("psnr_db", |value, name| {
+                to_decimal_in(0.0..=f64::MAX, value, name)
+            })?,
             ssim: decimal(&mut fields, "ssim", -1.0..=1.0)?,
-            max_channel_diff: fields.number("max_channel_diff")?,
+            max_channel_diff: whole_number(&mut fields, "max_channel_diff")?,
             outlier_pct: decimal(&mut fields, "outlier_pct", 0.0..=100.0)?,
         };
         if distance.is_possible(pixels as f64) {
@@ -308,8 +352,9 @@ impl Distance {
         }
     }
 
-    /// Whether the numbers fit together. All follow from the differences of the channels, which
-    /// are whole numbers.
+    /// Whether the PSNR, the largest difference and the share of outliers fit together. All
+    /// follow from the differences of the channels, which are whole numbers. This does not prove
+    /// that two such pictures exist: the SSIM only has to fit if they are equal.
     fn is_possible(&self, pixels: f64) -> bool {
         // Half a unit of the last written digit, and a little for the arithmetic here.
         const ROUNDED_PCT: f64 = 0.000_005_1;
@@ -325,8 +370,11 @@ impl Distance {
         let most = count(self.outlier_pct + ROUNDED_PCT).floor();
         let outliers = if largest > 2.0 {
             fewest.max(1.0)..=most
+        } else if self.outlier_pct == 0.0 {
+            0.0..=0.0
         } else {
-            fewest..=0.0
+            // Not even a small share that rounds to no pixel.
+            return false;
         };
         if largest == 0.0 || outliers.is_empty() {
             return false;
@@ -338,11 +386,22 @@ impl Distance {
         let usual = largest.min(2.0);
         let inside = (pixels - outliers.end()) * usual * usual;
         let greatest = 3.0 * (outliers.end() * largest * largest + inside);
-        let psnr = |squares: f64| {
-            let ratio = 255.0 * 255.0 * 3.0 * pixels / squares;
+        let psnr = |squares: u128| {
+            let ratio = 255.0 * 255.0 * 3.0 * pixels / squares as f64;
             10.0 / std::f64::consts::LN_10 * f64::from(portable::ln(ratio as f32))
         };
-        (psnr(greatest) - ROUNDED_DB..=psnr(least) + ROUNDED_DB).contains(&psnr_db)
+        // The sum is a whole number too, so few values of a high PSNR exist. Finds the least sum
+        // whose PSNR is not above the written one. A larger sum only has a lower one.
+        let (mut least, mut greatest) = (least as u128, greatest as u128);
+        while least < greatest {
+            let middle = least + (greatest - least) / 2;
+            if psnr(middle) <= psnr_db + ROUNDED_DB {
+                greatest = middle;
+            } else {
+                least = middle + 1;
+            }
+        }
+        (psnr(least) - psnr_db).abs() <= ROUNDED_DB
     }
 }
 
@@ -372,8 +431,8 @@ impl Scene {
             Ok::<_, String>(distance.is_some_and(|distance| limits.admit(&distance)))
         };
         let (beauty, clay) = (close("beauty")?, close("clay")?);
-        let surfaces = u64::from(fields.number::<u32>("surface_mismatch_px")?);
-        let wrong = surfaces + u64::from(fields.number::<u32>("depth_mismatch_px")?);
+        let surfaces = u64::from(whole_number::<u32>(&mut fields, "surface_mismatch_px")?);
+        let wrong = surfaces + u64::from(whole_number::<u32>(&mut fields, "depth_mismatch_px")?);
         if wrong > pixels {
             return Err(format!("{name:?} has more wrong pixels than pixels"));
         }
@@ -498,7 +557,7 @@ impl Report {
         if top.text("schema")? != SCHEMA {
             return Err(format!("schema must be {SCHEMA:?}"));
         }
-        let version = top.number::<u32>("schema_version")?;
+        let version = whole_number::<u32>(&mut top, "schema_version")?;
         if version != SCHEMA_VERSION {
             return Err(format!(
                 "this release reads schema_version {SCHEMA_VERSION}, not {version}"
@@ -509,7 +568,7 @@ impl Report {
             version, arch, os, ..
         } = &generator;
         for (name, text) in [("version", version), ("arch", arch), ("os", os)] {
-            not_empty(text, name)?;
+            not_blank(text, name)?;
         }
         if let Some(commit) = &mut generator.git_commit {
             if !is_commit(commit) {
@@ -558,7 +617,7 @@ impl Report {
             limits,
             width,
             height,
-            frame: i.number("frame")?,
+            frame: whole_number(&mut i, "frame")?,
             samples: positive(&mut i, "samples")?,
             scenes: i.list("scenes", |value| Scene::read(value, &limits, pixels))?,
         };
@@ -657,15 +716,16 @@ impl Report {
 }
 
 fn positive(fields: &mut Fields, name: &str) -> Result<u32, String> {
-    match fields.number(name)? {
+    match whole_number(fields, name)? {
         0 => Err(format!("{name} must be positive")),
         number => Ok(number),
     }
 }
 
-fn not_empty(text: &str, name: &str) -> Result<(), String> {
-    if text.is_empty() {
-        Err(format!("{name} must not be empty"))
+/// Two blank texts would agree with each other, although they say nothing.
+fn not_blank(text: &str, name: &str) -> Result<(), String> {
+    if text.trim().is_empty() {
+        Err(format!("{name} must not be blank"))
     } else {
         Ok(())
     }
@@ -674,7 +734,7 @@ fn not_empty(text: &str, name: &str) -> Result<(), String> {
 /// For [Fields::optional] and the items of a list.
 fn to_filled(value: Value, name: &str) -> Result<String, String> {
     let text = Fields::to_text(value, name)?;
-    not_empty(&text, name)?;
+    not_blank(&text, name)?;
     Ok(text)
 }
 
@@ -700,7 +760,8 @@ fn unknown_sources(generator: &Generator) -> Option<&'static str> {
 
 /// Why two reports cannot be compared. The adapter and the system may differ, and the kind of
 /// build, because it does not change the bits. Commits may differ if the CPU takes the same
-/// steps in both, because this shows that they ask the GPU for the same result.
+/// steps in both, because this shows that they ask the GPU for the same result. This takes all
+/// [STEPS], so a report with fewer is never comparable.
 fn obstacles([a, b]: [&Report; 2]) -> Vec<String> {
     let mut found = Vec::new();
     let mut same = |what: &str, a: &dyn fmt::Display, b: &dyn fmt::Display| {
@@ -713,7 +774,6 @@ fn obstacles([a, b]: [&Report; 2]) -> Vec<String> {
     let (p, q) = (&a.particles, &b.particles);
     same("workloads", &p.workload, &q.workload);
     same("particle counts", &p.count, &q.count);
-    same("step counts", &p.steps, &q.steps);
     same("hash functions", &p.state_hash, &q.state_hash);
     let [start, other] = [p, q].map(|particles| format!("{:016x}", particles.initial));
     same("initial states", &start, &other);
@@ -740,6 +800,12 @@ fn obstacles([a, b]: [&Report; 2]) -> Vec<String> {
         }
     }
     for (name, report) in [("first", a), ("second", b)] {
+        let steps = report.particles.steps;
+        if steps != STEPS {
+            found.push(format!(
+                "the {name} report has a step count of {steps}, not {STEPS}"
+            ));
+        }
         if let Some(why) = unknown_sources(&report.generator) {
             found.push(format!("the {name} report {why}"));
         }
