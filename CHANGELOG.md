@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+### Added
+
+- `docs/cpu-to-gpu-tips.md`, in English, Japanese and Simplified Chinese, helps to decide whether to move a CPU scene to a GPU renderer of its own, to port it with an AI agent and to check the result. It reports measured times and picture differences of one film, failures and fixes, and the results of two local language models. The renderer of that film is not part of symplect3d, and `render --gpu` does not change.
+
 ## [0.6.0] - 2027-01-01
 
 This release adds skeletons and garments that follow a body, and sound: loudness measures, effects of single events, a catalog and a mix at the times of events. Everything new comes from new commands and library APIs. The images of the built-in scenes and the WAV files of `audio` have the same bytes as in v0.5.0. The default build gains no dependency. No built-in scene uses the new blocks. No breaking change to the public API of v0.5.0 is known. The project owner listened to audition audio of the new sounds and judged it favorably as a whole. Neither the single sounds nor a mix has been judged.

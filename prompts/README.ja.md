@@ -30,7 +30,7 @@
 
 **制作ワークフロー・依頼文（v0.5.0）**　[4K ASMR 映像 2 本: 牡丹雪の街角と、地中海の浜のカニ](v050-snow-crab-asmr-tips.ja.md)
 
-**進め方の Tips**　[画像生成とコーディングエージェントを組み合わせる](ai-image-prompt-workflow.ja.md)
+**進め方の Tips**　[画像生成とコーディングエージェントを組み合わせる](ai-image-prompt-workflow.ja.md) · [CPU から GPU への切り替え](../docs/cpu-to-gpu-tips.ja.md)（コピーして使える依頼文つき）
 
 どの依頼にも[共通ルール](originals/common-rules.md)が適用されています。滝を指定した依頼文は残っていません。[見落とされた用途の調査](originals/waterfall-survey.md)が出発点で、そのような用途についてのオーナーの質問を受けて作られました。09 は静止画のみです。4K の 1 フレームに 14.6 秒かかり、動画は約 73 分になる見込みだったため、制作を見送りました。
 

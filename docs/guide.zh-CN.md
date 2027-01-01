@@ -556,7 +556,7 @@ cargo build --release --features wgpu
 ./target/release/symplect3d parity --json ./out/parity.json
 ```
 
-`render --gpu` 用硬件 GPU 绘制两个内置场景，不需要窗口。CPU 的画面仍是基准：GPU 的画面与它接近，但字节不同，也可能因 GPU 和驱动而异。请用它试验光照、相机和时间，最终画面则不加 `--gpu` 渲染。找不到硬件 GPU 时命令会失败，不会改用 CPU。加上 `--gpu-allow-software` 后，也接受 lavapipe 等在 CPU 上运行的驱动；它们用于测试，并不会更快。GPU 每像素最多接受 4096 个样本，超过时会在渲染或写入任何内容之前报错。macOS 与 Google Colab 上的准备步骤见 [GPU 验证指南](gpu-verification.zh-CN.md)。
+`render --gpu` 用硬件 GPU 绘制两个内置场景，不需要窗口。CPU 的画面仍是基准：GPU 的画面与它接近，但字节不同，也可能因 GPU 和驱动而异。请用它试验光照、相机和时间，最终画面则不加 `--gpu` 渲染。找不到硬件 GPU 时命令会失败，不会改用 CPU。加上 `--gpu-allow-software` 后，也接受 lavapipe 等在 CPU 上运行的驱动；它们用于测试，并不会更快。GPU 每像素最多接受 4096 个样本，超过时会在渲染或写入任何内容之前报错。macOS 与 Google Colab 上的准备步骤见 [GPU 验证指南](gpu-verification.zh-CN.md)。如需自行编写渲染程序，把自己的场景迁移到 GPU，请参阅[从 CPU 迁移到 GPU 的技巧](cpu-to-gpu-tips.zh-CN.md)。
 
 `parity` 用两者渲染同一帧，输出耗时，并比较画面、表面 ID 和深度。它会比较每一次运行的画面，包括计时的各次。只要有一次的 PSNR 低于 50 dB、SSIM 低于 0.99、相差 2 个色阶以上的像素超过 0.1%，或者显示另一个表面的像素与深度相差超过 1% 的像素合计超过 0.1%，就以退出码 `1` 失败。显示的数值来自第一次失败的运行；如果没有失败，则来自第一次运行。通道的最大差值只显示，不设上限，因为擦过边缘的光线可能在一边命中、在另一边未命中，使个别像素变化很大。
 

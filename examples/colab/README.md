@@ -123,4 +123,5 @@ This guide describes what the notebook does. It is not a record of a run: NVIDIA
 ## More information
 
 - [GPU verification guide](../../docs/gpu-verification.md): what each check measures, and how to verify on macOS.
+- [Tips for moving a scene from CPU to GPU](../../docs/cpu-to-gpu-tips.md): when a port pays off, how to check it, and how to use Colab for a short time from a terminal.
 - [symplect3d README](../../README.md)

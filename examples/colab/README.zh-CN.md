@@ -121,4 +121,5 @@
 ## 相关资料
 
 - [GPU 验证指南](../../docs/gpu-verification.zh-CN.md)：各项检查的内容，以及 macOS 上的验证方法
+- [从 CPU 迁移到 GPU 的技巧](../../docs/cpu-to-gpu-tips.zh-CN.md)：如何判断是否值得迁移、如何确认移植是否正确，以及如何从终端临时使用 Colab
 - [symplect3d README](../../README.zh-CN.md)
