@@ -133,7 +133,7 @@ python3 scripts/model_judge.py seal hidden-task.json    # prints the label and t
 python3 scripts/model_judge.py verify hidden-task.json  # later: does it match the commitment?
 ```
 
-Add the output to `sealed` in `benchmarks/modeling/hidden.json` before the work on #189 to #191 is finished, and update its hash in `compliance/sources.json`. A campaign must hold every task in this list, so a committed one cannot be left out. The list is empty now, so no campaign can be judged yet.
+Add the output to `sealed` in `benchmarks/modeling/hidden.json` before the work on #189 to #191 is finished, and update its hash in `compliance/sources.json`. A campaign must hold every task in this list, so a committed one cannot be left out. The list now holds one task, `sealed-01`, whose text is kept outside the repository.
 
 ## Contract of the symplect3d arm
 

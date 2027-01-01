@@ -741,7 +741,7 @@ class CampaignTest(CampaignCase):
         with self.assertRaises(SystemExit):
             self.plan(arms=engines.ARMS, repeats=3, task=task)
         problems, hidden = bench.plan_problems({"block": "0" * 64}, {"min_hidden_tasks": 1})
-        self.assertEqual((len(problems), hidden), (6, set()))
+        self.assertEqual((len(problems), hidden), (6 + len(bench.sealed_tasks()), set()))
 
     def test_order_alternates(self):
         first = [s["arm"] for s in bench.slots_for(["a", "b"], ["x", "y"], 2)][::2]

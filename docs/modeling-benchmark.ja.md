@@ -133,7 +133,7 @@ python3 scripts/model_judge.py seal hidden-task.json    # ラベルと SHA-256 �
 python3 scripts/model_judge.py verify hidden-task.json  # 後日、公開したハッシュと一致するかを確認
 ```
 
-表示された内容を、#189〜#191 の作業が終わる前に `benchmarks/modeling/hidden.json` の `sealed` に加え、`compliance/sources.json` のハッシュも更新してください。本番の計画には、この一覧の課題をすべて含める必要があります。公開した非公開課題を後から外すことはできません。今は空なので、まだどの実行も判定できません。
+表示された内容を、#189〜#191 の作業が終わる前に `benchmarks/modeling/hidden.json` の `sealed` に加え、`compliance/sources.json` のハッシュも更新してください。本番の計画には、この一覧の課題をすべて含める必要があります。公開した非公開課題を後から外すことはできません。今は `sealed-01` の 1 件があり、本文はリポジトリの外に保管しています。
 
 ## symplect3d の腕の契約
 

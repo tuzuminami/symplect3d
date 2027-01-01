@@ -133,7 +133,7 @@ python3 scripts/model_judge.py seal hidden-task.json    # 显示标签和 SHA-25
 python3 scripts/model_judge.py verify hidden-task.json  # 日后检查是否与公开的哈希一致
 ```
 
-请在 #189 至 #191 的工作完成之前，把显示的内容加入 `benchmarks/modeling/hidden.json` 的 `sealed`，并更新 `compliance/sources.json` 中的哈希。正式计划必须包含此列表中的所有任务，因此已公开哈希的任务不能事后去掉。目前列表为空，因此还不能判定任何一组运行。
+请在 #189 至 #191 的工作完成之前，把显示的内容加入 `benchmarks/modeling/hidden.json` 的 `sealed`，并更新 `compliance/sources.json` 中的哈希。正式计划必须包含此列表中的所有任务，因此已公开哈希的任务不能事后去掉。目前列表中有一项任务 `sealed-01`，其正文保存在仓库之外。
 
 ## symplect3d 一方的契约
 
