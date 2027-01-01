@@ -818,7 +818,7 @@ fn places_closer_than_f64_can_tell_keep_their_order() {
         let size = 1.0 / (1_u64 << 36) as f32;
         let (low, high) = (at(wall, x, x * -2.0 * size), at(wall, -x, -x * size));
         // Each with the normal and the surface at the origin.
-        let mut check = |part, start: f32, expected: Option<(Vec3, u16)>| {
+        let check = |part, start: f32, expected: Option<(Vec3, u16)>| {
             let hit = parts.solid(part).unwrap().trace(&ray, start, t + 0.5);
             let hit = hit.unwrap();
             if let Some(hit) = &hit {
