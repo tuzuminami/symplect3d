@@ -404,8 +404,14 @@ fn a_refused_pose_changes_nothing() {
         error
     };
     // The upper edge of the cloth ends in the ball, however short the parts are.
-    let error = refused(DT, &moved(Vec3::ZERO, Vec3::new(0.0, -0.05, -0.06)));
-    assert!(matches!(error, SkinnedClothError::Cloth(_)), "{error}");
+    // Nor does it get there when half of the time rounds to 0, which would move nothing.
+    for dt in [DT, f32::MIN_POSITIVE, f32::from_bits(2), f32::from_bits(1)] {
+        let error = refused(dt, &moved(Vec3::ZERO, Vec3::new(0.0, -0.05, -0.06)));
+        assert!(
+            matches!(error, SkinnedClothError::Cloth(_)),
+            "{dt:e}: {error}"
+        );
+    }
     let there = moved(Vec3::ZERO, Vec3::Y * 0.01);
     for dt in [-DT, f32::NAN, f32::INFINITY] {
         let error = refused(dt, &there);
@@ -466,7 +472,8 @@ fn a_place_out_of_range_is_refused_at_once() {
 fn a_step_without_time_moves_nothing() {
     let mut world = ball_and_cloth(fading);
     let before = (world.world().state_hash(), world.pose().to_vec());
-    step(&mut world, 0.0, &moved(Vec3::X, Vec3::X));
+    let report = step(&mut world, 0.0, &moved(Vec3::X, Vec3::X));
+    assert_eq!((report.parts, report.cloth), (1, Default::default()));
     assert_eq!((world.world().state_hash(), world.pose().to_vec()), before);
 }
 
