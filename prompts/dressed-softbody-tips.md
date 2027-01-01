@@ -116,7 +116,7 @@ Never launch a 360-frame 4K render directly from numeric CSV logs alone. Walk th
 
 This example adds only sound to a silent close-up of 34 seconds, 24 fps and 816 frames. The film shows one turn with dry cloth (`f0–263`), pouring water (`f264–383`) and one turn with wet cloth (`f384–815`). For steps that suit any subject and a Rust example, see [section 8 of the craft tips](../docs/craft-tips.md#8-adding-sound-effects-to-a-finished-film).
 
-- **The sound effects belong to v0.6.0.** As of 2027-01-01 that version is not released, so build `main` to use them. This example was synthesized with commit `a615df2` of `main`.
+- **The sound effects are available in v0.6.0 and later.** This example was synthesized with commit `a615df2` of `main`.
 - **No recordings are used.** The water and the cloth are both computed.
 - **Listening tests are incomplete.** The project owner listened to an audition WAV of the sound effects and liked it as a whole. The single sounds have not been rated, and nobody has yet judged the sound made for this film by ear. The numbers below are measurements; they do not show that the sound is pleasant.
 - `symplect3d` supplied the `cloth_rustle`, `water_drop` and `water_splash` effects and the WAV writer. The stream, the bubbles, the fiber grains, the air tone, the filters, the stereo and 7.1.4 mixes and the final gain come from a separate crate outside this repository. For stereo alone, `audio::SoundTimeline` and `save_wav_at_loudness` can mix the effects and set the level.

@@ -247,7 +247,7 @@ Open sheets such as cloth are not closed; skip the last two checks for them. The
 
 A film that was finished without sound can get its sound later, with no new rendering. You need the film and a record of the motion that made it. To place sounds while a simulation runs, see [Coupling water, motion and sound](guide.md#coupling-water-motion-and-sound) in the guide.
 
-The sound effects (`audio::synthesize_sfx`, `audio::SoundTimeline` and the `sfx` command) arrive with v0.6.0. As of 2027-01-01 that version is not released, so build `main` to use them. Every sound is synthesized by a model; no recording is used.
+The sound effects (`audio::synthesize_sfx`, `audio::SoundTimeline` and the `sfx` command) are available in v0.6.0 and later. Every sound is synthesized by a model; no recording is used.
 
 1. **Extract the events into a CSV.** From the records of the simulation or the render, write one row per event with its time, speed, place and size. For a contact, take the time of the contact. For a continuing motion, take the peak of the speed and the valleys around it. If there is no record, make one again before you place anything by eye. Leave the motion of the camera out: only things that touch each other in the picture make a sound.
 2. **Choose the kind, strength, size and seed of each event.** The kind follows from what touches what, the strength from the ratio to the hardest event of the film, and the size from the dimensions of the object. Give every event its own seed. Read the uses and the ranges in `sfx inspect <id>` first.
