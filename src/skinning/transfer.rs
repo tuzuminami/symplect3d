@@ -43,7 +43,11 @@ pub struct TransferOptions {
     /// Largest angle between the normals of a matched vertex and the body, in radians.
     pub max_angle: f32,
     /// Passes that smooth the filled-in weights and those of matched vertices linked to
-    /// them within the largest distance. 0 leaves all matched weights as they are.
+    /// them within the largest distance. 0 leaves all matched weights as they are. The time
+    /// grows in proportion to this number, which has no upper limit.
+    ///
+    /// Not every vertex within the distance is reached, and which ones are depends on the
+    /// order of the vertices. See step 3 of [SkinWeights::transfer].
     pub smoothing_passes: u32,
     /// How far each pass moves a weight towards the mean of its neighbors, from 0 to 1.
     pub smoothing_strength: f64,
@@ -67,6 +71,7 @@ impl Default for TransferOptions {
 
 /// Why a transfer has no result. Indices are zero-based.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TransferError {
     /// The named field of [TransferOptions] is out of range.
     InvalidOption {
@@ -124,6 +129,7 @@ impl std::error::Error for TransferError {}
 
 /// The result of [SkinWeights::transfer], in the order of the garment vertices.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct TransferredWeights {
     pub weights: SkinWeights,
     /// Whether the vertex took its weights from the body. All others were filled in.
@@ -302,7 +308,11 @@ impl SkinWeights {
     /// 2. Each bone's weights at all other vertices minimize `-L + L M^-1 L`, with `L` twice
     ///    the cotangent Laplacian and `M` the Voronoi areas of the garment. The first term
     ///    does not depend on the unit of length and the second does, so use metres.
-    /// 3. Smoothing covers those vertices and their surroundings.
+    /// 3. Smoothing covers those vertices and their surroundings. Each of them in turn
+    ///    spreads along edges to vertices nearer to it than `max_distance`, but not through
+    ///    vertices that an earlier one has reached. So some vertices within the distance
+    ///    can be left out. Another order of the vertices can change which ones, and with
+    ///    them the weights. The authors' code does the same.
     /// 4. Negative weights become zero. The largest `max_influences` remain and are
     ///    normalized, with ties as in [SkinWeights::normalize].
     ///
@@ -313,6 +323,11 @@ impl SkinWeights {
     /// more than two triangles. Neither mesh may have triangles without area. At equal
     /// distances the lowest triangle of the body counts, so hard edges need merged vertices
     /// with a mean normal as well.
+    ///
+    /// Step 2 links all unmatched neighbors of a vertex with each other. For a vertex with
+    /// `n` of them, such as the centre of a large fan, that takes memory for about `n² / 2`
+    /// values and time that grows with about `n³`. There is no limit, so split fans with
+    /// thousands of triangles first.
     ///
     /// The result has the same bits at any thread count. An error does too.
     ///

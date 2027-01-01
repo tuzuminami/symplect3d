@@ -44,6 +44,7 @@ pub struct SkinnedLayer {
 
 /// Why a [SkinnedClothWorld] was not made or did not move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SkinnedClothError {
     /// The pose does not fit the skeleton, or it moves a vertex too far away.
     Skinning(SkinningError),
@@ -76,6 +77,7 @@ impl From<&'static str> for SkinnedClothError {
 
 /// What a step of a [SkinnedClothWorld] did.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[non_exhaustive]
 pub struct SkinnedClothReport {
     /// The number of shorter steps that made up this one. 1 if it was not divided.
     pub parts: u32,
@@ -216,12 +218,15 @@ impl SkinnedClothWorld {
     /// a wide turn. Give poses at the rate of the frames or more often.
     ///
     /// If something does not arrive, the step is made in two halves with a pose in between,
-    /// each of which may be halved again, down to 1/64. In between, translations and the
-    /// vectors `axis * radians` of the bones change evenly, so keep axis and angle continuous
-    /// between frames if they come from quaternions, or a bone goes the long way round. Where
-    /// the halves are depends only on the state and the input. If the shortest step fails as
-    /// well, the first reason for that is returned and nothing has changed, to the last bit.
-    /// Invalid input is refused at once.
+    /// each of which may be halved again, down to 1/64 or until half of it would round to 0
+    /// seconds. In between, translations and the vectors `axis * radians` of the bones change
+    /// evenly, so keep axis and angle continuous between frames if they come from
+    /// quaternions, or a bone goes the long way round. Where the halves are depends only on
+    /// the state and the input. If the shortest step fails as well, the first reason for that
+    /// is returned and nothing has changed, to the last bit. Invalid input is refused at once.
+    ///
+    /// If `dt` is 0, the input is checked, but nothing moves and [Self::pose] stays as it is,
+    /// whatever `pose` is. The report then has one part.
     pub fn step<B: ComputeBackend + ?Sized>(
         &mut self,
         backend: &B,
@@ -286,7 +291,8 @@ impl SkinnedClothWorld {
                 report.parts += 1;
                 Ok(())
             }
-            Err(Refusal::Motion(_)) if halvings > 0 => {
+            // A part without time would succeed without moving anything.
+            Err(Refusal::Motion(_)) if halvings > 0 && 0.5 * dt > 0.0 => {
                 let ends = from.iter().zip(to);
                 let middle: Vec<_> = ends.map(|(a, &b)| a.halfway(b)).collect();
                 for ends in [[from, &middle], [&middle, to]] {

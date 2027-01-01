@@ -29,6 +29,7 @@ pub use transfer::{SkinSurface, TransferError, TransferOptions, TransferSide, Tr
 
 /// Invalid input or an unrepresentable result. Indices are zero-based.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SkinningError {
     EmptySkeleton,
     ParentOutOfRange {
