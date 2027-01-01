@@ -2,7 +2,7 @@
 """Blind rating and judgement of a modeling benchmark campaign.
 
     packet  make a page for the rater without anything that tells the arms apart
-    check   for the rater: is the packet the published one, and sign the ratings with it
+    check   for the rater: is the packet the published one, and fix the finished ratings
     judge   apply the rules that were fixed before the first run
     seal    print the commitment to a hidden task, without its content
     verify  check hidden task files against the published commitments
@@ -42,17 +42,33 @@ def commitment(data):
 
 
 def seal(path):
-    task = geometry.load_task(path)
-    if len(str(task.get("nonce", ""))) < 32:
+    data = Path(path).read_bytes()
+    if len(str(geometry.parse_task(data).get("nonce", ""))) < 32:
         raise Refused(f'add a random "nonce" first, for example "{secrets.token_hex(16)}"')
-    return {"label": "", "sha256": commitment(Path(path).read_bytes())}
+    return {"label": "", "sha256": commitment(data)}
 
 
 # --- Blind packet --------------------------------------------------------------------
 
-def stage_pictures(task, folder):
-    """Pictures of one submission for every stage. Silhouette and Clay come from the harness."""
-    evidence = geometry.load_evidence(folder)
+def published(path, digest, what):
+    """The bytes of a file, if they have that hash. Whoever needs the content takes it from here,
+    because the file could be another one the next time."""
+    path = Path(path)
+    data = path.read_bytes() if path.is_file() and not path.is_symlink() else b""
+    if bench.sha256(data) != digest:
+        raise Refused(f"{what} is not the one that was published")
+    return data
+
+
+def stage_pictures(task, folder, artifacts):
+    """Pictures of one submission for every stage. Silhouette and Clay come from the harness.
+    `artifacts` holds the hashes of the record, and every file is compared as it is read."""
+    def read(root, name):
+        data = geometry.read_inside(root, name)
+        if bench.sha256(data) != artifacts.get(f"submission/{name}"):
+            raise Refused(f"{name} of a submission is not the one of its record")
+        return data
+    evidence = geometry.load_evidence(folder, read)
     drawn = geometry.pictures(geometry.merge(evidence.objects.values()), task["views"],
                               task["size"]["final"])
     made = {"silhouette": [drawn[v["name"]]["silhouette"] for v in task["views"]],
@@ -73,7 +89,12 @@ def make_packet(campaign, folder, shuffle=None):
     """
     campaign.verify()
     bench.check_code(campaign)
-    if campaign.plan["purpose"] == "benchmark" and (left := unfinished(campaign)):
+    left = unfinished(campaign)
+    if campaign.plan["purpose"] == "benchmark":
+        left += bench.plan_problems(campaign.files, campaign.plan["slots"])[0]
+    else:  # A practice packet may hold a part of the runs, but none that is not recovered.
+        left = [line for line in left if ": running" in line]
+    if left:
         raise Refused("the packet must hold every run. " + "; ".join(left))
     shuffle = shuffle or random.SystemRandom().shuffle
     folder, key_path = Path(folder), Path(f"{folder}-key.json")
@@ -85,7 +106,7 @@ def make_packet(campaign, folder, shuffle=None):
         if not record or record["status"] != "submitted":
             continue
         source = campaign.directory(slot["slot"], record["attempt"]) / "submission"
-        for stage, pictures in stage_pictures(campaign.task(slot["task"]), source).items():
+        for stage, pictures in stage_pictures(campaign.task(slot["task"]), source, record["artifacts"]).items():
             code = secrets.token_hex(6)
             key["codes"][code] = {"slot": slot["slot"], "stage": stage}
             entries.append({"code": code, "task": slot["task"], "stage": stage, "pictures": pictures})
@@ -104,13 +125,11 @@ def make_packet(campaign, folder, shuffle=None):
                 raise Refused(f"cannot write {name}")
             names.append(name)
         entry["images"] = names
-    bench.write_json(key_path, key)
-    digest = bench.file_hash(key_path)
+    digest = bench.write_json(key_path, key)
     tasks = {name: campaign.task(name) for name in {e["task"] for e in entries}}
     bench.write_atomic(folder / "index.html", page(entries, tasks, digest))
     files = packet_files(folder)
-    bench.write_json(folder / PACKET, {"schema_version": 1, "key_sha256": digest, "files": files})
-    made = bench.file_hash(folder / PACKET)
+    made = bench.write_json(folder / PACKET, {"schema_version": 1, "key_sha256": digest, "files": files})
     campaign.append("packet", key_sha256=digest, packet_sha256=made, entries=len(entries), files=files)
     return made
 
@@ -128,22 +147,23 @@ def packet_files(folder):
 
 
 def check_packet(folder, packet_hash):
-    """Refuse a packet whose page, pictures or list of them are not the published ones."""
-    listed = Path(folder) / PACKET
-    if listed.is_symlink() or not listed.is_file() or bench.file_hash(listed) != packet_hash:
-        raise Refused(f"{PACKET} is not the one that was published")
-    expected, found = geometry.load_json(listed)["files"], packet_files(folder)
+    """Content of packet.json. Refuses a packet whose page, pictures or list of them are not the
+    published ones."""
+    listed = geometry.parse_json(published(Path(folder) / PACKET, packet_hash, PACKET))
+    expected, found = listed["files"], packet_files(folder)
     wrong = sorted(name for name in expected.keys() | found.keys() if expected.get(name) != found.get(name))
     if wrong:
         raise Refused(f"{len(wrong)} files of the packet are missing, changed or new, for example {wrong[0]}")
+    return listed
 
 
-def sign_ratings(folder, packet_hash, path):
-    """Write into the ratings which packet the rater saw, after checking it."""
+def sign_ratings(listed, packet_hash, path):
+    """Write into the ratings which packet the rater saw. Returns the hash of the finished file.
+    Signing it again changes nothing."""
     ratings = geometry.load_json(path)
-    if ratings.get("key_sha256") != geometry.load_json(Path(folder) / PACKET)["key_sha256"]:
+    if ratings.get("key_sha256") != listed["key_sha256"]:
         raise Refused("the ratings belong to another packet")
-    bench.write_json(path, {**ratings, "packet_sha256": packet_hash})
+    return bench.write_json(path, {**ratings, "packet_sha256": packet_hash})
 
 
 def page(entries, tasks, key_hash):
@@ -198,7 +218,8 @@ def open_ratings(campaign, ratings, key_path, folder, low, high):
     that came back must still be that one. A submission that the packet left out would look like
     a failed run, so it is refused too.
     """
-    if ratings.get("key_sha256") != bench.file_hash(key_path):
+    key = Path(key_path).read_bytes()
+    if ratings.get("key_sha256") != bench.sha256(key):
         raise Refused("the key is not the one that the packet was made with")
     line = packet_line(campaign, ratings["key_sha256"])
     if line is None:
@@ -206,10 +227,9 @@ def open_ratings(campaign, ratings, key_path, folder, low, high):
     made = campaign.events[line]
     if ratings.get("packet_sha256") != made["packet_sha256"]:
         raise Refused("the rater did not confirm this packet. Run `check` with --ratings")
-    check_packet(folder, made["packet_sha256"])
-    if packet_files(folder) != made["files"]:
+    if check_packet(folder, made["packet_sha256"])["files"] != made["files"]:
         raise Refused("the files of the packet are not the ones in the ledger")
-    key = geometry.load_json(key_path)
+    key = geometry.parse_json(key)
     if key["campaign"] != campaign.plan["campaign"] or set(ratings["ratings"]) != set(key["codes"]):
         raise Refused("the ratings do not cover exactly the entries of the packet")
     submitted = [slot["slot"] for slot in campaign.plan["slots"]
@@ -318,7 +338,7 @@ def unfinished(campaign):
     """Runs without a result. An open slot is not a failure of an arm."""
     states = {slot["slot"]: campaign.state(slot["slot"]) for slot in campaign.plan["slots"]}
     return [f"{slot}: {state}, so it has no result" for slot, state in states.items()
-            if state in ("open", "retry")]
+            if state in ("open", "retry", "running")]
 
 
 def packet_line(campaign, key_hash):
@@ -327,36 +347,37 @@ def packet_line(campaign, key_hash):
                  if e["event"] == "packet" and e["key_sha256"] == key_hash), None)
 
 
-def unpublished(campaign, published, key_hash):
+def unpublished(campaign, heads, key_hash):
     """What the published heads leave open. Who keeps the files could rewrite the whole ledger,
     and only a head that others have seen shows it."""
-    unknown = [head for head in published if head not in campaign.heads]
+    unknown = [head for head in heads if head not in campaign.heads]
     if unknown:
         raise Refused(f"the ledger was rewritten. It lacks the published head {unknown[0]}")
     missing, line = [], packet_line(campaign, key_hash)
-    if campaign.heads[0] not in published:
+    if campaign.heads[0] not in heads:
         missing.append("the ledger head of the plan was not published")
-    if campaign.head not in published:
+    if campaign.head not in heads:
         missing.append("the last ledger head was not published, so lines may have been added since")
     if line is not None and any(e["event"] in ("started", "finished") for e in campaign.events[line:]):
         missing.append("the ledger has runs after the packet was made")
     return missing
 
 
-def judge(campaign, ratings, key_path, folder, published):
+def judge(campaign, ratings_path, ratings_hash, key_path, folder, heads):
+    """`ratings_hash` is what the rater published before the key was opened. The ratings decide
+    the verdict, and nothing else here would show that one of them was changed afterwards."""
+    ratings = geometry.parse_json(published(ratings_path, ratings_hash, "the file of the ratings"))
     campaign.verify()
     bench.check_code(campaign)
-    tasks = {slot["task"] for slot in campaign.plan["slots"]}
-    problems, hidden = bench.plan_problems(
-        {name: campaign.plan["files"][f"tasks/{name}.json"] for name in tasks}, campaign.rules)
+    problems, hidden = bench.plan_problems(campaign.files, campaign.plan["slots"])
     report = {"schema_version": 1, "campaign": campaign.plan["campaign"], "ledger_head": campaign.head,
-              "published_heads": published,
+              "published_heads": heads, "ratings_sha256": ratings_hash,
               "packets": sum(e["event"] == "packet" for e in campaign.events),
               "ledger_repairs": sum(e["event"] == "repaired" for e in campaign.events),
               "attempts": [{"slot": s["slot"], "attempts": [
                   {"status": a.get("finish", {}).get("status", "running"), "retry_reason": a["retry_reason"]}
                   for a in campaign.attempts(s["slot"])]} for s in campaign.plan["slots"]]}
-    problems += unfinished(campaign) + unpublished(campaign, published, ratings.get("key_sha256"))
+    problems += unfinished(campaign) + unpublished(campaign, heads, ratings.get("key_sha256"))
     if campaign.plan["purpose"] != "benchmark":
         problems = ["practice tasks are never judged"]
     if problems:
@@ -391,10 +412,13 @@ def main(argv=None):
     checked = commands.add_parser("check")
     checked.add_argument("folder", type=Path)
     checked.add_argument("--packet", required=True, metavar="HASH", help="published hash of packet.json")
-    checked.add_argument("--ratings", type=Path, help="finished ratings. The hash is written into them")
+    checked.add_argument("--ratings", type=Path,
+                         help="finished ratings. The hash is written into them, and theirs is printed")
     judged = commands.add_parser("judge")
     judged.add_argument("campaign", type=Path)
     judged.add_argument("--ratings", type=Path, required=True)
+    judged.add_argument("--ratings-sha256", required=True, metavar="HASH",
+                        help="hash of the ratings that the rater published before the key was opened")
     judged.add_argument("--key", type=Path, required=True)
     judged.add_argument("--packet", type=Path, required=True, help="folder that the rater used")
     judged.add_argument("--published", nargs="+", required=True, metavar="HEAD",
@@ -409,14 +433,16 @@ def main(argv=None):
                 print(f"packet sha256 {make_packet(campaign, args.folder)}")
                 print(f"ledger head {campaign.head}")
             print("Publish both before the rating starts. The rater runs `check` with the packet sha256.")
-            print("Give the rater the folder only. Keep the key file apart until the ratings are in.")
+            print("Give the rater the folder only. Keep the key file apart until the rater has published "
+                  "the hash of the finished ratings.")
         elif args.command == "check":
-            check_packet(args.folder, args.packet)
+            listed = check_packet(args.folder, args.packet)
+            print("the packet is the published one")
             if args.ratings:
-                sign_ratings(args.folder, args.packet, args.ratings)
-            print("the packet is the published one" + (", and the ratings name it" if args.ratings else ""))
+                print(f"ratings sha256 {sign_ratings(listed, args.packet, args.ratings)}")
+                print("Publish it before anybody opens the key. `judge` refuses any other ratings.")
         elif args.command == "judge":
-            report = judge(bench.Campaign(args.campaign), geometry.load_json(args.ratings), args.key,
+            report = judge(bench.Campaign(args.campaign), args.ratings, args.ratings_sha256, args.key,
                            args.packet, args.published)
             bench.write_json(args.json, finite(report))
             print(report["verdict"], *report.get("reasons", []), sep="\n")
@@ -424,7 +450,7 @@ def main(argv=None):
         elif args.command == "seal":
             print(json.dumps(seal(args.task)))
         else:
-            known = bench.sealed_tasks()
+            known = bench.sealed_tasks((bench.DATA / "hidden.json").read_bytes())
             states = {path: commitment(path.read_bytes()) in known for path in args.tasks}
             for path, ok in states.items():
                 print(f"{path.name}: {'matches a commitment' if ok else 'NO COMMITMENT'}")

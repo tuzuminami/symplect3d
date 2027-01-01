@@ -98,6 +98,12 @@ SERVICES = ('(xpc-service-name "com.apple.MTLCompilerService") (global-name "com
 CACHE_NAMES = {"blender": "org.blenderfoundation.blender", "symplect3d": "symplect3d"}
 
 
+def resolved(arm, binary):
+    """The file behind the name of a program, or None. A link can lead elsewhere the next time."""
+    binary = binary or (BLENDER if arm == "blender" else None)
+    return Path(binary).resolve() if binary else None
+
+
 def installation(program):
     """The macOS application around a program, or the program alone."""
     return next((p for p in Path(program).parents if p.suffix == ".app"), Path(program))
@@ -152,10 +158,12 @@ class Engine:
     sandboxed: bool = True
     share_cache: bool = False   # Only for scenes of this repository. See sandbox_profile.
     warm_up: tuple = None       # Scene text and request that a new open process answers first.
+    adapter: bytes = None       # Script for Blender, by default the one of this repository.
     child: Child = None
     lines: queue.Queue = None
     count: int = 0
     warm_s: float = 0.0
+    starts: list = field(default_factory=list)  # Of the open process, each with its warm-up.
     peaks: list = field(default_factory=list)
 
     def __post_init__(self):
@@ -163,19 +171,19 @@ class Engine:
         self.box = self.own / "box"
         for folder in ("home", "tmp"):
             (self.box / folder).mkdir(parents=True, exist_ok=True)
-        self.binary = Path(self.binary or BLENDER if self.arm == "blender" else self.binary or "")
+        self.binary = resolved(self.arm, self.binary) or Path()
         if not (self.binary.is_file() and os.access(self.binary, os.X_OK)):
             raise Unavailable(f"the {self.arm} program is not installed or was not given")
         if self.sandboxed and not SANDBOX.exists():
             raise Unavailable("sandbox-exec is missing, so the engine cannot be confined")
-        self.program = self.binary = self.binary.resolve()
+        self.program = self.binary
         if self.arm == "symplect3d":
             # A copy, because the sandbox hides the checkout.
             self.program = self.own / "symplect3d"
             shutil.copy2(self.binary, self.program)
             require_contract(self.program)
         else:
-            shutil.copyfile(ADAPTER, self.own / "adapter.py")
+            (self.own / "adapter.py").write_bytes(self.adapter or ADAPTER.read_bytes())
 
     def command(self, *arguments):
         command = [self.program, "scene", *arguments]
@@ -205,6 +213,7 @@ class Engine:
         outcome = self.evidence(scene, request, timeout)
         confirm(outcome, request)
         shutil.rmtree(outcome.out, ignore_errors=True)
+        self.starts[-1] = {"warm_up": outcome.status, "seconds": round(outcome.seconds, 3)}
         if outcome.status != "ok":
             raise RuntimeError(f"the warm-up scene failed ({outcome.status}): {outcome.log.strip()[-300:]}")
         self.warm_s += outcome.seconds
@@ -247,6 +256,7 @@ class Engine:
         start = time.perf_counter()
         first = self.child is None
         if first:
+            self.starts.append({"warm_up": "none"})
             self.errors = (self.own / "resident.txt").open("wb")
             self.child = Child(self.command("serve"), self.env(), self.box, subprocess.PIPE,
                                subprocess.PIPE, self.errors)

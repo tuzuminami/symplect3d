@@ -31,6 +31,7 @@ FRAGMENTS = 2_000_000
 OPEN_SHARE = 0.02
 AXES = {"x": 0, "y": 1, "z": 2}
 WELD = 1e-6  # Metres. Points of a rim within this distance are one point.
+ROUNDING = 2 * float(np.finfo(np.float32).eps)  # Of a coordinate, on both sides of a sheet.
 MAX_FILE_BYTES = 2 << 30
 MIN_SPREAD = 1  # Of 255. A picture that varies less shows nothing.
 
@@ -107,12 +108,17 @@ class Mesh:
             return f"{count} edges where more than two triangles meet without closed parts"
         if not len(faces):
             return "no volume"
-        a, b, c = (points[faces[:, i]] - points[faces[0, 0]] for i in range(3))
+        # Seen from a corner of its own, so that the place of a small piece costs no digits.
+        corner = points[faces[np.unique(piece, return_index=True)[1], 0]][piece]
+        a, b, c = (points[faces[:, i]] - corner for i in range(3))
         normal = np.cross(b - a, c - a)
         area = np.bincount(piece, np.linalg.norm(normal, axis=1) / 2)
         volume = np.abs(np.bincount(piece, np.einsum("ij,ij->i", a, normal) / 6))
-        # A plate of this area and volume would be that thick.
-        thin = np.count_nonzero(2 * volume <= WELD * area)
+        # A plate of this area and volume would be 2 * volume / area thick. The contract names no
+        # least thickness, so only what the rounding of a coordinate can make counts as flat.
+        reach = np.zeros(len(area))
+        np.maximum.at(reach, piece, np.abs(points[faces]).max(axis=(1, 2)))
+        thin = np.count_nonzero(2 * volume <= ROUNDING * reach * area)
         return f"{thin} parts without a volume" if thin else None
 
 
@@ -301,9 +307,10 @@ class Evidence:
     engine: dict
 
 
-def load_evidence(root):
-    """Read and validate manifest.json and every mesh and picture that it names."""
-    data = parse_json(read_inside(root, "manifest.json"))
+def load_evidence(root, read=read_inside):
+    """Read and validate manifest.json and every mesh and picture that it names. Each file is
+    read once, with `read`."""
+    data = parse_json(read(root, "manifest.json"))
     need(isinstance(data, dict) and data.get("schema_version") == EVIDENCE_VERSION,
          f"expected manifest schema_version {EVIDENCE_VERSION}")
     need(data.get("units") == "m" and data.get("up") == "z", "expected metres with Z up")
@@ -319,7 +326,7 @@ def load_evidence(root):
              f"object name {name!r} must match {NAME.pattern}")
         need(name not in objects, f"duplicate object {name!r}")
         try:
-            mesh = parse_ply(read_inside(root, item.get("mesh")))
+            mesh = parse_ply(read(root, item.get("mesh")))
             if part_of(name, (GROUND,)):
                 need(mesh.bounds()[1][2] <= GROUND_TOP,
                      f"the ground must stay below z = {GROUND_TOP}. Use detail_ for anything on it")
@@ -330,7 +337,7 @@ def load_evidence(root):
     for item in data["images"]:
         key = (item.get("view"), item.get("stage"))
         need(isinstance(key[0], str) and key[1] in STAGES and key not in images, f"invalid or repeated image {key}")
-        images[key] = parse_png(read_inside(root, item.get("path")))
+        images[key] = parse_png(read(root, item.get("path")))
     return Evidence(objects, images, {k: engine[k] for k in ("name", "version")})
 
 
@@ -1064,8 +1071,12 @@ def passed(results):
 # --- Task files ----------------------------------------------------------------------
 
 def load_task(path):
+    return parse_task(Path(path).read_bytes())
+
+
+def parse_task(data):
     """Read a task and refuse one that the checks could not judge."""
-    task = load_json(path)
+    task = parse_json(data)
     need(isinstance(task, dict) and task.get("schema_version") == 1, "expected task schema_version 1")
     need(isinstance(task.get("id"), str) and NAME.fullmatch(task["id"]), "invalid task id")
     need(task.get("purpose") in ("benchmark", "practice"), "purpose must be benchmark or practice")

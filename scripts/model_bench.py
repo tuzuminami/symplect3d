@@ -60,24 +60,34 @@ def now():
 
 
 def write_atomic(path, text):
-    """A reader sees the old file or the whole new one, also after a power cut."""
-    path = Path(path)
+    """A reader sees the old file or the whole new one, also after a power cut. Returns the hash
+    of what was written."""
+    path, data = Path(path), text.encode()
     temporary = path.with_name(path.name + ".part")
-    with temporary.open("w", encoding="utf-8") as stream:
-        stream.write(text)
+    with temporary.open("wb") as stream:
+        stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(temporary, path)
+    return sha256(data)
 
 
 def write_json(path, data):
-    write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 # --- Private data --------------------------------------------------------------------
 
 SECRETS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# Fields that hold a name of the benchmark or of a program, and no free text. A user can be called
+# like a part of one. Only a value that looks like a name is kept. Any other field is cleaned.
+IDENTIFIERS = {
+    "arm", "campaign", "check", "effort", "event", "failed", "id", "kind", "mode", "model", "models",
+    "program", "purpose", "role", "scene", "slot", "stage", "status", "subtype", "task", "tool",
+    "tool_use_id", "tools", "type", "unit", "view", "warm_up"}
+NAME = re.compile(r"[\w.:+() \[\]-]{1,120}")
+HASH = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 def private_terms():
@@ -94,14 +104,27 @@ def redact(text, terms):
     return MAIL.sub("[mail]", text)
 
 
-def redact_all(value, terms):
+def redact_all(value, terms, identifier=False):
     if isinstance(value, str):
-        return redact(value, terms)
+        kept = HASH.fullmatch(value) or identifier and NAME.fullmatch(value)
+        return value if kept else redact(value, terms)
     if isinstance(value, list):
-        return [redact_all(v, terms) for v in value]
+        return [redact_all(v, terms, identifier) for v in value]
     if isinstance(value, dict):
-        return {k: redact_all(v, terms) for k, v in value.items()}
+        return {k: redact_all(v, terms, k in IDENTIFIERS) for k, v in value.items()}
     return value
+
+
+def redact_line(line, terms):
+    """A line of a log. One that holds a JSON object keeps its identifiers."""
+    try:
+        event = json.loads(line)
+    except ValueError:
+        event = None
+    if not isinstance(event, dict):
+        return redact(line, terms)
+    clean = redact_all(event, terms)
+    return line if clean == event else json.dumps(clean, ensure_ascii=False) + "\n"
 
 
 def redact_files(folder, terms):
@@ -113,7 +136,7 @@ def redact_files(folder, terms):
             text = path.read_bytes().decode("utf-8")
         except UnicodeDecodeError:
             continue
-        if (clean := redact(text, terms)) != text:
+        if (clean := "".join(redact_line(line, terms) for line in text.splitlines(True))) != text:
             write_atomic(path, clean)
 
 
@@ -130,12 +153,17 @@ class Campaign:
     the hash of its record. An attempt starts once and ends once, in this order, and the next
     one starts only if the rules allow a repeat. So no attempt can be dropped, changed or
     given a second result.
+
+    Every file is read once. Its hash is compared and its content is taken from the same bytes,
+    so a file that changes later changes nothing here.
     """
 
     def __init__(self, folder):
         self.folder = Path(folder)
         self.ledger = self.folder / "ledger.jsonl"
-        self.plan = geometry.load_json(self.folder / "plan.json")
+        data = (self.folder / "plan.json").read_bytes()
+        self.plan, self.plan_sha256 = geometry.parse_json(data), sha256(data)
+        self.files, self.records = {}, {}  # Planned files by name, records by slot and attempt.
         self.events, self.heads, self.head = [], [], ""
         self._read()
 
@@ -163,12 +191,13 @@ class Campaign:
         if (kind == "planned") != (not self.events):
             raise LedgerError("a ledger starts with its plan, and has only one")
         if kind == "planned":
-            if event["plan_sha256"] != file_hash(self.folder / "plan.json"):
+            if event["plan_sha256"] != self.plan_sha256:
                 raise LedgerError("the plan differs from the one that the ledger started with")
             for name, digest in self.plan["files"].items():
-                if file_hash(self.folder / name) != digest:
+                self.files[name] = (self.folder / name).read_bytes()
+                if sha256(self.files[name]) != digest:
                     raise LedgerError(f"{name} changed after the plan")
-            self.rules = geometry.load_json(self.folder / "rules.json")
+            self.rules = geometry.parse_json(self.files["rules.json"])
         elif kind == "pinned":
             if event["program"] in self.pins():
                 raise LedgerError(f"{event['program']} is fixed already")
@@ -207,9 +236,8 @@ class Campaign:
         for name, data in files.items():
             (folder / name).write_bytes(data)
         plan = {**plan, "files": {name: sha256(data) for name, data in files.items()}}
-        write_json(folder / "plan.json", plan)
         first = {"event": "planned", "time": now(),
-                 "plan_sha256": file_hash(folder / "plan.json"), "previous": ""}
+                 "plan_sha256": write_json(folder / "plan.json", plan), "previous": ""}
         write_atomic(folder / "ledger.jsonl", json.dumps(first) + "\n")
         return cls(folder)
 
@@ -227,7 +255,7 @@ class Campaign:
                               "Use that one again, or make a new plan")
 
     def task(self, name):
-        return geometry.load_task(self.folder / "tasks" / f"{name}.json")
+        return geometry.parse_task(self.files[f"tasks/{name}.json"])
 
     def attempts(self, slot):
         """Started attempts of a slot, each with its finish if there is one."""
@@ -238,12 +266,14 @@ class Campaign:
         return found
 
     def state(self, slot):
-        """open, retry, done or exhausted."""
+        """open, running, retry, done or exhausted. An attempt without an end is running until
+        `run` has recovered it, also if it was the last one that the rules allow."""
         attempts = self.attempts(slot)
         if not attempts:
             return "open"
-        status = attempts[-1].get("finish", {}).get("status", "interrupted")
-        if status not in self.rules["retryable"]:
+        if "finish" not in attempts[-1]:
+            return "running"
+        if attempts[-1]["finish"]["status"] not in self.rules["retryable"]:
             return "done"
         return "exhausted" if len(attempts) > self.rules["max_retries"] else "retry"
 
@@ -252,7 +282,7 @@ class Campaign:
 
     def verify(self):
         """Every attempt is in the ledger, and every record is the one that was written."""
-        known = set()
+        self.records, known = {}, set()
         for slot in (s["slot"] for s in self.plan["slots"]):
             for number, attempt in enumerate(self.attempts(slot), 1):
                 if attempt["attempt"] != number:
@@ -262,36 +292,57 @@ class Campaign:
                 finish = attempt.get("finish")
                 if finish is None:
                     continue
-                path = folder / "record.json"
-                if not path.is_file() or file_hash(path) != finish["record_sha256"]:
-                    raise LedgerError(f"{slot}: the record of attempt {number} is missing or changed")
-                record = geometry.load_json(path)
+                record = self.load(attempt)
                 if record["artifacts"] != artifacts(folder):
                     raise LedgerError(f"{slot}: files of attempt {number} are missing, changed or new")
                 if (record["slot"], record["attempt"], record["status"]) != (slot, number, finish["status"]):
                     raise LedgerError(f"{slot}: the record of attempt {number} belongs to another one")
-                if record["status"] == "submitted":
-                    self._same_programs(record)
+                if record["status"] not in self.rules["retryable"] and (why := self.fault(record)):
+                    raise LedgerError(f"{slot}: {why}")
         stray = {p for p in (self.folder / "runs").glob("*/*") if p.is_dir()} - known
         if stray:
             raise LedgerError(f"attempts without a line in the ledger: "
                               f"{sorted(str(p.relative_to(self.folder)) for p in stray)}")
 
-    def _same_programs(self, record):
-        """A result counts only from the programs and the model that the campaign fixed."""
-        pins, name = self.pins(), record["slot"]
-        if record.get("programs") != {"engine": pins.get(record["arm"]), "agent": pins.get("agent")} or (
-                None in record["programs"].values()):
-            raise LedgerError(f"{name}: the record names other programs than the ledger")
-        if record["agent"]["models"] != [self.rules["model"]]:
-            raise LedgerError(f"{name}: the record names other models than the rules")
+    def fault(self, record):
+        """Why this record cannot hold a result, or None.
+
+        A result counts only from the programs and the model that the campaign fixed. In a
+        benchmark the engine must also have run as the rules say, each start of it with a warm-up.
+        """
+        pins, engine = self.pins(), (record.get("environment") or {}).get("engine") or {}
+        programs, models = record.get("programs") or {}, (record.get("agent") or {}).get("models")
+        if None in (pins.get(record["arm"]), pins.get("agent")) or programs != {
+                "engine": pins[record["arm"]], "agent": pins["agent"]}:
+            return "the record names other programs than the ledger"
+        if engine.get("sha256") != programs["engine"]["executable_sha256"]:
+            return "the record names other programs than the ledger: another engine ran"
+        # A run that reached a limit before the first answer has no model yet.
+        if models != [self.rules["model"]] and (models or record["status"] == "submitted"):
+            return "the record names other models than the rules"
+        if self.plan["purpose"] != "benchmark":
+            return None
+        if engine.get("mode") != self.rules["engine_mode"] or engine.get("sandboxed") is not True:
+            return "the engine did not run in the sandbox and in the way of the rules"
+        if not engine.get("starts") or any(start.get("warm_up") != "ok" for start in engine["starts"]):
+            return "the engine was not warmed up at each start"
+        return None
+
+    def load(self, attempt):
+        """Record of a finished attempt, as the ledger knows it."""
+        slot, number = attempt["slot"], attempt["attempt"]
+        if (slot, number) not in self.records:
+            path = self.directory(slot, number) / "record.json"
+            data = path.read_bytes() if path.is_file() else b""
+            if sha256(data) != attempt["finish"]["record_sha256"]:
+                raise LedgerError(f"{slot}: the record of attempt {number} is missing or changed")
+            self.records[slot, number] = geometry.parse_json(data)
+        return self.records[slot, number]
 
     def record(self, slot):
         """Record of the last finished attempt."""
         finished = [a for a in self.attempts(slot) if "finish" in a]
-        if not finished:
-            return None
-        return geometry.load_json(self.directory(slot, finished[-1]["attempt"]) / "record.json")
+        return self.load(finished[-1]) if finished else None
 
     @classmethod
     @contextlib.contextmanager
@@ -346,8 +397,7 @@ def empty_metrics(reason):
 
 def finish_record(record, status, detail, terms):
     record.update(finished=now(), status=status, detail=detail)
-    record = redact_all(record, terms)
-    return record
+    return redact_all(record, terms)
 
 
 def environment(campaign, engine):
@@ -357,7 +407,7 @@ def environment(campaign, engine):
     return {**machine, "memory_bytes": memory, "python": platform.python_version(),
             "opencv": cv2.__version__, "numpy": np.__version__, "load_start": load_average(),
             "engine": {"arm": engine.arm, "mode": engine.mode, "sandboxed": engine.sandboxed,
-                       "sha256": file_hash(engine.binary),
+                       "sha256": file_hash(engine.program),  # What runs, which can be a copy.
                        "size": engines.install_size(engine.arm, engine.binary)}}
 
 
@@ -383,7 +433,7 @@ def reference_sheet(task, objects):
                   for kind in ("silhouette", "clay") for name in drawn], len(task["views"]))
 
 
-def task_prompt(task, conditions, engine_text):
+def task_prompt(template, task, conditions, engine_text):
     def number(v):
         return f"{v:g}" if isinstance(v, (int, float)) else str(v)
 
@@ -395,7 +445,7 @@ def task_prompt(task, conditions, engine_text):
                                      if len(c["expected"]) > 1 else "only the names above")
                for c in conditions]
     limits = task["limits"]
-    return (DATA / "prompts/task.md").read_text(encoding="utf-8").format(
+    return template.format(
         title=task["title"], brief="\n\n".join(task["brief"]), conditions="\n".join(allowed),
         owner="\n".join(f"- {line}" for line in task["owner_judges"]),
         views="\n".join(map(view, task["views"])),
@@ -501,7 +551,7 @@ class Session:
 
     def _call(self, name, entry):
         if self.scene.is_symlink() or not self.scene.is_file():
-            entry["result"] = "no_file"
+            entry["status"] = "no_file"
             return [f"There is no {self.scene.name} yet."]
         text = self.scene.read_text(encoding="utf-8", errors="replace")
         digest = sha256(text.encode())
@@ -521,7 +571,7 @@ class Session:
                                       self.rules["samples"]["preview"])
         outcome = self._run(text, request, "preview")
         self.engine_s += outcome.seconds
-        entry.update(engine_s=round(outcome.seconds, 3), result=outcome.status, first=outcome.first)
+        entry.update(engine_s=round(outcome.seconds, 3), status=outcome.status, first=outcome.first)
         if name == "preview":
             self.previews.append(outcome)
         log = f"Log of the engine:\n{outcome.log.strip()[-3000:] or '(empty)'}"
@@ -532,12 +582,12 @@ class Session:
             results = geometry.check_geometry(self.task, evidence.objects, self.targets)
             looks = [(f"{view}: your render", image) for (view, _), image in evidence.images.items()]
             if engines.confirm(outcome, request, evidence) is None:  # The shapes may still be right.
-                looks, entry["result"] = [], outcome.status
+                looks, entry["status"] = [], outcome.status
                 log = f"The render cannot be used: {outcome.log.splitlines()[-1]}\n{log}"
             whole = geometry.merge(evidence.objects.values())
             drawn = geometry.pictures(whole, self.task["views"], size) if name == "preview" else {}
         except geometry.EvidenceError as error:
-            outcome.status = entry["result"] = "invalid_output"
+            outcome.status = entry["status"] = "invalid_output"
             return [f"The scene cannot be checked: {error}\n{log}"]
         finally:
             shutil.rmtree(outcome.out, ignore_errors=True)
@@ -579,7 +629,7 @@ class Session:
         if not geometry.passed(results):
             shutil.rmtree(folder, ignore_errors=True)
             shutil.rmtree(outcome.out, ignore_errors=True)
-            entry["result"] = "final_render_failed"
+            entry["status"] = "final_render_failed"
             return [f"Not accepted. The final run failed ({outcome.status}).\n{problem}"]
         (folder / self.scene.name).write_text(text, encoding="utf-8")
         images, meshes = evidence_hashes(folder)
@@ -726,13 +776,13 @@ def fresh(counts):
     return counts["input"] + counts["cache_creation"] + counts["output"]
 
 
-def agent_command(program, rules, socket_path):
+def agent_command(program, rules, prompt, socket_path):
     """The agent program without personal settings, memory, skills, plugins or a shell.
 
     The first line of the system prompt differs in every attempt. Without it a run would read
     the prompt from the cache that the run before had paid for.
     """
-    system = f"Session {os.urandom(8).hex()}.\n\n" + (DATA / "prompts/system.md").read_text(encoding="utf-8")
+    system = f"Session {os.urandom(8).hex()}.\n\n{prompt}"
     server = {"mcpServers": {"bench": {"command": sys.executable, "args": [
         str(Path(__file__).resolve()), "_relay", str(socket_path)]}}}
     files = "Read,Write,Edit"
@@ -873,7 +923,7 @@ def verdict(session, usage, code, rules):
 def attempt_run(campaign, slot, number, retry_reason, folder, options, terms):
     """One attempt, from an empty directory to its record. Always cleans up its processes."""
     record = base_record(campaign, slot, number, retry_reason)
-    task, rules = campaign.task(slot["task"]), campaign.rules
+    task, rules, files = campaign.task(slot["task"]), campaign.rules, campaign.files
     record["metrics"] = empty_metrics("the attempt did not get that far")
     base = Path("/private/tmp") if Path("/private/tmp").is_dir() else Path(tempfile.gettempdir()).resolve()
     runs = base / "s3dbench"
@@ -885,16 +935,19 @@ def attempt_run(campaign, slot, number, retry_reason, folder, options, terms):
         work = root / "work"
         work.mkdir()
         engine = engines.Engine(slot["arm"], options.engine_mode or rules["engine_mode"], root / "engine",
-                                options.binaries[slot["arm"]], warm_up=warm_up(slot["arm"], rules))
+                                options.binaries[slot["arm"]], warm_up=warm_up(slot["arm"], files, rules),
+                                adapter=files["blender_evidence.py"])
         record["environment"] = environment(campaign, engine)
+        if record["environment"]["engine"]["sha256"] != campaign.pins()[slot["arm"]]["executable_sha256"]:
+            raise RuntimeError("the engine changed after it was checked")
         session = Session(task, rules, engine, work, folder)
         version = subprocess.run([options.agent, "--version"], capture_output=True, text=True).stdout.strip()
-        guide = (DATA / f"arms/{slot['arm']}.md").read_text(encoding="utf-8")
+        guide, system = files[f"{slot['arm']}.md"].decode(), files["system.md"]
         if "{version}" in guide:
-            shown = subprocess.run([engine.binary, "--version"], capture_output=True, text=True).stdout
+            shown = subprocess.run([engine.program, "--version"], capture_output=True, text=True).stdout
             guide = guide.replace("{version}", shown.split("\n")[0].removeprefix("Blender ").strip())
         reference = geometry.check_geometry(task, session.reference, session.targets)
-        prompt = task_prompt(task, reference, guide)
+        prompt = task_prompt(files["task.md"].decode(), task, reference, guide)
         picture = geometry.png_bytes(reference_sheet(task, session.reference))
         (folder / "prompt.md").write_text(prompt, encoding="utf-8")
         (folder / "reference.png").write_bytes(picture)
@@ -902,17 +955,20 @@ def attempt_run(campaign, slot, number, retry_reason, folder, options, terms):
         record["agent"] = {"program": version, "model": rules["model"], "effort": rules["effort"],
                            "account": account, "tools": ["Read", "Write", "Edit", *TOOLS],
                            "prompt_sha256": sha256(prompt.encode()), "reference_sha256": sha256(picture),
-                           "system_prompt_sha256": file_hash(DATA / "prompts/system.md")}
+                           "system_prompt_sha256": sha256(system)}
         server = ToolServer(session, root / "tools.sock")
         server.start()
         content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
                                                 "data": base64.b64encode(picture).decode()}},
                    {"type": "text", "text": prompt}]
-        command = agent_command(options.agent, rules, root / "tools.sock")
+        command = agent_command(options.agent, rules, system.decode(), root / "tools.sock")
         engine.warm(rules["engine_timeout_s"]["preview"])
         code = run_agent(command, env, work, content, session, usage, folder / "transcript.jsonl", terms,
                          task["limits"])
         status, detail = verdict(session, usage, code, rules)
+        # Of the files that ran, and not of those that were looked at before.
+        record["programs"] = {"engine": engines.identity(slot["arm"], engine.program),
+                              "agent": engines.identity("agent", options.agent)}
     except engines.Unavailable:
         raise
     except KeyboardInterrupt:
@@ -938,6 +994,7 @@ def attempt_run(campaign, slot, number, retry_reason, folder, options, terms):
         record["agent"]["refused_tools"] = len(usage.result.get("permission_denials", []))
     if "environment" in record:
         record["environment"]["load_end"] = load_average()
+        record["environment"]["engine"]["starts"] = engine.starts
     return finish_record(record, status, detail, terms)
 
 
@@ -946,13 +1003,15 @@ def speed_scene(arm):
     return DATA / f"arms/{arm}_speed_scene{Path(engines.SCENE_FILES[arm]).suffix}"
 
 
-def warm_up(arm, rules):
-    """The scene and the request that every open process of an arm answers first, or None."""
-    if not speed_scene(arm).is_file():
+def warm_up(arm, files, rules):
+    """The scene and the request that every open process of an arm answers first, or None. Only
+    a practice plan can lack the scene."""
+    scene = files.get(speed_scene(arm).name)
+    if scene is None:
         return None
-    task = geometry.load_task(DATA / "speed/speed_blocks.json")
+    task = geometry.parse_task(files["speed_blocks.json"])
     view = next(v["name"] for v in task["views"] if v.get("render"))
-    return speed_scene(arm).read_text(encoding="utf-8").replace("@EDIT@", "0"), engines.request_for(
+    return scene.decode().replace("@EDIT@", "0"), engines.request_for(
         task, [(view, stage) for stage in geometry.STAGES], "preview", task["size"]["preview"],
         rules["samples"]["preview"])
 
@@ -983,9 +1042,10 @@ def output_of(*command):
 
 
 def campaign_files(tasks, arms):
+    """Everything that a campaign depends on, by name. `tasks` maps names to file contents."""
     files = {name: (DATA / name).read_bytes() for name in ("rules.json", "hidden.json")}
-    for path in tasks:
-        files[f"tasks/{geometry.load_task(path)['id']}.json"] = Path(path).read_bytes()
+    files["public_tasks.json"] = public_tasks()
+    files.update((f"tasks/{name}.json", data) for name, data in tasks.items())
     for path in [*sorted((DATA / "prompts").glob("*.md")), *(DATA / f"arms/{arm}.md" for arm in arms)]:
         if path.is_file():
             files[path.name] = path.read_bytes()
@@ -1006,16 +1066,34 @@ def slots_for(tasks, arms, repeats):
             for arm in (arms if (repeat + index) % 2 else arms[::-1])]
 
 
-def sealed_tasks():
-    """Labels of the committed hidden tasks by hash."""
-    return {item["sha256"]: item["label"] for item in geometry.load_json(DATA / "hidden.json")["sealed"]}
+def public_tasks():
+    """Names and hashes of the public benchmark tasks, as a file of the plan."""
+    found = {}
+    for path in sorted((DATA / "tasks").glob("*.json")):
+        data = path.read_bytes()
+        if (spec := geometry.parse_json(data))["purpose"] == "benchmark":
+            found[spec["id"]] = sha256(data)
+    return (json.dumps(found, indent=2) + "\n").encode()
 
 
-def plan_problems(tasks, rules):
-    """Why a campaign with these tasks could not be judged. `tasks` maps names to file hashes."""
-    specs = [(path, geometry.load_json(path)) for path in sorted((DATA / "tasks").glob("*.json"))]
-    public = {spec["id"]: file_hash(path) for path, spec in specs if spec["purpose"] == "benchmark"}
-    sealed = sealed_tasks()
+def sealed_tasks(data):
+    """Labels of the committed hidden tasks by hash, from the content of hidden.json."""
+    return {item["sha256"]: item["label"] for item in geometry.parse_json(data)["sealed"]}
+
+
+def plan_problems(files, slots):
+    """Why a benchmark with these files and runs could not be judged, and its hidden tasks.
+    Nothing but the plan is read here, so the answer is the same before the first run and after
+    the last one."""
+    needed = ["rules.json", "hidden.json", "public_tasks.json", "speed_blocks.json"]
+    for arm in engines.ARMS:  # Without the scene, the start of this engine would count as work.
+        needed += [f"{arm}.md", speed_scene(arm).name]
+    if missing := [name for name in needed if name not in files]:
+        return [f"the plan lacks {name}, which both arms need" for name in missing], set()
+    rules, public = (geometry.parse_json(files[name]) for name in ("rules.json", "public_tasks.json"))
+    tasks = {name[len("tasks/"):-len(".json")]: sha256(data) for name, data in files.items()
+             if name.startswith("tasks/")}
+    sealed = sealed_tasks(files["hidden.json"])
     hidden = {name for name, digest in tasks.items() if digest in sealed}
     found = [f"the public task {name} is missing or changed" for name in public if tasks.get(name) != public[name]]
     found += [f"{name} is neither public nor committed" for name in tasks.keys() - public.keys() - hidden]
@@ -1023,11 +1101,17 @@ def plan_problems(tasks, rules):
               if digest not in tasks.values()]
     if len(hidden) < rules["min_hidden_tasks"]:
         found.append("no task matches a published commitment to a hidden task")
+
+    def runs(planned):
+        return sorted((s["slot"], s["task"], s["arm"], s["repeat"]) for s in planned)
+    if runs(slots) != runs(slots_for(list(tasks), list(engines.ARMS), rules["repeats"])):
+        found.append("the plan does not hold every task for both arms with the repeats of the rules")
     return found, hidden
 
 
 def command_plan(args, error):
-    specs = [geometry.load_task(path) for path in args.tasks]
+    contents = [path.read_bytes() for path in args.tasks]
+    specs = [geometry.parse_task(data) for data in contents]
     purposes = {spec["purpose"] for spec in specs}
     if len(purposes) != 1:
         error("a campaign holds benchmark tasks or practice tasks, not both")
@@ -1038,16 +1122,15 @@ def command_plan(args, error):
     if purpose == "benchmark" and output_of("git", "status", "--porcelain"):
         error("commit every change first, so that the plan names the code that ran")
     names = [spec["id"] for spec in specs]
-    if purpose == "benchmark":
-        problems, _ = plan_problems({n: file_hash(p) for n, p in zip(names, args.tasks)}, rules)
-        if problems:
-            error("; ".join(problems))
     if len(set(names)) != len(names):
         error("a task is named twice")
+    files, slots = campaign_files(dict(zip(names, contents)), args.arms), slots_for(names, args.arms, repeats)
+    if purpose == "benchmark" and (problems := plan_problems(files, slots)[0]):
+        error("; ".join(problems))
     plan = {"schema_version": 1, "campaign": args.folder.name, "purpose": purpose, "created": now(),
             "commit": output_of("git", "rev-parse", "HEAD"), "repeats": repeats,
-            "slots": slots_for(names, args.arms, repeats)}
-    campaign = Campaign.create(args.folder, plan, campaign_files(args.tasks, args.arms))
+            "slots": slots}
+    campaign = Campaign.create(args.folder, plan, files)
     print(f"{len(plan['slots'])} runs planned. Ledger head {campaign.head}")
     return 0
 
@@ -1058,7 +1141,11 @@ def check_code(campaign):
                "system.md": DATA / "prompts", "task.md": DATA / "prompts", "speed_blocks.json": DATA / "speed",
                **{name: DATA / "arms" for arm in engines.ARMS for name in (f"{arm}.md", speed_scene(arm).name)}}
     for name, digest in campaign.plan["files"].items():
-        if not name.startswith("tasks/") and file_hash(folders.get(name, ROOT / "scripts") / name) != digest:
+        if name.startswith("tasks/"):
+            continue
+        found = (sha256(public_tasks()) if name == "public_tasks.json"
+                 else file_hash(folders.get(name, ROOT / "scripts") / name))
+        if found != digest:
             raise LedgerError(f"{name} changed after the plan. Use the planned code or make a new plan")
 
 
@@ -1090,11 +1177,12 @@ def finish(campaign, slot, number, folder, record):
 
 
 def log_finish(campaign, slot, number, folder):
-    record = geometry.load_json(folder / "record.json")
+    data = (folder / "record.json").read_bytes()
+    record = geometry.parse_json(data)
     if (record["slot"], record["attempt"]) != (slot["slot"], number):
         raise LedgerError(f"{slot['slot']}: the record of attempt {number} belongs to another one")
     campaign.append("finished", slot=slot["slot"], attempt=number, status=record["status"],
-                    detail=record["detail"], record_sha256=file_hash(folder / "record.json"))
+                    detail=record["detail"], record_sha256=sha256(data))
 
 
 def agent_fault(program):
@@ -1121,6 +1209,7 @@ def command_run(args, error, attempt=attempt_run):
     terms = private_terms()
     if args.agent and shutil.which(args.agent):  # A link could lead to another version tomorrow.
         args.agent = str(Path(shutil.which(args.agent)).resolve())
+    args.binaries = {arm: engines.resolved(arm, binary) for arm, binary in args.binaries.items()}
     with Campaign.locked(args.folder) as campaign:
         campaign.verify()
         check_code(campaign)
@@ -1143,16 +1232,17 @@ def command_run(args, error, attempt=attempt_run):
             fault = agent_fault(args.agent)
             if fault:
                 raise engines.Unavailable(f"{fault}. No attempt was started")
-            programs = {"engine": engines.identity(slot["arm"], args.binaries[slot["arm"]] or engines.BLENDER),
-                        "agent": engines.identity("agent", args.agent)}
-            campaign.pin(slot["arm"], programs["engine"])
-            campaign.pin("agent", programs["agent"])
+            check_code(campaign)  # Hours can lie between two attempts.
+            campaign.pin(slot["arm"], engines.identity(slot["arm"], args.binaries[slot["arm"]]))
+            campaign.pin("agent", engines.identity("agent", args.agent))
             folder = campaign.directory(slot["slot"], number)
             campaign.append("started", slot=slot["slot"], attempt=number, retry_reason=reason)
             folder.mkdir(parents=True)
             print(f"{slot['slot']}: attempt {number}" + (f", again after {reason}" if reason else ""), flush=True)
             record = attempt(campaign, slot, number, reason, folder, args, terms)
-            finish(campaign, slot, number, folder, {**record, "programs": programs})
+            if record["status"] not in campaign.rules["retryable"] and (why := campaign.fault(record)):
+                record.update(status="harness_error", detail=f"{why}. The attempt ended as {record['status']}")
+            finish(campaign, slot, number, folder, record)
             print(f"{slot['slot']}: {record['status']}, {record['detail']}", flush=True)
             done += 1
             if record["status"] == "interrupted":
@@ -1196,7 +1286,7 @@ def show_status(campaign):
             if not end:
                 print(f"  {attempt['attempt']}: running or cut off")
                 continue
-            record = geometry.load_json(campaign.directory(slot["slot"], attempt["attempt"]) / "record.json")
+            record = campaign.load(attempt)
             metrics = record["metrics"]
             print(f"  {attempt['attempt']}: {end['status']}, active {show(metrics['active_time'])}, fresh "
                   f"{show(metrics['tokens']['fresh'])}, {show(metrics['revisions'])}"
@@ -1229,7 +1319,8 @@ def command_replay(args, error):
     number = record["attempt"]
     text = (campaign.directory(args.slot, number) / "submission" / made["scene"]).read_text(encoding="utf-8")
     with private_root() as root:
-        engine = engines.Engine(record["arm"], "process", root / "engine", args.binaries[record["arm"]])
+        engine = engines.Engine(record["arm"], "process", root / "engine", args.binaries[record["arm"]],
+                                adapter=campaign.files["blender_evidence.py"])
         request = engines.request_for(task, geometry.wanted_images(task), "final", task["size"]["final"],
                                       rules["samples"]["final"])
         outcome = engine.evidence(text, request, rules["engine_timeout_s"]["final"])
@@ -1238,7 +1329,7 @@ def command_replay(args, error):
             return 1
         geometry.copy_evidence(outcome.out, root / "copy")
         found, meshes = evidence_hashes(root / "copy")
-        program = engines.identity(record["arm"], engine.binary)
+        program = engines.identity(record["arm"], engine.program)
     images = {(i["view"], i["stage"]): i["sha256"] for i in found}
     same = {"engine": program == record["programs"]["engine"],
             "scene": sha256(text.encode()) == made["scene_sha256"], "meshes": meshes == made["meshes_sha256"],

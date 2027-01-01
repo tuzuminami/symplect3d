@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import stat
 import sys
 import tempfile
@@ -249,6 +250,19 @@ class CheckTest(unittest.TestCase):
                   "hollow": geometry.merge([cube, geometry.Mesh(0.2 + 0.6 * turned.vertices, turned.faces)])}
         for name, mesh in solids.items():
             self.assertFalse(self.failed_closed({"a": mesh}), name)
+
+    def test_a_small_solid_is_a_solid(self):
+        """The contract names no least thickness. Only the rounding of a coordinate hides a volume."""
+        small = box([0, 0, 0], [2e-6] * 3)
+        for name, mesh in {"alone": small, "one metre away": geometry.Mesh(small.vertices + 1, small.faces),
+                           "beside a large one": geometry.merge([box([1, 1, 0], [2, 2, 1]), small])}.items():
+            self.assertFalse(self.failed_closed({"a": mesh}), name)
+        corners, faces = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], float), [[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]]
+        for seed in range(50):  # A sheet in any direction, as a file with 32 bit numbers holds it.
+            made = np.random.default_rng(seed)
+            axes = np.linalg.qr(made.normal(size=(3, 3)))[0][:2]
+            points = (corners * made.uniform(0.01, 1) @ axes + made.uniform(-2, 2, 3)).astype(np.float32)
+            self.assertTrue(self.failed_closed({"a": geometry.Mesh(points.astype(float), np.array(faces))}), seed)
 
     def test_cutout(self):
         spec = {"type": "solid", "parts": ["a"], "min": [0.4, 0, 0], "max": [0.6, 1, 1], "fill": [0, 0.05]}
@@ -715,10 +729,15 @@ class SessionTest(Folder):
             self.assertEqual(session.active(), active)
         self.assertEqual(seen, [True, False, False, True, False])
         self.assertEqual(session.harness(), 20)
+        self.assertEqual([s["warm_up"] for s in session.engine.starts], ["ok", "ok"])
         session.engine.close()
         session.engine.warm_up = "BLANK", request
         with self.assertRaisesRegex(RuntimeError, "warm-up"):
             session.engine.warm(60)
+        session.engine.close()
+        session.engine.warm_up = None
+        session.engine.evidence(json.dumps(GOOD), request, 60)
+        self.assertEqual([s["warm_up"] == "ok" for s in session.engine.starts], [True, True, False, False])
 
     def test_a_fault_of_the_harness_ends_the_attempt(self):
         session = self.session()
@@ -785,6 +804,25 @@ print(json.dumps({{"type": "seen", "clean": "secretive" not in text and "[privat
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "made-up-value"}):
             self.assertIn("made-up-value", bench.private_terms())
 
+    def test_names_of_the_benchmark_are_not_private(self):
+        """A user can be called like a part of a model or like an engine."""
+        terms = ["blender", "opus"]
+        value = {"model": "claude-opus-5-6", "slot": "a-blender-1", "warm_up": "ok", "detail": "opus stopped",
+                 "checks": [{"check": "blender part", "text": "by opus"}], "sha256": "opus"}
+        self.assertEqual(bench.redact_all(value, terms), {
+            **value, "detail": "[private] stopped", "sha256": "[private]",
+            "checks": [{"check": "blender part", "text": "by [private]"}]})
+        digest = "b1e0" + "0" * 60
+        self.assertEqual(bench.redact_all({"files": {"a": digest}}, ["b1e0"]), {"files": {"a": digest}})
+        line = json.dumps({"type": "assistant", "model": "claude-opus-5-6", "text": "opus"}) + "\n"
+        self.assertEqual(json.loads(bench.redact_line(line, terms)),
+                         {"type": "assistant", "model": "claude-opus-5-6", "text": "[private]"})
+        # The name of a field is no excuse for a path or an address in it.
+        for field in ("files", "scene", "id", "tools"):
+            for text in ("/srv/opus/x", "opus@example.org"):
+                self.assertNotIn("opus", bench.redact_line(json.dumps({field: [text, {"a": text}]}), terms))
+        self.assertEqual(bench.redact_line("opus: no JSON\n", terms), "[private]: no JSON\n")
+
     def test_tokens(self):
         counts = {"inputTokens": 1, "cacheCreationInputTokens": 20, "cacheReadInputTokens": 300, "outputTokens": 4000}
         usage = bench.Usage()
@@ -828,6 +866,9 @@ class CampaignCase(Folder):
             (folder / "transcript.jsonl").write_text("said")
             record = bench.base_record(campaign, slot, number, reason)
             record["metrics"] = bench.empty_metrics("fake")
+            engine = engines.identity(slot["arm"], options.binaries[slot["arm"]])
+            record["programs"] = {"engine": engine, "agent": engines.identity("agent", options.agent)}
+            record["environment"] = {"engine": {"sha256": engine["executable_sha256"]}}
             record["agent"] = {"models": [campaign.rules["model"]]}
             return bench.finish_record(record, result, "fake", terms)
         command = functools.partial(bench.command_run, attempt=attempt)
@@ -835,6 +876,15 @@ class CampaignCase(Folder):
                 mock.patch.object(bench, "agent_fault", lambda program: self.fault):
             self.code = self.main("run", self.folder, "--blender", self.fake, "--agent", self.agent, *more)
         return seen
+
+    def own_data(self):
+        """A copy of the rules and prompts that a test may change."""
+        data = self.root / "data"
+        shutil.copytree(bench.DATA, data)
+        patch = mock.patch.object(bench, "DATA", data)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return data
 
     def states(self):
         campaign = bench.Campaign(self.folder)
@@ -882,6 +932,28 @@ class CampaignTest(CampaignCase):
         record = json.loads((self.folder / "runs/block-blender-1/1/record.json").read_text())
         self.assertEqual(record["status"], "interrupted")
         self.assertEqual(self.states(), ["done", "done"])
+
+    def test_the_last_attempt_is_running_until_it_is_recovered(self):
+        self.plan(repeats=1)
+        self.run_fake(["api_error"]), self.run_fake(["api_error"])
+        with self.assertRaises(ZeroDivisionError):
+            self.run_fake([ZeroDivisionError()])
+        self.assertEqual(self.states(), ["running"])
+        self.assertEqual(self.run_fake([]), [])
+        self.assertEqual(self.states(), ["exhausted"])
+        self.assertEqual(bench.Campaign(self.folder).attempts("block-blender-1")[2]["finish"]["status"], "interrupted")
+
+    def test_prompts_are_compared_before_every_attempt(self):
+        data = self.own_data()
+        self.plan(repeats=2)
+
+        def finish(*args, real=bench.finish):
+            real(*args)
+            (data / "prompts/system.md").write_text("another prompt")
+        with mock.patch.object(bench, "finish", finish):
+            self.run_fake(["gave_up", "submitted"])
+        self.assertEqual((self.code, self.states()), (1, ["done", "open"]))
+        self.assertIn("system.md changed", self.said.getvalue())
 
     def test_a_power_cut_loses_no_result(self):
         self.plan(repeats=3)
@@ -1015,8 +1087,12 @@ class CampaignTest(CampaignCase):
         task = {**block_task(), "purpose": "benchmark"}
         with self.assertRaises(SystemExit):
             self.plan(arms=engines.ARMS, repeats=3, task=task)
-        problems, hidden = bench.plan_problems({"block": "0" * 64}, {"min_hidden_tasks": 1})
-        self.assertEqual((len(problems), hidden), (6 + len(bench.sealed_tasks()), set()))
+        files = bench.campaign_files({"block": b"{}"}, engines.ARMS)
+        files.update({name: b"" for arm in engines.ARMS for name in (f"{arm}.md", bench.speed_scene(arm).name)})
+        slots = bench.slots_for(["block"], engines.ARMS, 3)
+        problems, hidden = bench.plan_problems(files, slots)
+        self.assertEqual((len(problems), hidden), (6 + len(bench.sealed_tasks(files["hidden.json"])), set()))
+        self.assertEqual(len(bench.plan_problems(files, slots[1:])[0]), len(problems) + 1)
 
     def test_order_alternates(self):
         first = [s["arm"] for s in bench.slots_for(["a", "b"], ["x", "y"], 2)][::2]
@@ -1024,17 +1100,24 @@ class CampaignTest(CampaignCase):
 
 
 class WholeRunTest(CampaignCase):
-    def go(self, steps, model=None, fail="", more=(), **limits):
+    def go(self, steps, model=None, fail="", more=(), started=None, binary=None, **limits):
+        """`started` is called when the attempt has its line in the ledger, but did nothing yet."""
         task = block_task()
         task["limits"].update(limits)
         self.plan(repeats=1, task=task)
         rules = geometry.load_json(bench.DATA / "rules.json")
         agent = program(self.root / "agent", AGENT, steps=steps, model=model or rules["model"], fail=fail,
                         signed_in=True, more=list(more))
+
+        def append(campaign, event, real=bench.Campaign.append, **data):
+            real(campaign, event, **data)
+            if event == "started" and started:
+                started()
         warm = json.dumps(GOOD), engines.request_for(task, [("hero", "final")], "preview", [64, 48], 1)
         with mock.patch.object(engines, "Engine", functools.partial(engines.Engine, sandboxed=False)), \
-                mock.patch.object(bench, "warm_up", lambda arm, rules: warm):
-            self.assertEqual(self.main("run", self.folder, "--blender", self.fake, "--agent", agent), 0, self.said.getvalue())
+                mock.patch.object(bench, "warm_up", lambda *_: warm), mock.patch.object(bench.Campaign, "append", append):
+            self.assertEqual(self.main("run", self.folder, "--blender", binary or self.fake, "--agent", agent), 0,
+                             self.said.getvalue())
         self.out = self.folder / "runs/block-blender-1/1"
         return json.loads((self.out / "record.json").read_text())
 
@@ -1101,6 +1184,71 @@ class WholeRunTest(CampaignCase):
             for name, state in (("engine", "DIFFERENT"), ("hero final", "DIFFERENT"), ("meshes", "identical")):
                 self.assertIn(f"{name}: {state}", self.said.getvalue())
 
+    def test_a_submission_is_read_as_it_was_recorded(self):
+        self.go([(json.dumps(GOOD), "submit")])
+        picture = self.out / "submission/images/hero_final.png"
+
+        def exchange(campaign, real=bench.check_code):  # After every file was verified.
+            real(campaign)
+            picture.write_bytes(geometry.png_bytes(geometry.parse_png(picture.read_bytes()) // 2))
+        with mock.patch.object(bench, "check_code", exchange), self.assertRaisesRegex(judge.Refused, "of its record"):
+            judge.make_packet(bench.Campaign(self.folder), self.root / "packet")
+
+    def small(self):
+        """The picture of the reference takes seconds and is tested in the run above."""
+        return mock.patch.object(bench, "reference_sheet", lambda *a: np.zeros((8, 8, 3), np.uint8))
+
+    def test_the_engine_that_ran_is_the_one_of_the_ledger(self):
+        kept = self.fake.read_bytes()
+        link, other = self.root / "link", self.root / "other"
+        link.symlink_to(self.fake)
+        other.write_bytes(kept + b"#"), other.chmod(0o755)
+
+        def replace():
+            self.fake.write_bytes(kept + b"#")
+
+        def relink():
+            link.unlink(), link.symlink_to(other)
+
+        def verdict(*args, real=bench.verdict):
+            replace()
+            return real(*args)
+        work = [(json.dumps(GOOD), "submit")]
+        with self.small(), mock.patch.object(bench, "LAST_WORDS_S", 1):
+            for name, more, patch in (("before", {"started": replace}, {}), ("meanwhile", {}, {"verdict": verdict})):
+                with self.subTest(name), mock.patch.multiple(bench, **patch or {"verdict": bench.verdict}):
+                    record = self.go(work, **more)
+                    self.assertEqual(record["status"], "harness_error", record["detail"])
+                    self.assertRegex(record["detail"], "engine changed|other programs")
+                self.fake.write_bytes(kept)
+                self.folder.rename(self.root / f"done-{name}")
+            record = self.go(work, started=relink, binary=link)
+        self.assertEqual(record["status"], "submitted", record["detail"])
+        self.assertEqual({record["environment"]["engine"]["sha256"], record["programs"]["engine"]["executable_sha256"]},
+                         {engines.file_hash(self.fake)})
+
+    def test_prompts_come_from_the_plan(self):
+        data = self.own_data()
+
+        def change():
+            for name in ("prompts/system.md", "prompts/task.md", "arms/blender.md"):
+                (data / name).write_text("CHANGED LATER")
+        with self.small():
+            record = self.go([(json.dumps(WIDE), "check")], started=change)
+        self.assertEqual(record["status"], "gave_up", record["detail"])
+        self.assertNotIn("CHANGED LATER", (self.out / "prompt.md").read_text())
+        self.assertEqual(record["agent"]["system_prompt_sha256"], record["files"]["system.md"])
+
+    def test_a_user_called_like_the_model(self):
+        with self.small(), mock.patch.object(getpass, "getuser", lambda: "opus"):
+            record = self.go([(json.dumps(GOOD), "submit")])
+        model = geometry.load_json(bench.DATA / "rules.json")["model"]
+        self.assertIn("opus", model)
+        self.assertEqual((record["status"], record["agent"]["model"], record["agent"]["models"]),
+                         ("submitted", model, [model]))
+        first = json.loads((self.out / "transcript.jsonl").read_text().splitlines()[0])
+        self.assertEqual((first["model"], "someone@" in first["note"]), (model, False))
+
     def test_ends_without_a_submission(self):
         cases = {
             "gave_up": ([(json.dumps(WIDE), "submit")], {}), "api_error": ([], {"fail": "overloaded"}),
@@ -1111,22 +1259,20 @@ class WholeRunTest(CampaignCase):
             "time_limit": ([("SLEEP", "check")], {"active_s": 1})}
         cases["wrong_model again"] = [(json.dumps(GOOD), "submit")], {"more": ["claude-small"]}
         for status, (steps, more) in cases.items():
-            # The picture of the reference takes seconds and is tested in the run above.
-            small = mock.patch.object(bench, "reference_sheet", lambda *a: np.zeros((8, 8, 3), np.uint8))
-            with self.subTest(status), small, mock.patch.object(bench, "LAST_WORDS_S", 1):
+            with self.subTest(status), self.small(), mock.patch.object(bench, "LAST_WORDS_S", 1):
                 record = self.go(steps, **more)
                 self.assertEqual(record["status"], status.split()[0], record["detail"])
                 self.folder.rename(self.root / f"done-{status}")
 
     def test_the_agent_sees_nothing_personal(self):
         rules = geometry.load_json(bench.DATA / "rules.json")
-        command = bench.agent_command("agent", rules, self.root / "s")
+        command = bench.agent_command("agent", rules, "SYSTEM", self.root / "s")
         value = dict(zip(command, command[1:]))
         self.assertEqual((value["--model"], value["--effort"]), (rules["model"], rules["effort"]))
         self.assertEqual((value["--tools"], value["--setting-sources"]), ("Read,Write,Edit", ""))
         for flag in ("--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"):
             self.assertIn(flag, command)
-        self.assertNotEqual(value["--system-prompt"], dict(zip(c := bench.agent_command("agent", rules, "s"), c[1:]))["--system-prompt"])
+        self.assertIn("SYSTEM", value["--system-prompt"])
         with mock.patch.dict(os.environ, {"SECRET_THING": "x", "ANTHROPIC_API_KEY": "k"}):
             env, account = bench.agent_environment(self.root)
         self.assertEqual((account, "SECRET_THING" in env), ("token", False))
@@ -1138,7 +1284,7 @@ class WholeRunTest(CampaignCase):
         task = geometry.load_task(PRACTICE)
         objects = geometry.reference(task)
         results = geometry.check_geometry(task, objects, geometry.silhouettes(task, objects))
-        text = bench.task_prompt(task, results, "ENGINE TEXT")
+        text = bench.task_prompt((bench.DATA / "prompts/task.md").read_text(), task, results, "ENGINE TEXT")
         for word in ("blender", "symplect3d", "{"):
             self.assertNotIn(word, text.lower())
         self.assertIn("base width: 0.398 to 0.402", text)
@@ -1213,16 +1359,21 @@ class JudgeTest(Folder):
         self.addCleanup(patch.stop)
         self.rules = (SCRIPTS.parent / "benchmarks/modeling/rules.json").read_bytes()
         (self.data / "rules.json").write_bytes(self.rules)
-        (self.data / "speed").mkdir()
+        (self.data / "speed").mkdir(), (self.data / "arms").mkdir()
         (self.data / "speed/speed_blocks.json").write_text("{}")
+        shutil.copy(engines.ADAPTER, self.data / "arms")
+        for arm in engines.ARMS:
+            (self.data / f"arms/{arm}.md").write_text("guide"), bench.speed_scene(arm).write_text("scene")
 
-    def report(self, ours=None, theirs=None, by_task=None, rate=None, retried=(), skip=(), purpose="benchmark"):
-        """`ours` and `theirs` are (time, fresh, revisions) or a status, for each repeat."""
+    def report(self, ours=None, theirs=None, by_task=None, rate=None, retried=(), skip=(), purpose="benchmark",
+               omit=(), slots=None):
+        """`ours` and `theirs` are (time, fresh, revisions) or a status, for each repeat. The plan
+        lacks the files of `omit`."""
         folder = Path(tempfile.mkdtemp(dir=self.root)) / "campaign"
-        slots = bench.slots_for(self.names, list(engines.ARMS), 3)
+        slots = slots or bench.slots_for(self.names, list(engines.ARMS), 3)
         campaign = bench.Campaign.create(
             folder, {"campaign": "c", "purpose": purpose, "commit": "x", "slots": slots},
-            {"rules.json": self.rules, **{f"tasks/{n}.json": d for n, d in self.files.items()}})
+            {n: d for n, d in bench.campaign_files(self.files, engines.ARMS).items() if n not in omit})
         key, ratings = {"schema_version": 1, "campaign": "c", "codes": {}}, {}
         for name in ("symplect3d", "blender", "agent"):
             campaign.pin(name, {"executable_sha256": name})
@@ -1237,6 +1388,8 @@ class JudgeTest(Folder):
                 record["metrics"] = bench.empty_metrics("made up")
                 record["programs"] = {"engine": campaign.pins()[slot["arm"]], "agent": campaign.pins()["agent"]}
                 record["agent"] = {"models": [campaign.rules["model"]]}
+                record["environment"] = {"engine": {"mode": "resident", "sandboxed": True, "sha256": slot["arm"],
+                                                    "starts": [{"warm_up": "ok"}, {"warm_up": "ok"}]}}
                 status = value if isinstance(value, str) else "submitted"
                 if status == "submitted":
                     time_s, fresh, revisions = value
@@ -1246,6 +1399,8 @@ class JudgeTest(Folder):
                                                        processed=engines.measured(3 * fresh, "tokens"))
                 campaign.append("started", slot=slot["slot"], attempt=number, retry_reason=None)
                 campaign.directory(slot["slot"], number).mkdir(parents=True)
+                if status == "cut off":
+                    continue
                 bench.finish(campaign, slot, number, campaign.directory(slot["slot"], number),
                              bench.finish_record(record, status, "", []))
             if status == "submitted":
@@ -1275,9 +1430,135 @@ class JudgeTest(Folder):
         self.campaign.append("packet", key_sha256=key, packet_sha256=made, entries=0, files=files)
         self.ratings.update(key_sha256=key, packet_sha256=made)
 
-    def judge(self, campaign=None, ratings=None, published=None):
-        return judge.judge(campaign or self.campaign, ratings or self.ratings, self.key, self.packet,
+    def judge(self, campaign=None, ratings=None, published=None, digest=None):
+        """`digest` is what the rater published, by default the hash of these ratings."""
+        path = self.root / "ratings-to-judge.json"
+        made = bench.write_json(path, ratings or self.ratings)
+        return judge.judge(campaign or self.campaign, path, digest or made, self.key, self.packet,
                            published or self.published)
+
+    def test_the_ratings_are_the_published_ones(self):
+        no = {"accept": False}
+        self.assertEqual(self.report(rate=lambda s, stage: no if s["slot"] == "three-symplect3d-1" and stage == "final"
+                                     else None)["verdict"], "no_win")
+        fixed = bench.file_hash(self.root / "ratings-to-judge.json")
+        final = self.ratings["ratings"]["three-symplect3d-1-final"]
+        final["accept"] = True
+        with self.assertRaisesRegex(judge.Refused, "ratings is not the one that was published"):
+            self.judge(digest=fixed)
+        final["accept"] = False
+        self.assertEqual(self.judge(digest=fixed)["ratings_sha256"], fixed)
+
+    def test_the_commands_ask_for_the_hash_of_the_ratings(self):
+        self.report()
+        del self.ratings["packet_sha256"]
+        made, path = self.campaign.events[-1]["packet_sha256"], self.root / "ratings.json"
+        path.write_text(json.dumps(self.ratings))
+
+        def main(*args):
+            said = io.StringIO()
+            with redirect_stdout(said), redirect_stderr(said):
+                return judge.main([str(a) for a in args]), said.getvalue()
+        signed = main("check", self.packet, "--packet", made, "--ratings", path)
+        digest = bench.file_hash(path)
+        self.assertIn(f"ratings sha256 {digest}", signed[1])
+        self.assertEqual(main("check", self.packet, "--packet", made, "--ratings", path), signed)
+        command = ("judge", self.campaign.folder, "--ratings", path, "--key", self.key, "--packet", self.packet,
+                   "--published", *self.published, "--json", self.root / "report.json")
+        with self.assertRaises(SystemExit):
+            main(*command)
+        self.assertEqual(main(*command, "--ratings-sha256", digest), (0, "win\n"))
+        self.assertEqual(main(*command, "--ratings-sha256", "0" * 64)[0], 1)
+
+    def test_the_record_that_was_verified_counts(self):
+        """Another process changes files after they were verified, and before they are used."""
+        self.assertEqual(self.report(ours=[(110, 500, 2)] * 3)["verdict"], "no_win")
+
+        def faster(campaign, real=judge.unfinished):
+            for path in campaign.folder.glob("runs/*symplect3d*/*/record.json"):
+                record = json.loads(path.read_text())
+                record["metrics"]["time_to_submission"]["value"] = 50
+                path.write_text(json.dumps(record))
+            return real(campaign)
+        with mock.patch.object(judge, "unfinished", faster):
+            self.assertEqual(self.judge()["verdict"], "no_win")
+
+    def test_the_key_that_was_compared_counts(self):
+        ours = lambda slot, stage: {"accept": False} if slot["arm"] == "symplect3d" and stage == "final" else None
+        self.assertEqual(self.report(rate=ours)["verdict"], "no_win")
+
+        key = json.loads(self.key.read_text())
+        for entry in key["codes"].values():
+            arm, other = engines.ARMS if engines.ARMS[0] in entry["slot"] else engines.ARMS[::-1]
+            entry["slot"] = entry["slot"].replace(arm, other)
+
+        def swapped(*args, real=judge.check_packet):  # Comes after the hash of the key.
+            self.key.write_text(json.dumps(key))
+            return real(*args)
+        with mock.patch.object(judge, "check_packet", swapped):
+            self.assertEqual(self.judge()["verdict"], "no_win")
+
+    def test_a_benchmark_needs_both_warm_ups(self):
+        for name in (*(bench.speed_scene(arm).name for arm in engines.ARMS), "symplect3d.md"):
+            report = self.report(omit={name})
+            self.assertEqual((report["verdict"], report.get("reasons")),
+                             ("not_judged", [f"the plan lacks {name}, which both arms need"]))
+        tasks = [self.root / f"{name}.json" for name in self.names]
+        for path in tasks:
+            path.write_bytes(self.files[path.stem])
+
+        def plan(folder):
+            said = io.StringIO()
+            with redirect_stdout(said), redirect_stderr(said), mock.patch.object(bench, "output_of", lambda *_: ""):
+                try:
+                    return bench.main(["plan", str(self.root / folder), "--tasks", *map(str, tasks)]), said.getvalue()
+                except SystemExit as stop:
+                    return stop.code, said.getvalue()
+        self.assertEqual(plan("whole")[0], 0)
+        bench.speed_scene("symplect3d").unlink()
+        code, said = plan("half")
+        self.assertEqual(code, 2)
+        self.assertIn("speed_scene", said)
+
+    def test_every_start_of_an_engine_was_warmed_up(self):
+        for value in ("submitted", "gave_up"):
+            for change in ({"starts": []}, {"starts": [{"warm_up": "ok"}, {"warm_up": "none"}]},
+                           {"starts": [{"warm_up": "timeout"}]}, {"mode": "process"}, {"sandboxed": False},
+                           {"sha256": "other"}):
+                real = bench.finish_record
+
+                def finish_record(record, *more):
+                    if record["slot"] == "two-symplect3d-3":
+                        record["environment"]["engine"].update(change)
+                    return real(record, *more)
+                ours = [(50, 500, 2), (50, 500, 2), (50, 500, 2) if value == "submitted" else value]
+                with self.subTest(value=value, **change), mock.patch.object(bench, "finish_record", finish_record), \
+                        self.assertRaisesRegex(bench.LedgerError, "two-symplect3d-3: the (engine|record names other)"):
+                    self.report(ours=ours)
+
+    def test_no_judgement_before_the_last_attempt_is_recovered(self):
+        cut = {("one", "blender"): [["api_error", "api_error", "cut off"], *[(100, 1000, 5)] * 2]}
+        report = self.report(by_task=cut)
+        self.assertEqual(report["verdict"], "not_judged")
+        self.assertIn("one-blender-1: running", report["reasons"][0])
+        picture = np.zeros((2, 2, 3), np.uint8)
+        with mock.patch.object(judge, "stage_pictures", lambda *_: {s: [picture] for s in judge.STAGES}), \
+                self.assertRaisesRegex(judge.Refused, "one-blender-1: running"):
+            judge.make_packet(self.campaign, self.root / "packet")
+
+    def test_the_plan_holds_every_public_task_and_run(self):
+        late = self.data / "tasks/four.json"
+        late.write_bytes(self.files["one"].replace(b'"one"', b'"four"'))
+        report = self.report()
+        self.assertEqual((report["verdict"], report["reasons"]),
+                         ("not_judged", ["the public task four is missing or changed"]))
+        late.unlink()  # A task that is gone later was still left out.
+        with self.assertRaisesRegex(bench.LedgerError, "public_tasks.json changed"):
+            self.judge()
+        slots = bench.slots_for(self.names, list(engines.ARMS), 3)
+        report = self.report(slots=[s for s in slots if s["slot"] != "one-blender-3"])
+        self.assertEqual(report["verdict"], "not_judged")
+        self.assertIn("does not hold every task", report["reasons"][0])
 
     def test_published_heads(self):
         self.report()
@@ -1390,7 +1671,7 @@ class JudgeTest(Folder):
                        self.judge):
             with self.assertRaisesRegex(bench.LedgerError, "rules.json changed"):
                 action()
-        self.assertIn("model_judge.py", bench.campaign_files([], []))
+        self.assertIn("model_judge.py", bench.campaign_files({}, []))
 
     def test_win_and_the_reasons_against_it(self):
         report = self.report()
@@ -1518,7 +1799,7 @@ class JudgeTest(Folder):
         path.write_bytes(self.files["three"])
         made = judge.seal(path)
         self.assertEqual(set(made), {"label", "sha256"})
-        self.assertIn(made["sha256"], bench.sealed_tasks())
+        self.assertIn(made["sha256"], bench.sealed_tasks((self.data / "hidden.json").read_bytes()))
         with redirect_stdout(io.StringIO()):
             self.assertEqual(judge.main(["verify", str(path)]), 0)
             path.write_bytes(self.files["three"] + b" ")
