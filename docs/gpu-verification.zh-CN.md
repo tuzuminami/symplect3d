@@ -187,7 +187,7 @@ cargo run --release --locked -- parity compare a.json b.json
 | --- | --- | --- | --- | --- |
 | Apple M3 Pro | Metal，macOS 27.2.1 | `NATIVE` 与 `EXACT` 的全部 20 步都与 CPU 逐位相同 | 在阈值之内，71.08 / 75.61 dB | [报告](parity-reports/apple-m3-pro-metal.json) |
 | NVIDIA Tesla T4 | Vulkan，Google Colab 的 Ubuntu 24.04，驱动 580.82.07 | 20 步之后与 CPU 逐位相同。中间各步无记录 | 在阈值之内，92.91 / 93.97 dB | [#184](https://github.com/tuzuminami/symplect3d/issues/184)、[#160](https://github.com/tuzuminami/symplect3d/pull/160)，早于本命令 |
-| 无（Mesa 的 lavapipe 和 llvmpipe 在 CPU 上运行） | Vulkan，Linux | 20 步之后与 CPU 逐位相同。中间各步无记录 | 无记录 | [#184](https://github.com/tuzuminami/symplect3d/issues/184)。不能说明真实 GPU 的情况 |
+| 无（Mesa 的 lavapipe 和 llvmpipe 在 CPU 上运行） | Vulkan，Linux。画面：CI 中的 Ubuntu 24.04，Mesa 25.2.8 | 20 步之后与 CPU 逐位相同。中间各步无记录 | 在阈值之内，82.07 / 77.92 dB | [#184](https://github.com/tuzuminami/symplect3d/issues/184)、[#185](https://github.com/tuzuminami/symplect3d/pull/185)，早于本命令。不能说明真实 GPU 的情况 |
 | AMD | — | **未验证** | **未验证** | — |
 | Intel | — | **未验证** | **未验证** | — |
 | 所有 GPU | DirectX 12 | **未验证** | **未验证** | — |

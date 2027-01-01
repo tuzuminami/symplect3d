@@ -45,7 +45,7 @@ Rust and Cargo **1.85+** (Edition 2021) build the library and CLI. Optional tool
 
 ### Measured on macOS · 2027-01-01 JST
 
-All numbers in this chapter come from one Mac. The test counts and tool versions are those of v0.6.0. The audio timings were measured with the code of v0.4.0 and the smoke-render timings for v0.3.0 and v0.2.0, and neither was measured again. The load average was about 4 when the audio was timed.
+All numbers in this chapter come from one Mac. The tool versions are those of v0.6.0. The test counts also include the changes made since then. The audio timings were measured with the code of v0.4.0 and the smoke-render timings for v0.3.0 and v0.2.0, and neither was measured again. The load average was about 4 when the audio was timed.
 
 | Item | Measured on this Mac |
 | --- | --- |
@@ -53,9 +53,9 @@ All numbers in this chapter come from one Mac. The test counts and tool versions
 | CPU / GPU / RAM | Apple M3 Pro · 5 performance + 6 efficiency cores · 14-core GPU · 18 GB RAM |
 | Rust / Cargo | `1.101.0` · Clippy, rustdoc and the tests also pass on `1.85.0` |
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
-| `cargo test --locked` | **1221 passed, 0 failed**, 11 ignored · 344 library + 38 command line + 741 integration + 19 examples + 79 documentation · 0 compiler warnings |
-| `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**, 11 ignored |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1261 passed, 0 failed**, 11 ignored · includes the 13 tests of `tests/gpu.rs` and the 6 of `tests/gpu_render.rs` on the Apple M3 Pro through Metal |
+| `cargo test --locked` | **1236 passed, 0 failed**, 11 ignored · 344 library + 48 command line + 746 integration + 19 examples + 79 documentation · 0 compiler warnings |
+| `cargo test --locked --features adult-motion` | **1244 passed, 0 failed**, 11 ignored |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1278 passed, 0 failed**, 11 ignored · includes the 13 tests of `tests/gpu.rs` and the 6 of `tests/gpu_render.rs` on the Apple M3 Pro through Metal |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy also with `--features wgpu`, `--features adult-motion` and `--all-features`; rustdoc also with `--features wgpu` and `--all-features` |
 | `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **264 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · also `--check-deps` |

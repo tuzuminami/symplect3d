@@ -187,7 +187,7 @@ cargo run --release --locked -- parity compare a.json b.json
 | --- | --- | --- | --- | --- |
 | Apple M3 Pro | Metal、macOS 27.2.1 | `NATIVE` と `EXACT` の両方で、全 20 ステップが CPU と同じビット | しきい値以内、71.08 / 75.61 dB | [レポート](parity-reports/apple-m3-pro-metal.json) |
 | NVIDIA Tesla T4 | Vulkan、Google Colab の Ubuntu 24.04、ドライバ 580.82.07 | 20 ステップ後が CPU と同じビット。途中のステップは記録なし | しきい値以内、92.91 / 93.97 dB | [#184](https://github.com/tuzuminami/symplect3d/issues/184)、[#160](https://github.com/tuzuminami/symplect3d/pull/160)。このコマンドができる前の記録 |
-| なし（Mesa の lavapipe と llvmpipe は CPU で動作） | Vulkan、Linux | 20 ステップ後が CPU と同じビット。途中のステップは記録なし | 記録なし | [#184](https://github.com/tuzuminami/symplect3d/issues/184)。実機の GPU については何も示さない |
+| なし（Mesa の lavapipe と llvmpipe は CPU で動作） | Vulkan、Linux。画像は CI の Ubuntu 24.04、Mesa 25.2.8 | 20 ステップ後が CPU と同じビット。途中のステップは記録なし | しきい値以内、82.07 / 77.92 dB | [#184](https://github.com/tuzuminami/symplect3d/issues/184)、[#185](https://github.com/tuzuminami/symplect3d/pull/185)。このコマンドができる前の記録。実機の GPU については何も示さない |
 | AMD | — | **未検証** | **未検証** | — |
 | Intel | — | **未検証** | **未検証** | — |
 | すべての GPU | DirectX 12 | **未検証** | **未検証** | — |

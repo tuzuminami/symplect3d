@@ -187,7 +187,7 @@ Only results with a record are listed. "Not recorded" does not mean that somethi
 | --- | --- | --- | --- | --- |
 | Apple M3 Pro | Metal, macOS 27.2.1 | The bits of the CPU in all 20 steps, `NATIVE` and `EXACT` | Within the limits, 71.08 / 75.61 dB | [Report](parity-reports/apple-m3-pro-metal.json) |
 | NVIDIA Tesla T4 | Vulkan, Ubuntu 24.04 on Google Colab, driver 580.82.07 | The bits of the CPU after 20 steps. Single steps not recorded | Within the limits, 92.91 / 93.97 dB | [#184](https://github.com/tuzuminami/symplect3d/issues/184), [#160](https://github.com/tuzuminami/symplect3d/pull/160), before this command existed |
-| None: Mesa lavapipe and llvmpipe run on the CPU | Vulkan, Linux | The bits of the CPU after 20 steps. Single steps not recorded | Not recorded | [#184](https://github.com/tuzuminami/symplect3d/issues/184). Says nothing about a GPU |
+| None: Mesa lavapipe and llvmpipe run on the CPU | Vulkan, Linux. Pictures: Ubuntu 24.04 in CI, Mesa 25.2.8 | The bits of the CPU after 20 steps. Single steps not recorded | Within the limits, 82.07 / 77.92 dB | [#184](https://github.com/tuzuminami/symplect3d/issues/184), [#185](https://github.com/tuzuminami/symplect3d/pull/185), before this command existed. Says nothing about a GPU |
 | AMD | — | **Unverified** | **Unverified** | — |
 | Intel | — | **Unverified** | **Unverified** | — |
 | Any GPU | DirectX 12 | **Unverified** | **Unverified** | — |
