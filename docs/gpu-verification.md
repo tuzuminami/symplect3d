@@ -173,9 +173,11 @@ This works in every build and needs no GPU. It compares the particle states of t
 For example, this compares your report from the tag `v0.6.1` with that of the M3 Pro:
 
 ```bash
-curl -L --create-dirs -o out/parity-report-v0.6.1-apple-m3-pro-metal.json https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json
+curl -fL --create-dirs -o out/parity-report-v0.6.1-apple-m3-pro-metal.json https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json
 cargo run --release --locked -- parity compare out/parity-report-v0.6.1-apple-m3-pro-metal.json out/parity-report.json
 ```
+
+In Windows PowerShell, write `curl.exe` instead of `curl`.
 
 The result is only the same if every GPU also agrees with its CPU. Two GPUs that differ from the CPU in the same way count as different. An adapter that is not known to round like the CPU has no states of `gpu::NATIVE`. If only one report has them, they are compared with the CPU of the other report. The last line names what was compared. The pictures of two reports are never compared with each other. The command checks that both files hold all 20 steps, and that each agrees with itself: its results fit its hashes, and the numbers of its pictures are in range. PSNR, largest difference and share of outliers also have to fit together. This does not prove that such pictures exist. It cannot tell who made a file or whether someone edited it.
 

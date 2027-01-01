@@ -173,9 +173,11 @@ cargo run --release --locked -- parity compare a.json b.json
 例如，以下命令将您由标签 `v0.6.1` 生成的报告与 M3 Pro 的报告进行比较：
 
 ```bash
-curl -L --create-dirs -o out/parity-report-v0.6.1-apple-m3-pro-metal.json https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json
+curl -fL --create-dirs -o out/parity-report-v0.6.1-apple-m3-pro-metal.json https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json
 cargo run --release --locked -- parity compare out/parity-report-v0.6.1-apple-m3-pro-metal.json out/parity-report.json
 ```
+
+在 Windows PowerShell 中，请把 `curl` 改为 `curl.exe`。
 
 只有当两块 GPU 都与各自的 CPU 一致时，结果才算相同。如果两块 GPU 以同样的方式偏离 CPU，则判为不同。如果无法确认适配器的舍入方式与 CPU 相同，报告中就没有 `gpu::NATIVE` 的状态。只有一份报告含有该状态时，会将其与另一份报告的 CPU 状态比较。最后一行说明比较的范围。两份报告的画面之间不作比较。该命令检查两份文件是否都包含全部 20 步，以及每份文件自身是否前后一致：判定结果与哈希相符，画面的数值在范围之内，并且 PSNR、最大差值与离群像素比例互不矛盾。这并不证明确实存在具有这些数值的画面。该命令无法判断文件由谁生成，也无法判断是否被人修改过。
 

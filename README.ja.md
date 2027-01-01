@@ -379,7 +379,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 
 ### バージョン 0.6.1 で増えたもの
 
-- **GPU と CPU の一致を共有** — `parity report` は、ステップごとの CPU と GPU の粒子の状態と、両者の画像の差を JSON ファイルに書き出します。`parity compare` は、2 つのファイルの結果が最初に分かれるステップを示します。使い方は [GPU 検証ガイド](docs/gpu-verification.ja.md)にあります。AMD と Intel の GPU、DirectX 12 はまだ未検証です。
+- **GPU と CPU の一致を共有** — `parity report` は、ステップごとの CPU と GPU の粒子の状態のハッシュと、両者の画像の差を JSON ファイルに書き出します。`parity compare` は、2 つのファイルの結果が最初に分かれるステップを示します。使い方は [GPU 検証ガイド](docs/gpu-verification.ja.md)にあります。AMD と Intel の GPU、DirectX 12 はまだ未検証です。
 - **CI での GPU コードの検査** — プルリクエストのたびに、CPU 上で計算する Mesa の lavapipe で GPU のテストと比較を実行します。シェーダーの退行を見つけるための検査で、実際の GPU どうしの違いは分かりません。
 - **CPU から GPU へ** — 自作のシーンを GPU レンダラーへ移すための [Tips](docs/cpu-to-gpu-tips.ja.md) を追加しました。1 本のフィルムで測った時間と失敗例を載せています。
 
@@ -391,7 +391,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 - **出来事の時刻に合わせた音** — `audio::SoundTimeline` は、衝突（`rigid::impacts`）や着地（`Gait::strikes`）の時刻に、聞く人の位置に応じて音を重ねます。サンプル `falling_stones` と `scripts/sound_sheet.py` で確認できます。
 - **ラウドネス** — `audio::measure_loudness` は ITU-R BS.1770 に基づくラウドネスとトゥルーピークを測ります。WAV ファイルは信号のレベルを保ったまま書き出せるようになりました。
 
-0.6.0 で増えた音は、オーナーが試聴用の音源を聴き、全体として好意的に評価しました。音ごとの評価とミックスの評価は行っていません。組み込みシーンの画像と `audio` の音は、0.6.0 と 1 バイトも変わりません。今回のリリースに使った Mac では、既定のビルドで Rust のテスト 1251 件（ほかに ignored 11 件）と Python のテスト 274 件が成功しています（[実測値](docs/guide.ja.md#macos-での実測--2027-01-02-jst)）。すべての変更と制約は[変更履歴](CHANGELOG.md)にあります（英語）。
+0.6.0 で増えた音は、オーナーが試聴用の音源を聴き、全体として好意的に評価しました。音ごとの評価とミックスの評価は行っていません。0.6.1 の組み込みシーンの画像と `audio` の音は、0.6.0 と 1 バイトも変わりません。今回のリリースに使った Mac では、既定のビルドで Rust のテスト 1251 件（ほかに ignored 11 件）と Python のテスト 274 件が成功しています（[実測値](docs/guide.ja.md#macos-での実測--2027-01-02-jst)）。すべての変更と制約は[変更履歴](CHANGELOG.md)にあります（英語）。
 
 ## オーナーの作品
 

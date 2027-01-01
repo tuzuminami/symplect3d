@@ -379,7 +379,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 
 ### New in version 0.6.1
 
-- **Share whether your GPU agrees with the CPU.** `parity report` writes a JSON file with the particle states of the CPU and the GPU after every step and the distance of their pictures. `parity compare` finds the first step at which two such files differ. The [GPU verification guide](docs/gpu-verification.md) explains both. AMD and Intel GPUs and DirectX 12 are still unverified.
+- **Share whether your GPU agrees with the CPU.** `parity report` writes a JSON file with a hash of the particle states of the CPU and of the GPU after every step and the distance of their pictures. `parity compare` finds the first step at which two such files differ. The [GPU verification guide](docs/gpu-verification.md) explains both. AMD and Intel GPUs and DirectX 12 are still unverified.
 - **GPU code in CI.** Every pull request runs the GPU tests and comparisons on Mesa's lavapipe, which computes on the processor. This finds regressions of the shaders, not differences of real GPUs.
 - **From CPU to GPU.** [Tips](docs/cpu-to-gpu-tips.md) for moving a scene of your own to a GPU renderer, with the times and failures of one film.
 
@@ -391,7 +391,7 @@ Version 0.6.0 added:
 - **Sound at the times of events.** `audio::SoundTimeline` mixes sounds for a listener at the times of collisions (`rigid::impacts`) and steps (`Gait::strikes`). The `falling_stones` example and `scripts/sound_sheet.py` show it.
 - **Loudness.** `audio::measure_loudness` measures loudness and true peak after ITU-R BS.1770, and a WAV file can now keep the level of the signal.
 
-The project owner listened to audition audio of the sounds new in 0.6.0 and judged it favorably as a whole. Neither the single sounds nor a mix has been judged. The images of the built-in scenes and the sound of `audio` have the same bytes as those of 0.6.0. On the Mac used for this release, 1251 Rust tests pass in the default build (11 ignored) and 274 Python tests pass ([measurements](docs/guide.md#measured-on-macos--2027-01-02-jst)). The [changelog](CHANGELOG.md) lists every change with its limits.
+The project owner listened to audition audio of the sounds new in 0.6.0 and judged it favorably as a whole. Neither the single sounds nor a mix has been judged. In 0.6.1, the images of the built-in scenes and the sound of `audio` have the same bytes as in 0.6.0. On the Mac used for this release, 1251 Rust tests pass in the default build (11 ignored) and 274 Python tests pass ([measurements](docs/guide.md#measured-on-macos--2027-01-02-jst)). The [changelog](CHANGELOG.md) lists every change with its limits.
 
 ## Works by the owner
 

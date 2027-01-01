@@ -173,9 +173,11 @@ cargo run --release --locked -- parity compare a.json b.json
 たとえば、次のコマンドで、タグ `v0.6.1` で作ったレポートを M3 Pro のレポートと比べられます。
 
 ```bash
-curl -L --create-dirs -o out/parity-report-v0.6.1-apple-m3-pro-metal.json https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json
+curl -fL --create-dirs -o out/parity-report-v0.6.1-apple-m3-pro-metal.json https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json
 cargo run --release --locked -- parity compare out/parity-report-v0.6.1-apple-m3-pro-metal.json out/parity-report.json
 ```
+
+Windows PowerShell では、`curl` を `curl.exe` に変えてください。
 
 「同じ」と判定するのは、どちらの GPU もそれぞれの CPU と一致する場合だけです。2 つの GPU が CPU と同じように食い違っている場合は、「違う」と判定します。丸め方が CPU と同じだと確認できないアダプタには、`gpu::NATIVE` の状態がありません。片方のレポートだけにある場合は、もう片方の CPU の状態と比べます。最後の行に、比べた範囲を示します。2 つのレポートの画像どうしは比べません。このコマンドは、両方のファイルに全 20 ステップがあることと、各ファイルの内容に矛盾がないことを確かめます。具体的には、判定がハッシュと合うことと、画像の数値が範囲内にあることです。PSNR、最大差、外れ値の割合については、互いに矛盾しないことも確かめます。ただし、その数値になる画像が実際にあることまでは証明しません。だれが作ったか、あとから書き換えられていないかは分かりません。
 

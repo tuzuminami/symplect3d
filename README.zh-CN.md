@@ -379,7 +379,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 
 ### 0.6.1 版新增内容
 
-- **分享 GPU 与 CPU 是否一致** — `parity report` 把 CPU 与 GPU 每一步之后的粒子状态以及两者图像的差异写入 JSON 文件，`parity compare` 找出两个文件的结果最先出现差异的那一步。用法见 [GPU 验证指南](docs/gpu-verification.zh-CN.md)。AMD 和 Intel 的 GPU 以及 DirectX 12 仍未验证。
+- **分享 GPU 与 CPU 是否一致** — `parity report` 把 CPU 与 GPU 每一步之后的粒子状态的哈希值以及两者图像的差异写入 JSON 文件，`parity compare` 找出两个文件的结果最先出现差异的那一步。用法见 [GPU 验证指南](docs/gpu-verification.zh-CN.md)。AMD 和 Intel 的 GPU 以及 DirectX 12 仍未验证。
 - **在 CI 中检查 GPU 代码** — 每个 Pull Request 都会用在 CPU 上计算的 Mesa lavapipe 运行 GPU 测试和比较。它用于发现着色器的退化，无法反映真实 GPU 之间的差异。
 - **从 CPU 到 GPU** — 新增把自己的场景迁移到 GPU 渲染器的[技巧](docs/cpu-to-gpu-tips.zh-CN.md)，其中有一部影片的实测耗时和失败案例。
 
@@ -391,7 +391,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 - **按事件时间发声** — `audio::SoundTimeline` 按撞击（`rigid::impacts`）和落步（`Gait::strikes`）的时间、依听者位置混合声音，可参见示例 `falling_stones` 和 `scripts/sound_sheet.py`。
 - **响度** — `audio::measure_loudness` 按 ITU-R BS.1770 测量响度与真峰值，WAV 文件现在可以保持信号原有电平。
 
-对于 0.6.0 新增的声音，项目所有者试听了供试听的音频，整体评价良好；没有逐个评价各个声音，也没有评价混音。内置场景的图像和 `audio` 的声音与 0.6.0 逐字节相同。在本次发布所用的 Mac 上，默认构建的 1251 项 Rust 测试通过（另有 11 项 ignored），274 项 Python 测试通过（[实测数据](docs/guide.zh-CN.md#macos-实测--2027-01-02-jst)）。全部改动及其限制见[更新日志](CHANGELOG.md)（英文）。
+对于 0.6.0 新增的声音，项目所有者试听了供试听的音频，整体评价良好；没有逐个评价各个声音，也没有评价混音。0.6.1 内置场景的图像和 `audio` 的声音与 0.6.0 逐字节相同。在本次发布所用的 Mac 上，默认构建的 1251 项 Rust 测试通过（另有 11 项 ignored），274 项 Python 测试通过（[实测数据](docs/guide.zh-CN.md#macos-实测--2027-01-02-jst)）。全部改动及其限制见[更新日志](CHANGELOG.md)（英文）。
 
 ## 项目所有者的作品
 
