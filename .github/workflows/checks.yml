@@ -88,7 +88,7 @@ jobs:
         id: lavapipe
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers-missing libvulkan1 vulkan-tools
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 vulkan-tools
           # Only lavapipe, so that no other driver of the package can stand in for it.
           shopt -s nullglob
           icd=(/usr/share/vulkan/icd.d/lvp_icd*.json)
