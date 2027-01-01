@@ -1319,6 +1319,7 @@ Rows use columns. Read a row to see what a module depends on. The figure shows t
 | `src/math/portable.rs` | `sin`, `cos`, `tan`, `exp` and `powf` with the same bits on every platform |
 | `src/camera.rs` | Physically based `Camera` and smooth `OrbitTrajectory` |
 | `src/sdf.rs` | Composable SDF primitives, capsule trees, smooth booleans, sphere tracing, tetrahedral normals, curvature, thickness, soft shadows |
+| `src/solid.rs` | Solids from named boxes and balls with hard booleans, error bounds, the source of each surface and a ray tracer that checks its hits |
 | `src/field.rs` | Warp-inspired physical fields including `WindField`, `WaveField`, `CloudField`, SoA `ParticleField` |
 | `src/cloth.rs` | `Fabric` presets and the XPBD `Cloth` solver with pins, wind drag, SDF contact and friction |
 | `src/cloth/layered.rs`, `src/cloth/contact.rs` | `LayeredClothWorld`, which keeps several sheets and a moving body from crossing, and the checks of finished meshes |
@@ -1458,6 +1459,7 @@ Give a multimodal reviewer such as Claude Opus 5.6 the original pair, all three 
 - Run `cargo test --test skin_transfer` for 15 tests of the transfer of skin weights from a body to a garment. They cover errors, a comparison with values from the reference implementation, and fixed CRC32 hashes of the weights and the deformed vertices at 1, 2, 4 and 8 Rayon threads.
 - Run `cargo test --test skinned_cloth` for eight tests of garments on a skeleton. Two sleeves follow a bending arm and are checked for crossings after every step. Other tests cover divided and refused steps and fixed CRC32 hashes at 1, 2, 4 and 8 Rayon threads.
 - Run `cargo test --test dressed_mannequin_example` to check that the transferred weights of the mannequin example serve the garments better than copied ones. It takes only the first step of each motion; the example itself runs all of them.
+- Run `cargo test --test solid` for 13 tests of hard booleans. They compare volumes, field values and ray hits with formulas in `f64`, including tangents, thin plates and large coordinates, and a fixed CRC32 hash at 1, 2, 4 and 8 Rayon threads. `cargo test --lib solid::` adds the rounding, the ties and a bit comparison with and without pruning.
 - Run `cargo test --features wgpu --test gpu` to compare the GPU kernels with the CPU bit for bit on every adapter of the machine. Without an adapter these tests are skipped, or fail if `SYMPLECT3D_REQUIRE_GPU=1` is set. `--test gpu_render` compares the GPU renders with the CPU within the limits of `ParityReport` in the same way.
 - When a review returns `NEEDS_FIX`, isolate the affected frame, add a regression test and rerender. Check the report and a 1:1 crop before marking `PASS`.
 
