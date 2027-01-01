@@ -48,7 +48,7 @@ body:
     id: report
     attributes:
       label: Report
-      description: The whole content of `out/parity-report.json`. Leave this empty if the command wrote no file.
+      description: The whole content of `out/parity-report.json`. Before you paste it, check `adapter` and `failed_adapters` for the name of a person, a computer or a directory, because not every such name can be removed automatically. Leave this empty if the command wrote no file. For two reports, post the second one under Notes.
       render: json
   - type: textarea
     id: output

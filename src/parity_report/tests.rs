@@ -1,19 +1,21 @@
 use super::run::tests::{faulty, simulate};
 use super::*;
 
+/// As [measured](crate::machine::measured) writes it.
+fn image(psnr_db: Option<f64>, ssim: f64, max_channel_diff: u32, outlier_pct: f64) -> Json {
+    Json::object([
+        ("psnr_db", Json::number(psnr_db.unwrap_or(f64::INFINITY), 2)),
+        ("ssim", Json::number(ssim, 6)),
+        ("max_channel_diff", max_channel_diff.into()),
+        ("outlier_pct", Json::number(outlier_pct, 5)),
+    ])
+}
+
 fn measured() -> Vec<(&'static str, Json)> {
-    let image = |psnr_db| {
-        Json::object([
-            ("psnr_db", psnr_db),
-            ("ssim", Json::number(0.99, 6)),
-            ("max_channel_diff", 255u32.into()),
-            ("outlier_pct", Json::number(0.1, 5)),
-        ])
-    };
     // At the limits, where a picture still passes. 230 of 230400 pixels are 0.0998 %.
     vec![
-        ("beauty", image(Json::number(50.0, 2))),
-        ("clay", image(Json::number(f64::INFINITY, 2))),
+        ("beauty", image(Some(50.0), 0.99, 255, 230.0 / 2304.0)),
+        ("clay", image(None, 1.0, 0, 0.0)),
         ("surface_mismatch_px", 200u32.into()),
         ("depth_mismatch_px", 30u32.into()),
         ("pass", true.into()),
@@ -42,7 +44,7 @@ fn sample() -> Report {
         failed_adapters: vec!["Other GPU (vulkan, hardware)".into()],
         particles: simulate(Some(&mut faulty(0)), &mut faulty(0)),
         images: Images {
-            limits: Limits::current(),
+            limits: Limits::USUAL,
             width: 640,
             height: 360,
             frame: 0,
@@ -65,6 +67,24 @@ fn judge_quietly(reports: [&Report; 2]) -> io::Result<()> {
     judge(reports, |_| Ok(()))
 }
 
+/// The lines of a comparison that succeeds.
+fn judged(reports: [&Report; 2]) -> Vec<String> {
+    let lines = std::cell::RefCell::new(Vec::new());
+    judge(reports, |line| {
+        lines.borrow_mut().push(line.to_string());
+        Ok(())
+    })
+    .unwrap();
+    lines.into_inner()
+}
+
+/// What a comparison says about states that differ.
+fn difference(reports: [&Report; 2]) -> String {
+    let e = judge_quietly(reports).unwrap_err();
+    assert!(e.get_ref().unwrap().is::<Different>(), "{e}");
+    e.to_string()
+}
+
 #[test]
 fn a_report_reads_back_as_written() {
     let mut report = sample();
@@ -85,13 +105,9 @@ fn compare_names_the_first_different_step() {
         let mut bad = sample();
         bad.particles = simulate(Some(&mut faulty(step)), &mut faulty(0));
         for pair in [[&good, &bad], [&bad, &good]] {
-            let e = judge_quietly(pair).unwrap_err();
-            assert!(e.get_ref().unwrap().is::<Different>(), "{e}");
             let expected = format!("the particle states differ from step {step} (NATIVE)");
-            assert_eq!(e.to_string(), expected);
+            assert_eq!(difference(pair), expected);
         }
-        // Equal to each other, though not to the CPU.
-        judge_quietly([&bad, &bad]).unwrap();
     }
     // The earliest of several differences.
     let mut bad = sample();
@@ -104,28 +120,136 @@ fn compare_names_the_first_different_step() {
     let e = judge_quietly([&good, &bad]).unwrap_err();
     assert!(e.to_string().ends_with("in one launch (EXACT)"), "{e}");
 
-    // A missing NATIVE is no difference, but the result does not claim to cover it.
+    // The CPU decides what is right, so its own difference comes first.
+    let mut bad = sample();
+    bad.particles = simulate(Some(&mut faulty(4)), &mut faulty(4));
+    bad.particles.cpu = bad.particles.exact.clone();
+    let message = difference([&good, &bad]);
+    assert!(message.ends_with("from step 4 (CPU)"), "{message}");
+}
+
+#[test]
+fn states_that_differ_from_the_cpu_are_never_the_same() {
+    // Both GPUs could share a fault.
+    for (native, exact, name) in [(6, 0, "NATIVE"), (0, 6, "EXACT")] {
+        let mut bad = sample();
+        bad.particles = simulate(Some(&mut faulty(native)), &mut faulty(exact));
+        let expected = format!(
+            "the particle states differ from those of the CPU from step 6 ({name}), alike in \
+             both reports"
+        );
+        assert_eq!(difference([&bad, &bad]), expected);
+    }
+
+    // Without a counterpart, NATIVE has to agree with the CPU.
+    let good = sample();
     let mut exact_only = sample();
     exact_only.particles.native = None;
-    for (other, scope) in [(&good, "CPU, NATIVE, EXACT"), (&exact_only, "CPU, EXACT")] {
-        let printed = std::cell::RefCell::new(String::new());
-        judge([&good, other], |line| {
-            *printed.borrow_mut() = line.to_string();
-            Ok(())
-        })
-        .unwrap();
-        let expected = format!("SAME particle states ({scope})");
-        assert_eq!(printed.into_inner(), expected);
+    let mut bad = sample();
+    bad.particles = simulate(Some(&mut faulty(6)), &mut faulty(0));
+    for (pair, here, there) in [
+        ([&bad, &exact_only], "first", "second"),
+        ([&exact_only, &bad], "second", "first"),
+    ] {
+        let expected = format!(
+            "the particle states differ from step 6 (NATIVE of the {here} report, CPU of the \
+             {there})"
+        );
+        assert_eq!(difference(pair), expected);
     }
+
+    // The result claims no more than was compared.
+    for (pair, scope) in [
+        ([&good, &good], "CPU, NATIVE, EXACT"),
+        (
+            [&good, &exact_only],
+            "CPU, NATIVE of the first report, EXACT",
+        ),
+        (
+            [&exact_only, &good],
+            "CPU, NATIVE of the second report, EXACT",
+        ),
+        ([&exact_only, &exact_only], "CPU, EXACT"),
+    ] {
+        let lines = judged(pair);
+        let expected = format!("SAME particle states ({scope})");
+        assert_eq!(lines.last(), Some(&expected));
+    }
+}
+
+#[test]
+fn commits_may_differ_if_the_cpu_gives_the_same_states() {
+    let good = sample();
+    let mut other = sample();
+    other.generator.git_commit = Some("f".repeat(40));
+    for pair in [[&good, &other], [&other, &good]] {
+        let lines = judged(pair).join("\n");
+        assert!(
+            lines.contains("note  the commits differ, but the CPU"),
+            "{lines}"
+        );
+    }
+    assert!(!judged([&good, &good]).join("\n").contains("commits"));
+
+    // Then a difference of the GPU can come from the code too.
+    let mut bad = other.clone();
+    bad.particles = simulate(Some(&mut faulty(0)), &mut faulty(5));
+    for pair in [[&good, &bad], [&bad, &good]] {
+        let expected = "the particle states differ from step 5 (EXACT). The commits differ too, \
+                        so the cause may be the code or the GPU";
+        assert_eq!(difference(pair), expected);
+    }
+
+    // With other states on the CPU, the two ask the GPU for different results. This counts for
+    // each of its steps and for the single launch.
+    let mut single = other.clone();
+    single.particles.cpu.one_launch ^= 1;
+    for step in [0, 1, 20] {
+        let mut changed = other.clone();
+        if step == 0 {
+            changed = single.clone();
+        } else {
+            changed.particles.cpu.steps[step - 1] ^= 1;
+        }
+        for pair in [[&good, &changed], [&changed, &good]] {
+            let e = judge_quietly(pair).unwrap_err();
+            assert!(e.get_ref().unwrap().is::<NotComparable>(), "{e}");
+            assert!(e.to_string().contains("states on the CPU differ"), "{e}");
+        }
+    }
+
+    // Git takes both cases.
+    let text = good.to_json().to_string();
+    let text = text.replace("0123456789abcdef0123", "0123456789ABCDEF0123");
+    assert_eq!(read(&good), Report::from_text(&text).unwrap());
+}
+
+#[test]
+fn a_comparison_tells_what_its_result_does_not_cover() {
+    let good = sample();
+    let plain = judged([&good, &good]).join("\n");
+    assert!(!plain.contains("note"), "{plain}");
+
+    let mut software = sample();
+    software.adapter.software = true;
+    let lines = judged([&good, &software]).join("\n");
+    let expected = "note  the adapter of the second report runs on the CPU";
+    assert!(lines.contains(expected), "{lines}");
+    assert!(!lines.contains("of the first report runs"), "{lines}");
+
+    let mut far = sample();
+    far.images.scenes[0].pass = false;
+    let lines = judged([&far, &good]).join("\n");
+    let expected = "note  the pictures of the first report are too far";
+    assert!(lines.contains(expected), "{lines}");
 }
 
 #[test]
 fn reports_under_other_conditions_get_no_verdict() {
     let good = sample();
     type Change = fn(&mut Report);
-    let changes: [(Change, &str); 18] = [
+    let changes: [(Change, &str); 17] = [
         (|r| r.generator.version = "0.6.1".into(), "versions"),
-        (|r| r.generator.git_commit = Some("f".repeat(40)), "commits"),
         (|r| r.generator.git_commit = None, "has no commit"),
         (
             |r| r.generator.git_dirty = Some(true),
@@ -213,7 +337,7 @@ fn a_report_with_wrong_contents_is_refused() {
         (
             "\"schema_version\": 1",
             "\"schema_version\": 2",
-            "schema_version 2",
+            "reads schema_version 1, not 2",
         ),
         ("\"steps\": 20", "\"steps\": 21", "20 hashes for 21 steps"),
         ("\"steps\": 20", "\"steps\": -1", "steps must be"),
@@ -250,13 +374,64 @@ fn a_report_with_wrong_contents_is_refused() {
         // The values of a picture that says it passes.
         ("\"psnr_db\": 50.00", "\"psnr_db\": 49.99", "beyond"),
         ("\"ssim\": 0.990000", "\"ssim\": 0.989999", "beyond"),
-        ("\"ssim\": 0.990000", "\"ssim\": null", "beyond"),
-        ("0.10000", "0.10001", "beyond its limits"),
+        ("\"ssim\": 0.990000", "\"ssim\": null", "must be a number"),
+        (
+            "\"ssim\": 0.990000",
+            "\"ssim\": 1.5",
+            "ssim is out of range",
+        ),
+        ("0.09983", "-1", "outlier_pct is out of range"),
+        ("0.09983", "100.1", "outlier_pct is out of range"),
+        ("0.09983", "0.10026", "beyond its limits"),
         ("_mismatch_px\": 30", "_mismatch_px\": 31", "beyond"),
-        ("_mismatch_px\": 200", "_mismatch_px\": 230400", "beyond"),
+        ("_mismatch_px\": 200", "_mismatch_px\": 230370", "beyond"),
+        (
+            "_mismatch_px\": 200",
+            "_mismatch_px\": 230371",
+            "more wrong",
+        ),
+        // The limits themselves.
+        ("\"min_ssim\": 0.99", "\"min_ssim\": 1.1", "out of range"),
+        ("\"min_psnr_db\": 50", "\"min_psnr_db\": -1", "out of range"),
+        (
+            "max_outlier_pct\": 0.1",
+            "max_outlier_pct\": 101",
+            "out of range",
+        ),
         ("\"beauty\"", "\"other\"", "lacks \"beauty\""),
         ("x86_64", "x\\u001b[2J", "control character"),
         ("Other GPU", "\u{202e}", "control character"),
+        ("Example", "\u{2028}", "control character"),
+        ("Example", "\u{2029}", "control character"),
+        // Two empty texts would agree with each other.
+        ("0.6.0", "", "version must not be empty"),
+        ("x86_64", "", "arch must not be empty"),
+        ("\"linux\"", "\"\"", "os must not be empty"),
+        (
+            "\"os_version\": null",
+            "\"os_version\": \"\"",
+            "os_version must not be empty",
+        ),
+        ("\"vulkan\"", "\"\"", "api must not be empty"),
+        ("\"example\"", "\"\"", "driver must not be empty"),
+        (
+            "\"driver_info\": null",
+            "\"driver_info\": \"\"",
+            "driver_info must not be empty",
+        ),
+        (
+            "Other GPU (vulkan, hardware)",
+            "",
+            "failed_adapters must not be empty",
+        ),
+        ("snow_in_gusty_wind", "", "workload must not be empty"),
+        ("fnv1a64_f32_le", "", "state_hash must not be empty"),
+        ("snow_shore_macro", "", "scene must not be empty"),
+        (
+            "\"not_covered\": [",
+            "\"not_covered\": [\"\",",
+            "not_covered must not be empty",
+        ),
         ("{", "[{", "not valid JSON"),
     ] {
         assert!(text.contains(from), "{from}");
@@ -287,7 +462,117 @@ fn a_report_fails_if_any_part_does() {
     assert!(report.particles.difference().is_none());
 }
 
+/// Whether the distance of a picture with 640 x 360 pixels can be read.
+fn is_possible(psnr_db: Option<f64>, ssim: f64, max: u32, outlier_pct: f64) -> bool {
+    let text = image(psnr_db, ssim, max, outlier_pct).to_string();
+    let fields = Fields::new(json::parse(&text).unwrap(), "a picture").unwrap();
+    Distance::read(fields, 640 * 360).is_ok()
+}
+
 #[test]
-fn texts_of_a_driver_lose_what_a_terminal_would_act_on() {
-    assert_eq!(plain("a\u{1b}[2J\n b\u{202e}é"), "a[2J bé");
+fn numbers_that_no_picture_has_are_refused() {
+    let one = 100.0 / 230_400.0;
+    for (psnr_db, ssim, max, outlier_pct, possible) in [
+        (None, 1.0, 0, 0.0, true),
+        (None, 0.9, 0, 0.0, false),
+        (None, 1.0, 1, 0.0, false),
+        (None, 1.0, 0, one, false),
+        // Any finite value takes a difference.
+        (Some(99.0), 1.0, 0, 0.0, false),
+        // One channel by 1, all by 1 and a little beyond both.
+        (Some(106.53), 1.0, 1, 0.0, true),
+        (Some(48.13), 0.9, 1, 0.0, true),
+        (Some(106.55), 1.0, 1, 0.0, false),
+        (Some(48.11), 0.9, 1, 0.0, false),
+        // One outlier by 51 alone, and with all others by 2.
+        (Some(72.38), 1.0, 51, one, true),
+        (Some(42.10), 1.0, 51, one, true),
+        (Some(72.40), 1.0, 51, one, false),
+        (Some(42.08), 1.0, 51, one, false),
+        // The tolerance of 2 decides what an outlier is.
+        (Some(60.0), 1.0, 3, 0.0, false),
+        (Some(60.0), 1.0, 2, one, false),
+        // Half a pixel.
+        (Some(60.0), 1.0, 51, 1.5 * one, false),
+        (Some(60.0), 1.0, 51, 2.0 * one, true),
+        // Black against white.
+        (Some(0.0), 0.0, 255, 100.0, true),
+        (Some(0.0), 0.0, 255, 100.1, false),
+        (Some(-0.1), 0.0, 255, 100.0, false),
+        (Some(60.0), 1.0, 51, -one, false),
+        (Some(60.0), 1.5, 51, one, false),
+        (Some(60.0), -1.5, 51, one, false),
+        (Some(60.0), -1.0, 51, one, true),
+    ] {
+        let what = format!("{psnr_db:?} {ssim} {max} {outlier_pct}");
+        assert_eq!(
+            is_possible(psnr_db, ssim, max, outlier_pct),
+            possible,
+            "{what}"
+        );
+    }
+    // Also if the picture does not claim to pass.
+    let mut report = sample();
+    report.images.scenes[0].pass = false;
+    report.images.scenes[0].measured[0].1 = image(Some(50.0), 1.5, 255, 0.0);
+    let why = Report::from_text(&report.to_json().to_string()).unwrap_err();
+    assert!(why.contains("ssim is out of range"), "{why}");
+}
+
+/// The writer and the reader have to agree on what a picture can be.
+#[test]
+fn the_distance_of_any_two_pictures_can_be_read() {
+    use symplect3d::qa::ImageDiff;
+    use symplect3d::render::ImageBuffer;
+
+    let (width, height) = (40, 30);
+    let mut dark = ImageBuffer::new(width, height);
+    dark.rgb.fill(0);
+    for changed in [0, 1, 2, 7, 1200, 3600] {
+        for by in [1, 2, 3, 128, 255] {
+            let mut other = dark.clone();
+            for i in 0..changed {
+                // Far apart first, so that few changes are in different pixels.
+                other.rgb[i * 7 % 3600] = by;
+            }
+            let diff = ImageDiff::measure(&dark, &other).unwrap();
+            let psnr_db = Some(diff.psnr_db).filter(|x| x.is_finite());
+            let max = u32::from(diff.max_channel_diff);
+            let text = image(psnr_db, diff.ssim, max, diff.outlier_pct).to_string();
+            let fields = Fields::new(json::parse(&text).unwrap(), "a picture").unwrap();
+            let read = Distance::read(fields, u64::from(width * height));
+            assert!(read.is_ok(), "{changed} channels by {by}: {text}");
+        }
+    }
+}
+
+#[test]
+fn pictures_that_were_not_compared_can_only_fail() {
+    for i in [0, 1] {
+        let mut report = sample();
+        report.images.scenes[0].measured[i].1 = Json::number(f64::NAN, 0);
+        let why = Report::from_text(&report.to_json().to_string()).unwrap_err();
+        assert!(why.contains("beyond its limits"), "{why}");
+        report.images.scenes[0].pass = false;
+        report.images.scenes[0].measured[4].1 = false.into();
+        assert!(!read(&report).pass());
+    }
+}
+
+#[test]
+fn other_limits_than_those_of_this_release_are_shown() {
+    let lines = |report: &Report| {
+        let lines = std::cell::RefCell::new(String::new());
+        let print = |line: fmt::Arguments| {
+            *lines.borrow_mut() += &format!("{line}\n");
+            Ok(())
+        };
+        report.print(print).unwrap();
+        lines.into_inner()
+    };
+    assert!(!lines(&sample()).contains("unlike"));
+    let mut lenient = sample();
+    lenient.images.limits.min_psnr_db = 1.0;
+    let lines = lines(&lenient);
+    assert!(lines.contains("unlike those of this release"), "{lines}");
 }

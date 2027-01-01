@@ -8,19 +8,22 @@
 //! - Pictures of the built-in scenes. They only have to be close, within the limits of
 //!   [ParityReport](symplect3d::qa::ParityReport).
 //!
-//! Nobody can choose the amount of work, so that all reports of a commit are comparable.
-//! [compare] finds the first step at which two of them differ. A report names no user, host or
-//! file.
+//! Nobody can choose the amount of work, so that reports are comparable. [compare] finds the
+//! first step at which two of them differ. A report names no user, host or file.
 
 use std::error::Error;
 use std::fmt;
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
+use symplect3d::math::portable;
+use symplect3d::qa::ParityReport;
+
 use crate::json::Json;
-use crate::print_line;
 use crate::proof::json::{self, Value};
-use crate::proof::{is_bidi_control, read_text, Fields, Generator};
+use crate::proof::{read_text, Fields, Generator};
+use crate::{acts_on_terminal, path_text, print_line};
 
 #[cfg(any(feature = "wgpu", test))]
 mod run;
@@ -224,36 +227,26 @@ struct Limits {
 }
 
 impl Limits {
-    #[cfg(any(feature = "wgpu", test))]
-    fn current() -> Self {
-        use symplect3d::qa::ParityReport;
-
-        Self {
-            min_psnr_db: ParityReport::MIN_PSNR_DB,
-            min_ssim: ParityReport::MIN_SSIM,
-            max_outlier_pct: ParityReport::MAX_OUTLIER_PCT,
-        }
-    }
+    /// Those of this release.
+    const USUAL: Self = Self {
+        min_psnr_db: ParityReport::MIN_PSNR_DB,
+        min_ssim: ParityReport::MIN_SSIM,
+        max_outlier_pct: ParityReport::MAX_OUTLIER_PCT,
+    };
 
     fn read(mut fields: Fields) -> Result<Self, String> {
         Ok(Self {
-            min_psnr_db: to_decimal(fields.take("min_psnr_db")?, "min_psnr_db")?,
-            min_ssim: to_decimal(fields.take("min_ssim")?, "min_ssim")?,
-            max_outlier_pct: to_decimal(fields.take("max_outlier_pct")?, "max_outlier_pct")?,
+            min_psnr_db: decimal(&mut fields, "min_psnr_db", 0.0..=f64::MAX)?,
+            min_ssim: decimal(&mut fields, "min_ssim", -1.0..=1.0)?,
+            max_outlier_pct: decimal(&mut fields, "max_outlier_pct", 0.0..=100.0)?,
         })
     }
 
-    /// Whether the written distance of a picture is within these limits. Rounding cannot take a
-    /// value that passed over its limit.
-    fn admit(&self, mut image: Fields) -> Result<bool, String> {
-        image.number::<u8>("max_channel_diff")?;
-        // `null` means infinite here, and not a number below.
-        let psnr_db = image.optional("psnr_db", to_decimal)?;
-        let ssim = image.optional("ssim", to_decimal)?;
-        let outliers = image.optional("outlier_pct", to_decimal)?;
-        Ok(psnr_db.is_none_or(|x| x >= self.min_psnr_db)
-            && ssim.is_some_and(|x| x >= self.min_ssim)
-            && outliers.is_some_and(|x| x <= self.max_outlier_pct))
+    /// Rounding cannot take a value that passed over its limit.
+    fn admit(&self, distance: &Distance) -> bool {
+        distance.psnr_db.is_none_or(|x| x >= self.min_psnr_db)
+            && distance.ssim >= self.min_ssim
+            && distance.outlier_pct <= self.max_outlier_pct
     }
 }
 
@@ -279,6 +272,80 @@ fn to_decimal(value: Value, name: &str) -> Result<f64, String> {
     .ok_or_else(|| format!("{name} must be a number"))
 }
 
+fn decimal(fields: &mut Fields, name: &str, range: RangeInclusive<f64>) -> Result<f64, String> {
+    let number = to_decimal(fields.take(name)?, name)?;
+    if range.contains(&number) {
+        Ok(number)
+    } else {
+        Err(format!("{name} is out of range"))
+    }
+}
+
+/// The written distance of a picture from that of the CPU, see
+/// [ImageDiff](symplect3d::qa::ImageDiff).
+struct Distance {
+    /// `None` if the pictures are equal.
+    psnr_db: Option<f64>,
+    ssim: f64,
+    max_channel_diff: u8,
+    outlier_pct: f64,
+}
+
+impl Distance {
+    /// Refuses numbers that no two pictures of this size have.
+    fn read(mut fields: Fields, pixels: u64) -> Result<Self, String> {
+        let what = fields.what;
+        let distance = Self {
+            psnr_db: fields.optional("psnr_db", to_decimal)?,
+            ssim: decimal(&mut fields, "ssim", -1.0..=1.0)?,
+            max_channel_diff: fields.number("max_channel_diff")?,
+            outlier_pct: decimal(&mut fields, "outlier_pct", 0.0..=100.0)?,
+        };
+        if distance.is_possible(pixels as f64) {
+            Ok(distance)
+        } else {
+            Err(format!("the numbers of {what} contradict each other"))
+        }
+    }
+
+    /// Whether the numbers fit together. All follow from the differences of the channels, which
+    /// are whole numbers.
+    fn is_possible(&self, pixels: f64) -> bool {
+        // Half a unit of the last written digit, and a little for the arithmetic here.
+        const ROUNDED_PCT: f64 = 0.000_005_1;
+        const ROUNDED_DB: f64 = 0.005_1;
+
+        let largest = f64::from(self.max_channel_diff);
+        let Some(psnr_db) = self.psnr_db else {
+            return largest == 0.0 && self.outlier_pct == 0.0 && self.ssim > 0.999_999;
+        };
+        // How many pixels differ by more than the tolerance of 2.
+        let count = |pct: f64| pct * pixels / 100.0;
+        let fewest = count(self.outlier_pct - ROUNDED_PCT).ceil().max(0.0);
+        let most = count(self.outlier_pct + ROUNDED_PCT).floor();
+        let outliers = if largest > 2.0 {
+            fewest.max(1.0)..=most
+        } else {
+            fewest..=0.0
+        };
+        if largest == 0.0 || outliers.is_empty() {
+            return false;
+        }
+        // The least and the largest sum of the squares. One channel has the largest difference,
+        // and every other outlier has one of at least 3.
+        let others = (outliers.start() - 1.0).max(0.0);
+        let least = largest * largest + others * 9.0;
+        let usual = largest.min(2.0);
+        let inside = (pixels - outliers.end()) * usual * usual;
+        let greatest = 3.0 * (outliers.end() * largest * largest + inside);
+        let psnr = |squares: f64| {
+            let ratio = 255.0 * 255.0 * 3.0 * pixels / squares;
+            10.0 / std::f64::consts::LN_10 * f64::from(portable::ln(ratio as f32))
+        };
+        (psnr(greatest) - ROUNDED_DB..=psnr(least) + ROUNDED_DB).contains(&psnr_db)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Scene {
     name: String,
@@ -293,14 +360,24 @@ impl Scene {
     /// renders also have to pass a check of their own.
     fn read(value: Value, limits: &Limits, pixels: u64) -> Result<Self, String> {
         let mut fields = Fields::new(value, "a scene")?;
-        let name = fields.text("scene")?;
+        let name = filled(&mut fields, "scene")?;
         let pass = fields.bool("pass")?;
-        let beauty = limits.admit(fields.object("beauty")?)?;
-        let clay = limits.admit(fields.object("clay")?)?;
-        let surfaces = fields.number::<u32>("surface_mismatch_px")?;
-        let depths = fields.number::<u32>("depth_mismatch_px")?;
-        let wrong = f64::from(surfaces) + f64::from(depths);
-        let few = wrong <= pixels as f64 * (limits.max_outlier_pct / 100.0);
+        let mut close = |what| {
+            // `null` if the two pictures could not be compared, for example because of their
+            // sizes.
+            let image = fields.optional(what, |value, _| Fields::new(value, what))?;
+            let distance = image
+                .map(|image| Distance::read(image, pixels))
+                .transpose()?;
+            Ok::<_, String>(distance.is_some_and(|distance| limits.admit(&distance)))
+        };
+        let (beauty, clay) = (close("beauty")?, close("clay")?);
+        let surfaces = u64::from(fields.number::<u32>("surface_mismatch_px")?);
+        let wrong = surfaces + u64::from(fields.number::<u32>("depth_mismatch_px")?);
+        if wrong > pixels {
+            return Err(format!("{name:?} has more wrong pixels than pixels"));
+        }
+        let few = wrong as f64 <= pixels as f64 * (limits.max_outlier_pct / 100.0);
         if pass && !(beauty && clay && few) {
             return Err(format!("{name:?} passes beyond its limits"));
         }
@@ -423,19 +500,32 @@ impl Report {
         }
         let version = top.number::<u32>("schema_version")?;
         if version != SCHEMA_VERSION {
-            return Err(format!("unsupported schema_version {version}"));
+            return Err(format!(
+                "this release reads schema_version {SCHEMA_VERSION}, not {version}"
+            ));
         }
-        let generator = Generator::read(&mut top.object("generator")?)?;
-        if !generator.git_commit.as_deref().is_none_or(is_commit) {
-            return Err("git_commit must be a full commit or null".into());
+        let mut generator = Generator::read(&mut top.object("generator")?)?;
+        let Generator {
+            version, arch, os, ..
+        } = &generator;
+        for (name, text) in [("version", version), ("arch", arch), ("os", os)] {
+            not_empty(text, name)?;
+        }
+        if let Some(commit) = &mut generator.git_commit {
+            if !is_commit(commit) {
+                return Err("git_commit must be a full commit or null".into());
+            }
+            // Both cases name the same one.
+            commit.make_ascii_lowercase();
         }
         let mut a = top.object("adapter")?;
         let adapter = Adapter {
+            // The only text that a driver may leave empty.
             name: a.text("name")?,
-            api: a.text("api")?,
+            api: filled(&mut a, "api")?,
             software: a.bool("software")?,
-            driver: a.optional("driver", Fields::to_text)?,
-            driver_info: a.optional("driver_info", Fields::to_text)?,
+            driver: a.optional("driver", to_filled)?,
+            driver_info: a.optional("driver_info", to_filled)?,
         };
 
         let mut p = top.object("particles")?;
@@ -447,10 +537,10 @@ impl Report {
         let native = p.optional("gpu_native", |value, _| Fields::new(value, "gpu_native"))?;
         let native = native.map(|trace| Trace::read(trace, steps, Some(&cpu)));
         let particles = Particles {
-            workload: p.text("workload")?,
+            workload: filled(&mut p, "workload")?,
             count: positive(&mut p, "particles")?,
             steps,
-            state_hash: p.text("state_hash")?,
+            state_hash: filled(&mut p, "state_hash")?,
             initial: to_hash(p.take("initial_hash")?, "initial_hash")?,
             native: native.transpose()?,
             exact: Trace::read(p.object("gpu_exact")?, steps, Some(&cpu))?,
@@ -475,13 +565,13 @@ impl Report {
         if images.scenes.is_empty() {
             return Err("scenes must not be empty".into());
         }
-        top.list("not_covered", |value| Fields::to_text(value, "not_covered"))?;
+        top.list("not_covered", |value| to_filled(value, "not_covered"))?;
         let report = Self {
             generator,
-            os_version: top.optional("os_version", Fields::to_text)?,
+            os_version: top.optional("os_version", to_filled)?,
             adapter,
             failed_adapters: top.list("failed_adapters", |value| {
-                Fields::to_text(value, "failed_adapters")
+                to_filled(value, "failed_adapters")
             })?,
             particles,
             images,
@@ -495,7 +585,7 @@ impl Report {
             return Err("a pass field does not match the results".into());
         }
         // Somebody else may have written this file, and a terminal acts on such characters.
-        if report.texts().any(|text| *text != plain(text)) {
+        if report.texts().any(|text| text.contains(acts_on_terminal)) {
             return Err("a text has a control character".into());
         }
         Ok(report)
@@ -514,7 +604,7 @@ impl Report {
     }
 
     /// Describes the adapter and the results of this report.
-    fn print(&self) -> io::Result<()> {
+    fn print(&self, print_line: impl Fn(fmt::Arguments) -> io::Result<()>) -> io::Result<()> {
         let (g, a, p) = (&self.generator, &self.adapter, &self.particles);
         let kind = if a.software { "software" } else { "hardware" };
         let driver: Vec<_> = [&a.driver, &a.driver_info]
@@ -555,6 +645,13 @@ impl Report {
                 scene.name
             ))?;
         }
+        let limits = &self.images.limits;
+        if *limits != Limits::USUAL {
+            let usual = Limits::USUAL;
+            print_line(format_args!(
+                "  Limits    {limits} for the pictures, unlike those of this release: {usual}"
+            ))?;
+        }
         Ok(())
     }
 }
@@ -566,19 +663,44 @@ fn positive(fields: &mut Fields, name: &str) -> Result<u32, String> {
     }
 }
 
+fn not_empty(text: &str, name: &str) -> Result<(), String> {
+    if text.is_empty() {
+        Err(format!("{name} must not be empty"))
+    } else {
+        Ok(())
+    }
+}
+
+/// For [Fields::optional] and the items of a list.
+fn to_filled(value: Value, name: &str) -> Result<String, String> {
+    let text = Fields::to_text(value, name)?;
+    not_empty(&text, name)?;
+    Ok(text)
+}
+
+fn filled(fields: &mut Fields, name: &str) -> Result<String, String> {
+    to_filled(fields.take(name)?, name)
+}
+
 /// A full hash of Git, with SHA-1 or SHA-256.
 fn is_commit(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// The text without characters that change how a terminal shows it.
-fn plain(text: &str) -> String {
-    let shown = |c: &char| !c.is_control() && !is_bidi_control(*c);
-    text.chars().filter(shown).collect()
+/// Why no report of this build is comparable: its sources are unknown.
+fn unknown_sources(generator: &Generator) -> Option<&'static str> {
+    if generator.git_commit.is_none() {
+        Some("has no commit")
+    } else if generator.git_dirty != Some(false) {
+        Some("is from a build that may have uncommitted changes")
+    } else {
+        None
+    }
 }
 
-/// Why two reports cannot be compared. Only the adapter and the system may differ, and the
-/// kind of build, because it does not change the bits.
+/// Why two reports cannot be compared. The adapter and the system may differ, and the kind of
+/// build, because it does not change the bits. Commits may differ if the CPU takes the same
+/// steps in both, because this shows that they ask the GPU for the same result.
 fn obstacles([a, b]: [&Report; 2]) -> Vec<String> {
     let mut found = Vec::new();
     let mut same = |what: &str, a: &dyn fmt::Display, b: &dyn fmt::Display| {
@@ -588,9 +710,6 @@ fn obstacles([a, b]: [&Report; 2]) -> Vec<String> {
         }
     };
     same("versions", &a.generator.version, &b.generator.version);
-    if let (Some(a), Some(b)) = (&a.generator.git_commit, &b.generator.git_commit) {
-        same("commits", a, b);
-    }
     let (p, q) = (&a.particles, &b.particles);
     same("workloads", &p.workload, &q.workload);
     same("particle counts", &p.count, &q.count);
@@ -611,14 +730,18 @@ fn obstacles([a, b]: [&Report; 2]) -> Vec<String> {
         format!("{width}x{height} {samples} spp frame {frame} of {names:?} within {limits}")
     };
     same("pictures", &picture(&a.images), &picture(&b.images));
-    for (name, report) in [("first", a), ("second", b)] {
-        let generator = &report.generator;
-        if generator.git_commit.is_none() {
-            found.push(format!("the {name} report has no commit"));
-        } else if generator.git_dirty != Some(false) {
+    let commits = (&a.generator.git_commit, &b.generator.git_commit);
+    if let (Some(one), Some(other)) = commits {
+        let difference = p.cpu.difference(&q.cpu);
+        if let Some(difference) = difference.filter(|_| one != other && p.steps == q.steps) {
             found.push(format!(
-                "the {name} report is from a build that may have uncommitted changes"
+                "commits {one} and {other}, whose states on the CPU differ {difference}"
             ));
+        }
+    }
+    for (name, report) in [("first", a), ("second", b)] {
+        if let Some(why) = unknown_sources(&report.generator) {
+            found.push(format!("the {name} report {why}"));
         }
     }
     found
@@ -627,15 +750,16 @@ fn obstacles([a, b]: [&Report; 2]) -> Vec<String> {
 /// Reads two reports and compares them with [judge].
 pub fn compare(paths: [&Path; 2]) -> io::Result<()> {
     let read = |path: &Path| {
-        let name = path.display().to_string();
-        let invalid = |why: String| {
-            invalid_report(if why.contains(&name) {
-                why
+        let name = path_text(path);
+        let invalid = |why: String| invalid_report(format!("{name}: {why}"));
+        let text = read_text(path, MAX_BYTES, |why| {
+            // One of the messages starts with the name.
+            if why.starts_with(&format!("{name} is ")) {
+                invalid_report(why)
             } else {
-                format!("{name}: {why}")
-            })
-        };
-        let text = read_text(path, MAX_BYTES, invalid)?;
+                invalid(why)
+            }
+        })?;
         Report::from_text(&text).map_err(invalid)
     };
     let reports = [read(paths[0])?, read(paths[1])?];
@@ -643,17 +767,17 @@ pub fn compare(paths: [&Path; 2]) -> io::Result<()> {
         let generator = &report.generator;
         print_line(format_args!(
             "{}: symplect3d {} at commit {}",
-            path.display(),
+            path_text(path),
             generator.version,
             generator.git_commit.as_deref().unwrap_or("unknown")
         ))?;
-        report.print()?;
+        report.print(print_line)?;
     }
     judge(reports.each_ref(), print_line)
 }
 
-/// Compares the particle states of two reports step by step. Fails if they differ, or if their
-/// conditions do.
+/// Compares the particle states of two reports step by step. Fails if they differ, if a GPU
+/// differs from its CPU, or if the conditions of the reports differ.
 fn judge(
     reports: [&Report; 2],
     print_line: impl Fn(fmt::Arguments) -> io::Result<()>,
@@ -667,47 +791,97 @@ fn judge(
     print_line(format_args!(
         "Particle states of both reports, bit for bit:"
     ))?;
+    let steps = a.steps;
     let traces = [("CPU", Some(&a.cpu), Some(&b.cpu))].into_iter().chain(
         a.on_gpu()
             .into_iter()
             .zip(b.on_gpu())
             .map(|((name, a), (_, b))| (name, a, b)),
     );
-    let mut first: Option<(Difference, &str)> = None;
+    let mut first: Option<(Difference, String)> = None;
     let mut compared = Vec::new();
     for (name, one, other) in traces {
-        let (Some(one), Some(other)) = (one, other) else {
-            print_line(format_args!(
-                "  {name:<6}    not compared, not in both reports"
-            ))?;
-            continue;
-        };
-        compared.push(name);
-        match one.difference(other) {
-            Some(difference) => {
-                print_line(format_args!("  {name:<6}    differ {difference}"))?;
-                // The CPU comes first and wins a tie, because the GPU is held against it.
-                if first.is_none_or(|(earliest, _)| difference < earliest) {
-                    first = Some((difference, name));
-                }
+        // A computer without NATIVE gives the bits of its CPU, or its EXACT is at fault. So a
+        // NATIVE in one report alone has to have those too.
+        let (difference, what) = match (one, other) {
+            (Some(one), Some(other)) => {
+                let difference = one.difference(other);
+                let result = match difference {
+                    Some(difference) => format!("differ {difference}"),
+                    None => format!("the same in all {steps} steps"),
+                };
+                print_line(format_args!("  {name:<6}    {result}"))?;
+                compared.push(name.to_string());
+                (difference, name.to_string())
             }
-            None => print_line(format_args!(
-                "  {name:<6}    the same in all {} steps",
-                a.steps
-            ))?,
+            (None, None) => {
+                print_line(format_args!("  {name:<6}    in neither report"))?;
+                continue;
+            }
+            (one, other) => {
+                let (trace, cpu, here, there) = match one {
+                    Some(one) => (one, &b.cpu, "first", "second"),
+                    None => (other.unwrap_or(&b.cpu), &a.cpu, "second", "first"),
+                };
+                let difference = trace.difference(cpu);
+                let result = match difference {
+                    Some(difference) => format!("differs from the CPU of the {there} {difference}"),
+                    None => format!("the bits of the CPU of the {there} in all {steps} steps"),
+                };
+                print_line(format_args!(
+                    "  {name:<6}    only in the {here} report, {result}"
+                ))?;
+                compared.push(format!("{name} of the {here} report"));
+                let what = format!("{name} of the {here} report, CPU of the {there}");
+                (difference, what)
+            }
+        };
+        if let Some(difference) = difference {
+            // The CPU comes first and wins a tie, because the GPU is held against it.
+            if first
+                .as_ref()
+                .is_none_or(|(earliest, _)| difference < *earliest)
+            {
+                first = Some((difference, what));
+            }
         }
     }
     print_line(format_args!(
         "  The pictures of the two reports are not compared, only each with its own CPU"
     ))?;
-    if let Some((difference, name)) = first {
-        let message = format!("{difference} ({name})");
+    let [one, other] = reports.map(|report| &report.generator.git_commit);
+    if let Some((difference, what)) = first {
+        let cause = if one == other {
+            ""
+        } else {
+            ". The commits differ too, so the cause may be the code or the GPU"
+        };
+        let message = format!("{difference} ({what}){cause}");
         return Err(io::Error::other(Different(message)));
     }
-    if !reports.iter().all(|report| report.pass()) {
-        print_line(format_args!("note  a report above did not pass on its own"))?;
+    // Then both differ from the CPU in the same way.
+    if let Some((difference, name)) = a.difference() {
+        let message = format!("from those of the CPU {difference} ({name}), alike in both reports");
+        return Err(io::Error::other(Different(message)));
     }
-    // One report may lack NATIVE, so the result says what it covers.
+    if one != other {
+        print_line(format_args!(
+            "note  the commits differ, but the CPU gives the same states with both"
+        ))?;
+    }
+    for (name, report) in ["first", "second"].into_iter().zip(reports) {
+        if report.adapter.software {
+            print_line(format_args!(
+                "note  the adapter of the {name} report runs on the CPU, which tells nothing \
+                 about a GPU"
+            ))?;
+        }
+        if !report.images.pass() {
+            print_line(format_args!(
+                "note  the pictures of the {name} report are too far from those of its CPU"
+            ))?;
+        }
+    }
     print_line(format_args!(
         "SAME particle states ({})",
         compared.join(", ")

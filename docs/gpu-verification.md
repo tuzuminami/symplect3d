@@ -123,7 +123,9 @@ cd symplect3d
 cargo run --release --locked --features wgpu -- parity report
 ```
 
-You need Git, Rust 1.85 or newer and a current graphics driver. CUDA is not needed. The file is `out/parity-report.json`, or the path after `--json`. It is also written if the results do not agree, and the command then exits with `1`. Build from a Git checkout without changes: a report without a known commit, such as one from a downloaded archive, cannot be compared with another.
+You need Git, Rust 1.85 or newer and a current graphics driver. CUDA is not needed. The file is `out/parity-report.json`, or the path after `--json`. It is also written if the results do not agree, and the command then exits with `1`. Build from a Git checkout without changes: a report without a known commit, such as one from a downloaded archive, cannot be compared with another. The command says so after the results.
+
+v0.6.0 and earlier releases do not have this command, so the steps above use the current `main`. Once a release has it, run `git checkout <tag>` with the tag of the newest release before the last line. Reports from the same tag have the same version and commit, and that makes them the easiest to compare.
 
 ### What the report says
 
@@ -135,7 +137,7 @@ You need Git, Rust 1.85 or newer and a current graphics driver. CUDA is not need
 
 A pass of the images does not mean equal bytes, and it says nothing about the particles. The file also names the version and commit of symplect3d, the operating system, the adapter, the driver and the API. Elsewhere, `null` mostly stands for an unknown value. [`parity-report.schema.json`](parity-report.schema.json) describes every field.
 
-The report has no field for the name of a user or computer, or for a path. The names of the adapter and the driver are the words of your graphics driver. Should they hold the name of your user, computer or home directory, `[removed]` takes its place. This only finds the names that the system tells the program, so read the file before you share it.
+The report has no field for the name of a user or computer, or for a path. The names of the adapter and the driver are the words of your graphics driver. Should they hold the name of your user, computer or home directory as a word, in any case, `[removed]` takes its place. This only finds the names that the system tells the program, and not a name inside a longer word. So read the file before you share it. An ordinary word that is also such a name is removed too.
 
 ### Steps for each vendor
 
@@ -159,7 +161,7 @@ Nobody has reported a result for AMD, Intel or DirectX 12 yet, so these steps ar
    Remove-Item Env:WGPU_BACKEND
    ```
 
-4. Check `adapter` in the file: `name` and `api` have to be those that you wanted to test, and `software` has to be `false`.
+4. Check `adapter` in the file: `name` and `api` have to be those that you wanted to test, and `software` has to be `false`. An adapter with `true` runs on the CPU, and its report says nothing about a GPU.
 5. Post the file with the [GPU parity report form](https://github.com/tuzuminami/symplect3d/issues/new?template=gpu-parity-report.yml), also if something differs.
 
 If no GPU passes the check of its arithmetic at the start, the command ends with `does not reproduce the CPU results` and writes no file. Post that message with the same form. GPUs that do not open or fail this check before another one passes are listed in `failed_adapters`.
@@ -170,7 +172,24 @@ If no GPU passes the check of its arithmetic at the start, the command ends with
 cargo run --release --locked -- parity compare a.json b.json
 ```
 
-This works in every build and needs no GPU. It compares the particle states of the CPU, of `gpu::NATIVE` and of `gpu::EXACT` in both files and names the first step that differs. Adapter, driver and operating system may differ. Everything else has to be the same: the version, the commit, the simulation with its initial state, and the settings and limits of the pictures. Otherwise the command says that the reports are not comparable, and it does not judge them. An adapter that is not known to round like the CPU has no states of `gpu::NATIVE`. The command then compares the others, and the last line names what it covers. The pictures of two reports are never compared with each other.
+This works in every build and needs no GPU. It compares the particle states of the CPU, of `gpu::NATIVE` and of `gpu::EXACT` in both files and names the first step that differs. Adapter, driver and operating system may differ. The version, the simulation with its initial state, and the settings and limits of the pictures have to be the same. The commits may differ only if the CPU gives the same states in both reports, in all 20 steps and in the single launch. If the GPU states differ then, the message adds that the cause may be the code or the GPU. Under other conditions the command says that the reports are not comparable, and it does not judge them.
+
+| Two reports | Comparable |
+| --- | --- |
+| Two GPUs or two drivers, both from the same release tag or commit | Yes |
+| `out/vulkan.json` and `out/dx12.json` from the steps above | Yes |
+| The recorded [report of the M3 Pro](parity-reports/apple-m3-pro-metal.json) and yours from a later commit of version 0.6.0 | Yes, while the CPU gives the same states |
+| Two versions, such as 0.6.0 and a later release | No |
+| Two commits with different states on the CPU | No |
+| One of them from a build with uncommitted changes or from a downloaded archive | No |
+
+For example, this compares your GPU with the recorded one:
+
+```bash
+cargo run --release --locked -- parity compare docs/parity-reports/apple-m3-pro-metal.json out/parity-report.json
+```
+
+The result is only the same if every GPU also agrees with its CPU. Two GPUs that differ from the CPU in the same way count as different. An adapter that is not known to round like the CPU has no states of `gpu::NATIVE`. If only one report has them, they are compared with the CPU of the other report. The last line names what was compared. The pictures of two reports are never compared with each other. The command checks that each file agrees with itself. It cannot tell who made a file or whether someone edited it.
 
 | Result | Exit code | Code with `--errors json` |
 | --- | --- | --- |
@@ -178,6 +197,8 @@ This works in every build and needs no GPU. It compares the particle states of t
 | Different particle states | 1 | `parity_differs` |
 | Different or unknown conditions | 1 | `not_comparable` |
 | A file that is no valid report or contradicts itself | 1 | `invalid_report` |
+
+The exit code `1` stands for all three failures, and also for a file that cannot be read (`io_error`). Scripts that have to tell them apart need `--errors json`.
 
 ### Results so far
 

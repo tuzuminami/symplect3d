@@ -28,7 +28,9 @@ use self::json::Value;
 use self::sha256::Sha256;
 use crate::device::is_windows_device;
 use crate::json::Json;
-use crate::{context, invalid, name_file, output, print_line, QaFailure, RenderJob, PASSES};
+use crate::{
+    context, invalid, name_file, output, path_text, print_line, QaFailure, RenderJob, PASSES,
+};
 
 pub(crate) mod json;
 mod sha256;
@@ -926,7 +928,10 @@ pub(crate) fn read_text(
     let cannot = |e| name_file(e, "read", path);
     let found = fs::symlink_metadata(path).map_err(cannot)?;
     if !found.is_file() {
-        return Err(invalid(format!("{} is not a regular file", path.display())));
+        return Err(invalid(format!(
+            "{} is not a regular file",
+            path_text(path)
+        )));
     }
     let mut bytes = Vec::new();
     File::open(path)

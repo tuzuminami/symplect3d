@@ -1,18 +1,22 @@
 //! Does the work of a report.
 
 use std::io;
+use std::ops::Range;
 use std::slice;
 
 use symplect3d::field::{ParticleField, WindField};
 use symplect3d::glam::Vec3;
 use symplect3d::math::hash3;
 
-use super::{plain, Particles, Trace};
+use super::{Particles, Trace};
+use crate::acts_on_terminal;
+use crate::proof::is_bidi_control;
 #[cfg(feature = "wgpu")]
 use {
-    super::{Adapter, Images, Limits, Report, Scene},
+    super::{unknown_sources, Adapter, Images, Limits, Report, Scene},
     crate::json::Json,
     crate::machine::{measured, os_version, print_header},
+    crate::print_line,
     crate::proof::Generator,
     symplect3d::backend::CpuRayonBackend,
     symplect3d::gpu::{Gpu, GpuInfo},
@@ -23,7 +27,7 @@ use {
 
 /// What moves the particles: the field and the wind of `examples/gpu_particles.rs`.
 const WORKLOAD: &str = "snow_in_gusty_wind";
-/// FNV-1a over the little-endian `f32` bits of all positions (x, y, z), then all velocities.
+/// FNV-1a over the little-endian `f32` bits of [words].
 const STATE_HASH: &str = "fnv1a64_f32_le";
 /// The size of the simulation that the documentation of `gpu_particles` records.
 const COUNT: u32 = 20_000;
@@ -51,81 +55,182 @@ fn start(count: u32) -> ParticleField {
     field
 }
 
-/// [STATE_HASH]. No single changed word can keep the hash.
-fn hash(field: &ParticleField) -> u64 {
+/// The bits of x of all positions, then of their y and their z, then the same of the velocities.
+fn words(field: &ParticleField) -> impl Iterator<Item = u32> + '_ {
     [&field.positions, &field.velocities]
         .into_iter()
         .flat_map(|v| [&v.x, &v.y, &v.z])
         .flatten()
-        .flat_map(|x| x.to_bits().to_le_bytes())
+        .map(|x| x.to_bits())
+}
+
+/// [STATE_HASH]. No single changed word can keep the hash.
+fn hash(field: &ParticleField) -> u64 {
+    words(field)
+        .flat_map(u32::to_le_bytes)
         .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
         })
 }
 
+/// What the system calls this computer. Programs do not see the variable of a shell.
+#[cfg(any(feature = "wgpu", all(test, target_os = "macos")))]
+fn host_names() -> Vec<String> {
+    use std::process::Command;
+
+    if cfg!(target_os = "macos") {
+        let tell = |program: &str, args: &[&str]| {
+            // The full path, so that no other program of this name runs.
+            let output = Command::new(program).args(args).output().ok()?;
+            Some(String::from_utf8_lossy(&output.stdout).into_owned())
+        };
+        [
+            tell("/usr/sbin/sysctl", &["-n", "kern.hostname"]),
+            tell("/usr/sbin/scutil", &["--get", "ComputerName"]),
+            tell("/usr/sbin/scutil", &["--get", "LocalHostName"]),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    } else {
+        // Linux. Windows has a variable.
+        std::fs::read_to_string("/proc/sys/kernel/hostname")
+            .into_iter()
+            .collect()
+    }
+}
+
 /// Names of the user, the computer and the home directory, as far as the system tells them.
-#[cfg(feature = "wgpu")]
-fn private_names() -> Vec<String> {
-    let variables = [
-        "HOME",
-        "USERPROFILE",
+fn private_names(
+    variable: impl Fn(&'static str) -> Option<String>,
+    hosts: Vec<String>,
+) -> Vec<String> {
+    let homes = ["HOME", "USERPROFILE"].into_iter().filter_map(&variable);
+    let others = [
         "USER",
         "LOGNAME",
         "USERNAME",
+        "USERDOMAIN",
         "HOSTNAME",
         "COMPUTERNAME",
     ];
-    variables
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok())
-        // Linux. The variable of a shell does not reach its programs.
-        .chain(std::fs::read_to_string("/proc/sys/kernel/hostname"))
+    let mut names = hosts;
+    names.extend(others.into_iter().filter_map(&variable));
+    for home in homes {
+        // Usually the name of the user.
+        names.extend(home.rsplit(['/', '\\']).next().map(String::from));
+        names.push(home);
+    }
+    // A computer also goes by its name without the domain. The start of an address is no name.
+    let short = |name: &String| {
+        let (short, _) = name.split_once('.')?;
+        let is_name = short.contains(char::is_alphabetic);
+        is_name.then(|| short.to_string())
+    };
+    let short: Vec<_> = names.iter().filter_map(short).collect();
+    names.extend(short);
+    for name in &mut names {
+        *name = name.trim().to_string();
+    }
+    names.retain(|name| name.contains(char::is_alphanumeric));
+    names
+}
+
+/// The characters of a text, all in the same case. Each comes with its place in the text.
+fn folded(text: &str) -> Vec<(char, Range<usize>)> {
+    text.char_indices()
+        .flat_map(|(at, c)| {
+            let place = at..at + c.len_utf8();
+            c.to_uppercase()
+                .flat_map(char::to_lowercase)
+                .map(move |c| (c, place.clone()))
+        })
         .collect()
 }
 
-/// A text of the graphics driver without control characters. Words that are one of the
-/// `private` names, in any case, become `[removed]`.
+/// A text of the graphics driver on one line. Words that are one of the `private` names, in
+/// any case, become `[removed]`.
 fn shareable(text: &str, private: &[String]) -> String {
-    const REMOVED: &str = "[removed]";
-    let in_word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-    let mut text = plain(text);
-    for name in private.iter().map(|name| name.trim().to_ascii_lowercase()) {
-        if !name.contains(char::is_alphanumeric) {
+    // Such a character parts two words, unlike one that only acts on the order of the text.
+    let text: String = text
+        .chars()
+        .filter(|c| !is_bidi_control(*c))
+        .map(|c| if acts_on_terminal(c) { ' ' } else { c })
+        .collect();
+    let text = text.trim();
+
+    // All names are searched in the same text. Otherwise one could hide a part of another.
+    // Scripts without cases often have no spaces between words either, so a neighbour from one
+    // of those does not save a name.
+    let in_word =
+        |c: Option<char>| c.is_some_and(|c| c.is_numeric() || c.is_lowercase() || c.is_uppercase());
+    let letters = folded(text);
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for name in private {
+        let name: Vec<char> = folded(name).into_iter().map(|(c, _)| c).collect();
+        if name.is_empty() {
             continue;
         }
-        let mut from = 0;
-        while let Some(found) = text[from..].to_ascii_lowercase().find(&name) {
-            let start = from + found;
-            let end = start + name.len();
-            let (before, after) = (&text[..start], &text[end..]);
-            if in_word(before.chars().next_back()) || in_word(after.chars().next()) {
-                from = end;
-            } else {
-                text.replace_range(start..end, REMOVED);
-                from = start + REMOVED.len();
+        for window in letters.windows(name.len()) {
+            if window.iter().map(|(c, _)| c).eq(&name) {
+                let (start, end) = (window[0].1.start, window[name.len() - 1].1.end);
+                let (before, after) = (&text[..start], &text[end..]);
+                if !in_word(before.chars().next_back()) && !in_word(after.chars().next()) {
+                    found.push(start..end);
+                }
             }
         }
     }
-    text
+    found.sort_unstable_by_key(|range| range.start);
+
+    let mut shareable = String::new();
+    let mut done = 0;
+    for Range { start, end } in found {
+        // Names may overlap. Then one mark stands for them.
+        if start >= done {
+            shareable.push_str(&text[done..start]);
+            shareable.push_str("[removed]");
+        }
+        done = done.max(end);
+    }
+    shareable + &text[done..]
 }
 
 /// Advances the particles by one step for each of the times.
 type Advance<'a> = dyn FnMut(&mut ParticleField, &[f32]) -> io::Result<()> + 'a;
 
-fn trace(start: &ParticleField, advance: &mut Advance) -> io::Result<Trace> {
+/// The states after each step, and last the one after the same steps in one launch.
+fn states(start: &ParticleField, advance: &mut Advance) -> io::Result<Vec<ParticleField>> {
     let times: Vec<f32> = (0..STEPS).map(|i| i as f32 * DT).collect();
     let mut field = start.clone();
-    let mut steps = Vec::new();
+    let mut states = Vec::new();
     for time in &times {
         advance(&mut field, slice::from_ref(time))?;
-        steps.push(hash(&field));
+        states.push(field.clone());
     }
     let mut field = start.clone();
     advance(&mut field, &times)?;
-    Ok(Trace {
-        steps,
-        one_launch: hash(&field),
-    })
+    states.push(field);
+    Ok(states)
+}
+
+/// The hashes of the states, which have to tell them from those of the `cpu`. A report holds no
+/// more than the hashes, so this makes sure that equal ones mean equal words.
+fn trace(
+    states: &[ParticleField],
+    cpu: &[ParticleField],
+    hash: impl Fn(&ParticleField) -> u64,
+) -> io::Result<Trace> {
+    for (state, reference) in states.iter().zip(cpu) {
+        if hash(state) == hash(reference) && !words(state).eq(words(reference)) {
+            let message = "two different particle states have the same hash, so that a report \
+                           cannot tell them apart";
+            return Err(io::Error::other(message));
+        }
+    }
+    let mut steps: Vec<u64> = states.iter().map(hash).collect();
+    let one_launch = steps.pop().expect("there is a state after one launch");
+    Ok(Trace { steps, one_launch })
 }
 
 fn on_cpu(field: &mut ParticleField, times: &[f32]) -> io::Result<()> {
@@ -135,17 +240,24 @@ fn on_cpu(field: &mut ParticleField, times: &[f32]) -> io::Result<()> {
     Ok(())
 }
 
-/// Runs the simulation on the CPU, to go with the traces of a GPU from the same start.
-fn particles(start: &ParticleField, native: Option<Trace>, exact: Trace) -> io::Result<Particles> {
+/// Runs the simulation on the CPU, to go with the states of a GPU from the same start.
+fn particles(
+    start: &ParticleField,
+    native: Option<Vec<ParticleField>>,
+    exact: Vec<ParticleField>,
+) -> io::Result<Particles> {
+    let cpu = states(start, &mut on_cpu)?;
     Ok(Particles {
         workload: WORKLOAD.into(),
         count: start.len() as u32,
         steps: STEPS,
         state_hash: STATE_HASH.into(),
         initial: hash(start),
-        cpu: trace(start, &mut on_cpu)?,
-        native,
-        exact,
+        cpu: trace(&cpu, &cpu, hash)?,
+        native: native
+            .map(|native| trace(&native, &cpu, hash))
+            .transpose()?,
+        exact: trace(&exact, &cpu, hash)?,
     })
 }
 
@@ -155,7 +267,7 @@ fn particles(start: &ParticleField, native: Option<Trace>, exact: Trace) -> io::
 pub fn report(mut gpu: Gpu, failed: &[GpuInfo]) -> io::Result<(Json, Result<(), String>)> {
     print_header(format_args!("particles and pictures on the CPU and a GPU"))?;
     let info = gpu.info().clone();
-    let private = private_names();
+    let private = private_names(|name| std::env::var(name).ok(), host_names());
     let shareable = |text: &str| shareable(text, &private);
     let text = |text: &str| Some(shareable(text)).filter(|text| !text.is_empty());
     let adapter = Adapter {
@@ -176,8 +288,20 @@ pub fn report(mut gpu: Gpu, failed: &[GpuInfo]) -> io::Result<(Json, Result<(), 
         particles: particles_on(&mut gpu)?,
         images: images_on(&gpu)?,
     };
-    report.print()?;
+    report.print(print_line)?;
+    if let Some(why) = unknown_sources(&report.generator) {
+        print_line(format_args!("{}", only_for_this_computer(why)))?;
+    }
     Ok((report.to_json(), report.verdict()))
+}
+
+/// What to say about a report that [compare](super::compare) is going to refuse.
+#[cfg(any(feature = "wgpu", test))]
+fn only_for_this_computer(why: &str) -> String {
+    format!(
+        "note        parity compare will not accept this report, because it {why}. To compare \
+         it with others, build from a Git checkout without changes"
+    )
 }
 
 #[cfg(feature = "wgpu")]
@@ -191,7 +315,7 @@ fn particles_on(gpu: &mut Gpu) -> io::Result<Particles> {
         gpu.set_native(native);
         // It stays off unless the adapter was found to round like the CPU.
         let usable = gpu.native() == native;
-        usable.then(|| trace(&start, &mut step(gpu))).transpose()
+        usable.then(|| states(&start, &mut step(gpu))).transpose()
     };
     let native = on_gpu(true)?;
     let exact = on_gpu(false)?.expect("every adapter has the exact arithmetic");
@@ -223,7 +347,7 @@ fn images_on(gpu: &Gpu) -> io::Result<Images> {
         });
     }
     Ok(Images {
-        limits: Limits::current(),
+        limits: Limits::USUAL,
         width: cfg.width,
         height: cfg.height,
         frame: cfg.frame,
@@ -247,8 +371,8 @@ pub(super) mod tests {
 
     fn simulate_many(count: u32, native: Option<&mut Advance>, exact: &mut Advance) -> Particles {
         let start = start(count);
-        let native = native.map(|advance| trace(&start, advance).unwrap());
-        let exact = trace(&start, exact).unwrap();
+        let native = native.map(|advance| states(&start, advance).unwrap());
+        let exact = states(&start, exact).unwrap();
         particles(&start, native, exact).unwrap()
     }
 
@@ -298,19 +422,131 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn different_states_never_pass_as_equal() {
+        let start = start(250);
+        let cpu = states(&start, &mut on_cpu).unwrap();
+        let gpu = states(&start, &mut faulty(4)).unwrap();
+        // As if the hashes of these two collided.
+        let forged = |_: &ParticleField| 7;
+        let e = trace(&gpu, &cpu, forged).unwrap_err();
+        assert!(e.to_string().contains("the same hash"), "{e}");
+        trace(&cpu, &cpu, forged).unwrap();
+        trace(&gpu, &cpu, hash).unwrap();
+        // The two zeros are equal numbers, but not equal bits.
+        let mut zero = cpu.clone();
+        let mut minus = cpu.clone();
+        *zero[19].positions.y.last_mut().unwrap() = 0.0;
+        *minus[19].positions.y.last_mut().unwrap() = -0.0;
+        trace(&zero, &minus, forged).unwrap_err();
+    }
+
+    #[test]
+    fn only_builds_of_known_sources_are_comparable() {
+        let mut generator = crate::proof::Generator::current();
+        for (commit, dirty, expected) in [
+            (true, Some(false), None),
+            (true, Some(true), Some("may have uncommitted changes")),
+            (true, None, Some("may have uncommitted changes")),
+            (false, None, Some("because it has no commit")),
+        ] {
+            generator.git_commit = commit.then(|| "0".repeat(40));
+            generator.git_dirty = dirty;
+            let note =
+                crate::parity_report::unknown_sources(&generator).map(only_for_this_computer);
+            assert_eq!(note.is_some(), expected.is_some());
+            if let (Some(note), Some(expected)) = (note, expected) {
+                assert!(note.contains(expected), "{note}");
+            }
+        }
+    }
+
+    /// The names of invented people and computers.
+    #[test]
+    fn private_names_come_in_all_their_forms() {
+        let variable = |name| match name {
+            "HOME" => Some("/srv/homes/alice.example".to_string()),
+            "USERPROFILE" => Some("D:\\People\\Bob".into()),
+            "USER" => Some("carol".into()),
+            "HOSTNAME" => Some("192.0.2.7".into()),
+            _ => None,
+        };
+        let names = private_names(variable, vec!["Box-7.lan.example\n".into(), "-\n".into()]);
+        for name in [
+            "/srv/homes/alice.example",
+            "alice.example",
+            "alice",
+            "D:\\People\\Bob",
+            "Bob",
+            "carol",
+            "192.0.2.7",
+            "Box-7.lan.example",
+            "Box-7",
+        ] {
+            assert!(names.iter().any(|found| found == name), "{name}");
+        }
+        for name in ["", "-", "192"] {
+            assert!(!names.iter().any(|found| found == name), "{name}");
+        }
+    }
+
+    /// Says nothing about the names if it fails.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_system_tells_the_name_of_the_computer() {
+        assert!(host_names().iter().any(|name| !name.trim().is_empty()));
+    }
+
+    #[test]
+    fn texts_of_a_driver_are_one_line_without_controls() {
+        let text = "\0 a\u{1b}[2J\nb\u{2028}c\u{2029}d\u{202e}é\r\n";
+        assert_eq!(shareable(text, &[]), "a [2J b c dé");
+        // Each of these could hide a name that the reader of the report still sees.
+        let private = ["alice".to_string()];
+        assert_eq!(shareable("by\nalice\0x", &private), "by [removed] x");
+        assert_eq!(shareable("al\u{202e}ice", &private), "[removed]");
+    }
+
+    #[test]
+    fn overlapping_names_leave_no_rest() {
+        let mut private = ["box", "box-7", "7.lan", "bob", "bob example"].map(String::from);
+        for _ in 0..private.len() {
+            // The order of the names does not matter.
+            private.rotate_left(1);
+            for (text, expected) in [
+                ("on box-7!", "on [removed]!"),
+                ("on box-7.lan!", "on [removed]!"),
+                ("Bob Example, box", "[removed], [removed]"),
+            ] {
+                assert_eq!(shareable(text, &private), expected);
+            }
+        }
+    }
+
+    #[test]
     fn texts_of_a_driver_lose_private_names() {
-        let private = ["/srv/alice", "Alice", "box-7\n", "", "/"].map(String::from);
+        let private = [
+            "/srv/alice",
+            "Alice",
+            "box-7",
+            "Émile",
+            "STRASSE",
+            "花子",
+            "ΑΣ",
+        ];
+        let private = private.map(String::from);
         for (text, expected) in [
+            ("by ÉMILE, émile", "by [removed], [removed]"),
+            ("Straße", "[removed]"),
+            ("ας", "[removed]"),
+            ("花子のGPU", "[removed]のGPU"),
+            ("Émilet İ", "Émilet İ"),
             (
                 "build /srv/alice/driver by ALICE",
                 "build [removed]/driver by [removed]",
             ),
             ("GPU on box-7, box-7", "GPU on [removed], [removed]"),
             // Parts of other words stay.
-            (
-                "Malice 1.0-0alice0 (a/b) \u{1b}é",
-                "Malice 1.0-0alice0 (a/b) é",
-            ),
+            ("Malice 1.0-0alice0 (a/b) é", "Malice 1.0-0alice0 (a/b) é"),
         ] {
             assert_eq!(shareable(text, &private), expected);
         }

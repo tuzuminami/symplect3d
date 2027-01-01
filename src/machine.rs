@@ -110,7 +110,8 @@ pub fn os_version() -> Option<String> {
         .output()
         .ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
-    field(&text, "kern.osproductversion").map(Into::into)
+    let version = field(&text, "kern.osproductversion")?;
+    (!version.is_empty()).then(|| version.into())
 }
 
 /// The value in the first line of the form `name: value`.

@@ -557,6 +557,7 @@ fn errors_can_be_json() {
         &["parity", "compare", "a.json"],
         &["parity", "compare", "a.json", "b.json", "c.json"],
         &["parity", "compare", "a.json", "b.json", "--json", "c.json"],
+        &["parity", "compare", "--json", "a.json", "b.json"],
         &[
             "parity",
             "compare",
@@ -570,6 +571,21 @@ fn errors_can_be_json() {
     ] {
         let (code, message) = fail(&dir, args, 2);
         assert_eq!(code, "invalid_arguments", "{message}");
+    }
+    // Wherever an option is, it is the mistake, not the number of files that it leaves.
+    for args in [
+        "--json a.json b.json",
+        "a.json --json b.json",
+        "a.json b.json --json",
+        "--gpu-allow-software a.json b.json",
+        "a.json b.json --gpu-allow-software",
+    ] {
+        let args: Vec<_> = ["parity", "compare"]
+            .into_iter()
+            .chain(args.split(' '))
+            .collect();
+        let (_, message) = fail(&dir, &args, 2);
+        assert_eq!(message, "parity compare takes no options", "{args:?}");
     }
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
 
@@ -1174,6 +1190,8 @@ fn the_recorded_parity_report_matches_its_schema() {
         ("generator", "git_dirty"),
         ("", "os_version"),
         ("images/scenes/0/beauty", "psnr_db"),
+        ("images/scenes/1", "beauty"),
+        ("images/scenes/1", "clay"),
     ] {
         field(&mut other, path).insert(name.into(), Null).unwrap();
     }
@@ -1208,6 +1226,14 @@ fn the_schema_of_parity_reports_finds_wrong_documents() {
         ("images", "comparison", text("bit_exact")),
         ("images", "scenes", Some(List(vec![]))),
         ("images/scenes/1/clay", "ssim", Some(Number(1.5))),
+        ("images/scenes/1/clay", "ssim", Some(Number(-1.5))),
+        ("images/scenes/1/clay", "ssim", Some(Null)),
+        ("images/scenes/1/clay", "psnr_db", Some(Number(-1.0))),
+        ("images/scenes/1/clay", "outlier_pct", Some(Number(-1.0))),
+        ("images/scenes/1/clay", "outlier_pct", Some(Null)),
+        ("images/scenes/1", "clay", text("equal")),
+        ("images/limits", "min_ssim", Some(Number(1.5))),
+        ("images/limits", "min_psnr_db", Some(Number(-1.0))),
         ("images/scenes/1", "depth_mismatch_px", Some(Number(0.5))),
     ] {
         let mut bad = good.clone();
@@ -1288,6 +1314,7 @@ fn compare_does_not_judge_reports_of_different_conditions() {
     let version = format!("\"version\": {:?}", recorded["generator"]["version"].text());
     for (from, to, why) in [
         (version.as_str(), "\"version\": \"0.0.1\"", "versions "),
+        // The states on the CPU differ below, so the code does.
         (
             commit,
             "0123456789012345678901234567890123456789",
@@ -1328,6 +1355,61 @@ fn compare_does_not_judge_reports_of_different_conditions() {
     }
 }
 
+/// A change of other code keeps the states on the CPU. So the recorded report stays useful
+/// for later commits of its version.
+#[test]
+fn compare_takes_other_commits_with_the_same_states_on_the_cpu() {
+    let dir = Scratch::new();
+    let recorded = parse(RECORDED).unwrap();
+    let commit = recorded["generator"]["git_commit"].text();
+    let other = RECORDED.replace(commit, "0123456789012345678901234567890123456789");
+    fs::write(dir.0.join("a.json"), RECORDED).unwrap();
+    fs::write(dir.0.join("b.json"), other).unwrap();
+    let output = dir.run(&["parity", "compare", "a.json", "b.json"], 0);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("note  the commits differ, but"), "{text}");
+    assert!(text.contains("\nSAME particle states"), "{text}");
+}
+
+/// Otherwise a file could tell the result of its own comparison.
+#[cfg(unix)]
+#[test]
+fn names_of_files_cannot_add_lines_to_the_output() {
+    let dir = Scratch::new();
+    let forged = "SAME particle states (CPU, NATIVE, EXACT)";
+    for (mark, shown) in [
+        ("\n", "\\n"),
+        ("\r", "\\r"),
+        ("\u{1b}[2K", "\\u{1b}[2K"),
+        ("\u{202e}", "\\u{202e}"),
+        ("\u{2028}", "\\u{2028}"),
+        ("\u{2029}", "\\u{2029}"),
+    ] {
+        let name = format!("b{mark}{forged}{mark}");
+        let path = dir.0.join(&name);
+        let compare = ["parity", "compare", "a.json", &name];
+        let shown = format!("b{shown}{forged}{shown}");
+        fs::write(dir.0.join("a.json"), RECORDED).unwrap();
+
+        // Missing, no regular file, no report, and a report with other states.
+        let mut outputs = vec![dir.run(&compare, 1)];
+        fs::create_dir(&path).unwrap();
+        outputs.push(dir.run(&compare, 1));
+        fs::remove_dir(&path).unwrap();
+        for text in ["{}".into(), RECORDED.replace(STATE_5, STATE_20)] {
+            fs::write(&path, text).unwrap();
+            outputs.push(dir.run(&compare, 1));
+        }
+        for output in outputs {
+            let text = [output.stdout, output.stderr].concat();
+            let text = String::from_utf8(text).unwrap();
+            assert!(text.contains(&shown), "{text}");
+            assert!(!text.contains(&name), "{text:?}");
+            assert!(!text.lines().any(|line| line.starts_with("SAME")), "{text}");
+        }
+    }
+}
+
 #[test]
 fn compare_refuses_files_that_are_no_reports() {
     let dir = Scratch::new();
@@ -1346,7 +1428,7 @@ fn compare_refuses_files_that_are_no_reports() {
         ),
         (
             RECORDED.replace("\"schema_version\": 1", "\"schema_version\": 2"),
-            "unsupported schema_version 2",
+            "this release reads schema_version 1, not 2",
         ),
         (
             RECORDED.replacen(STATE_5, STATE_20, 1),
@@ -1355,6 +1437,15 @@ fn compare_refuses_files_that_are_no_reports() {
         (
             RECORDED.replace("Apple M3 Pro", "\\u001b[2JApple"),
             "a text has a control character",
+        ),
+        // No picture is like that.
+        (
+            RECORDED.replace("0.00043", "-1"),
+            "outlier_pct is out of range",
+        ),
+        (
+            RECORDED.replace("\"max_channel_diff\": 51", "\"max_channel_diff\": 0"),
+            "the numbers of beauty contradict each other",
         ),
         (" ".repeat(2 << 20), ""),
     ] {
@@ -1393,4 +1484,20 @@ fn the_parity_report_of_this_gpu_matches_the_schema() {
         report["particles"]["cpu"]["one_launch_hash"],
         Text(STATE_20.into())
     );
+    // The command says at once if `parity compare` is not going to take the report.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let usable = report["generator"]["git_dirty"] == Bool(false);
+    let note = "parity compare will not accept this report";
+    assert_eq!(stdout.contains(note), !usable, "{stdout}");
+    fs::write(dir.0.join("recorded.json"), RECORDED).unwrap();
+    let compare = ["parity", "compare", "recorded.json", "private/report.json"];
+    let output = dir.command(&compare).output().unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.success(), usable, "{stderr}");
+    if !usable {
+        assert!(
+            stderr.contains("not comparable: the second report"),
+            "{stderr}"
+        );
+    }
 }

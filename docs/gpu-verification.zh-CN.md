@@ -123,7 +123,9 @@ cd symplect3d
 cargo run --release --locked --features wgpu -- parity report
 ```
 
-需要 Git、Rust 1.85 或更高版本，以及较新的显卡驱动，不需要 CUDA。文件默认写入 `out/parity-report.json`，可用 `--json` 更改。结果不一致时同样会写出文件，命令随后以退出码 `1` 结束。请使用未经修改的 Git 检出进行构建：如果报告不含已知的提交（例如由下载的压缩包构建），就无法与其他报告比较。
+需要 Git、Rust 1.85 或更高版本，以及较新的显卡驱动，不需要 CUDA。文件默认写入 `out/parity-report.json`，可用 `--json` 更改。结果不一致时同样会写出文件，命令随后以退出码 `1` 结束。请使用未经修改的 Git 检出进行构建：如果报告不含已知的提交（例如由下载的压缩包构建），就无法与其他报告比较。遇到这种情况，命令会在结果之后说明。
+
+v0.6.0 及更早的版本没有此命令，因此上述步骤使用当前的 `main`。在包含此命令的版本发布之后，请在最后一行之前用 `git checkout <标签>` 切换到最新版本的标签。由同一标签生成的报告，版本和提交都相同，最便于比较。
 
 ### 报告的内容
 
@@ -135,7 +137,7 @@ cargo run --release --locked --features wgpu -- parity report
 
 画面通过并不表示字节相同，也不能说明粒子状态一致。文件还包含 symplect3d 的版本和提交、操作系统、适配器、驱动与 API。在其他字段中，`null` 主要表示未知的值。各字段的说明见 [`parity-report.schema.json`](parity-report.schema.json)。
 
-报告中没有用于用户名、计算机名或路径的字段。适配器和驱动的名称取自显卡驱动返回的文字。如果其中含有用户名、计算机名或主目录，会替换为 `[removed]`。能替换的只有程序从系统取得的名称，因此分享之前请先查看文件内容。
+报告中没有用于用户名、计算机名或路径的字段。适配器和驱动的名称取自显卡驱动返回的文字。如果用户名、计算机名或主目录作为单词出现在其中，无论大小写，都会替换为 `[removed]`。能替换的只有程序从系统取得的名称，较长单词中包含的名称会保留，因此分享之前请先查看文件内容。与这些名称相同的普通单词也会被替换。
 
 ### 各厂商的步骤
 
@@ -159,7 +161,7 @@ cargo run --release --locked --features wgpu -- parity report
    Remove-Item Env:WGPU_BACKEND
    ```
 
-4. 查看文件中的 `adapter`：`name` 和 `api` 应为您要测试的 GPU 和 API，`software` 应为 `false`。
+4. 查看文件中的 `adapter`：`name` 和 `api` 应为您要测试的 GPU 和 API，`software` 应为 `false`。值为 `true` 的适配器在 CPU 上运行，其报告不能说明 GPU 的情况。
 5. 通过 [GPU parity report 表单](https://github.com/tuzuminami/symplect3d/issues/new?template=gpu-parity-report.yml)提交文件内容。结果不一致时也请提交。可以用中文填写。
 
 如果没有 GPU 通过启动时的运算检查，命令会显示 `does not reproduce the CPU results` 并结束，不写出文件。此时请用同一表单提交显示的内容。在另一块 GPU 通过之前无法打开或未通过检查的 GPU 会列在 `failed_adapters` 中。
@@ -170,7 +172,24 @@ cargo run --release --locked --features wgpu -- parity report
 cargo run --release --locked -- parity compare a.json b.json
 ```
 
-该命令在任何构建中都可使用，不需要 GPU。它比较两份文件中 CPU、`gpu::NATIVE` 和 `gpu::EXACT` 的粒子状态，并指出首个不同的步。适配器、驱动和操作系统可以不同，而版本、提交、模拟内容及其初始状态、画面的设置和阈值必须相同。条件不同时，命令会说明两份报告无法比较，并且不作一致与否的判断。如果无法确认适配器的舍入方式与 CPU 相同，报告中就没有 `gpu::NATIVE` 的状态。此时命令比较其余部分，并在最后一行说明比较的范围。两份报告的画面之间不作比较。
+该命令在任何构建中都可使用，不需要 GPU。它比较两份文件中 CPU、`gpu::NATIVE` 和 `gpu::EXACT` 的粒子状态，并指出首个不同的步。适配器、驱动和操作系统可以不同，而版本、模拟内容及其初始状态、画面的设置和阈值必须相同。只有当两份报告中 CPU 的状态在全部 20 步以及一次启动的结果中都一致时，提交才可以不同。此时如果 GPU 的状态不同，命令还会说明原因可能在代码，也可能在 GPU。其他条件不同时，命令会说明两份报告无法比较，并且不作一致与否的判断。
+
+| 两份报告 | 能否比较 |
+| --- | --- |
+| 由同一版本标签或同一提交生成的、两块 GPU 或两种驱动的报告 | 能 |
+| 上述步骤中的 `out/vulkan.json` 与 `out/dx12.json` | 能 |
+| 已记录的 [M3 Pro 报告](parity-reports/apple-m3-pro-metal.json)，与版本仍为 0.6.0 的较新提交所生成的报告 | 只要 CPU 的状态相同就能 |
+| 版本不同，例如 0.6.0 与之后的版本 | 不能 |
+| 提交不同，且 CPU 的状态也不同 | 不能 |
+| 其中一份来自含有未提交修改的构建，或由下载的压缩包构建 | 不能 |
+
+例如，以下命令将您的 GPU 与已记录的 GPU 进行比较：
+
+```bash
+cargo run --release --locked -- parity compare docs/parity-reports/apple-m3-pro-metal.json out/parity-report.json
+```
+
+只有当两块 GPU 都与各自的 CPU 一致时，结果才算相同。如果两块 GPU 以同样的方式偏离 CPU，则判为不同。如果无法确认适配器的舍入方式与 CPU 相同，报告中就没有 `gpu::NATIVE` 的状态。只有一份报告含有该状态时，会将其与另一份报告的 CPU 状态比较。最后一行说明比较的范围。两份报告的画面之间不作比较。该命令检查的是每份文件自身是否前后一致，无法判断文件由谁生成，也无法判断是否被人修改过。
 
 | 结果 | 退出码 | `--errors json` 的代码 |
 | --- | --- | --- |
@@ -178,6 +197,8 @@ cargo run --release --locked -- parity compare a.json b.json
 | 粒子状态不同 | 1 | `parity_differs` |
 | 条件不同或未知 | 1 | `not_comparable` |
 | 文件不是有效的报告，或内容自相矛盾 | 1 | `invalid_report` |
+
+三种失败的退出码都是 `1`，无法读取文件时（`io_error`）也是 `1`。脚本如需区分，请使用 `--errors json`。
 
 ### 目前的结果
 

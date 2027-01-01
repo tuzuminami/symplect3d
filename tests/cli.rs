@@ -987,13 +987,17 @@ const ABSENT: &str = if cfg!(target_os = "macos") {
 #[test]
 fn a_missing_gpu_is_an_error_and_never_a_render_on_the_cpu() {
     let dir = Scratch::new();
-    for args in [&["render", "--gpu"][..], &["parity"]] {
+    for args in [&["render", "--gpu"][..], &["parity"], &["parity", "report"]] {
         let output = dir.command(args).env("WGPU_BACKEND", ABSENT).output();
         let output = output.unwrap();
         let message = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{message}");
         assert!(message.contains("no suitable GPU adapter"), "{message}");
         assert!(message.contains("WGPU_BACKEND"), "{message}");
+        // The CPU is no replacement in a comparison with the GPU.
+        let render = args[0] == "render";
+        assert_eq!(message.contains("render on the CPU"), render, "{message}");
+        assert_eq!(message.contains("symplect3d info"), !render, "{message}");
     }
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
 }

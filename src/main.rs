@@ -172,14 +172,16 @@ PARITY REPORT OPTIONS (needs a build with --features wgpu):
                        As in render
   Runs 20000 particles for 20 steps, whose states have to have the bits of the CPU, and draws
   both scenes at 640 x 360, which only have to be as close as for parity. Cloth, soft bodies
-  and rigid bodies run on the CPU alone and are not part of this. The file holds no name of a
-  user, computer or directory (docs/parity-report.schema.json). It is also written if the
-  comparison fails
+  and rigid bodies run on the CPU alone and are not part of this. The file is described in
+  docs/parity-report.schema.json and also written if the comparison fails. It has no field for
+  the name of a user, computer or directory. In the texts of the graphics driver, those that
+  the system tells become [removed]. Read the file before you share it
 
 PARITY COMPARE (in every build):
-  Succeeds if the particle states of both files are the same. Files from different versions,
-  commits or settings are not comparable, nor are those of a build with uncommitted changes
-  or without a known commit
+  Succeeds if the particle states of both files are the same, and those of each GPU also the
+  same as on its CPU. Files from different versions or settings are not comparable, nor are
+  those of a build with uncommitted changes or without a known commit. Commits may differ if
+  the CPU gives the same states with both. This shows what the files say, not who made them
 
 ALL COMMANDS:
   --errors json        Print an error as one line of JSON on stderr, with a stable code
@@ -234,17 +236,32 @@ fn open_gpu_trying(
     Gpu::open_where(accept).map_err(|e| {
         let skipped = Gpu::list().iter().any(|info| info.software) && !allow_software;
         let hint = match e {
-            GpuError::NoAdapter if skipped => {
-                ". The adapters found here run on the CPU. For a test, accept them with \
-                 --gpu-allow-software"
-            }
-            GpuError::NoAdapter => {
-                ". Check the graphics driver and WGPU_BACKEND, or render on the CPU"
-            }
+            GpuError::NoAdapter => no_adapter_hint(flag, skipped),
             _ => "",
         };
         io::Error::other(format!("{flag}: {e}{hint}"))
     })
+}
+
+/// What to do without a GPU. `skipped` says whether there are adapters that run on the CPU.
+/// Only a render has the CPU as an alternative, while the other commands are about a GPU.
+#[cfg(feature = "wgpu")]
+fn no_adapter_hint(flag: &str, skipped: bool) -> &'static str {
+    match (flag, skipped) {
+        ("--gpu", true) => {
+            ". The adapters found here run on the CPU. For a test, accept them with \
+             --gpu-allow-software"
+        }
+        ("--gpu", false) => ". Check the graphics driver and WGPU_BACKEND, or render on the CPU",
+        (_, true) => {
+            ". The adapters found here run on the CPU. To test your GPU, check its graphics \
+             driver and WGPU_BACKEND until `symplect3d info` lists it as hardware. Only to try \
+             the command, accept them with --gpu-allow-software"
+        }
+        (_, false) => {
+            ". Check the graphics driver and WGPU_BACKEND until `symplect3d info` lists your GPU"
+        }
+    }
 }
 
 /// A software adapter is slower than the renderer of the CPU, so nobody gets one unasked.
@@ -270,6 +287,25 @@ fn context(e: io::Error, what: impl fmt::Display) -> io::Error {
     io::Error::new(e.kind(), format!("{what}: {e}"))
 }
 
+/// Characters that start a line, change the order of the text around them or control a
+/// terminal. In the name of a file they could make up a line of output.
+fn acts_on_terminal(c: char) -> bool {
+    c.is_control() || proof::is_bidi_control(c) || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// The path for a line of output, with an escape in place of each of [acts_on_terminal].
+fn path_text(path: &Path) -> String {
+    let mut text = String::new();
+    for c in path.display().to_string().chars() {
+        if acts_on_terminal(c) {
+            text.extend(c.escape_default());
+        } else {
+            text.push(c);
+        }
+    }
+    text
+}
+
 /// Says which file an action failed on, unless the message already names the files. Messages
 /// name files as the arguments do and never by a resolved path, because logs can be public.
 fn name_file(e: io::Error, action: &str, path: &Path) -> io::Error {
@@ -279,7 +315,7 @@ fn name_file(e: io::Error, action: &str, path: &Path) -> io::Error {
     if named.iter().any(|start| message.starts_with(start)) {
         e
     } else {
-        context(e, format_args!("cannot {action} {}", path.display()))
+        context(e, format_args!("cannot {action} {}", path_text(path)))
     }
 }
 
@@ -439,13 +475,15 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
         "parity" => match *words {
             [] => cmd_parity(options, switch)?,
             ["report"] => cmd_parity_report(options, switch)?,
-            ["report", other, ..] | ["compare", _, _, other, ..] => {
+            ["report", other, ..] => return Err(invalid(format!("unexpected argument {other:?}"))),
+            // An option may have taken a file for its value, so this comes before their number.
+            ["compare", ..] if !options.is_empty() || switch => {
+                return Err(invalid("parity compare takes no options"))
+            }
+            ["compare", a, b] => parity_report::compare([a, b].map(Path::new))?,
+            ["compare", _, _, other, ..] => {
                 return Err(invalid(format!("unexpected argument {other:?}")))
             }
-            ["compare", a, b] if options.is_empty() && !switch => {
-                parity_report::compare([a, b].map(Path::new))?;
-            }
-            ["compare", _, _] => return Err(invalid("parity compare takes no options")),
             ["compare", ..] => {
                 let message = "parity compare needs two files: parity compare <a.json> <b.json>";
                 return Err(invalid(message));
@@ -1497,7 +1535,7 @@ fn prepare_report(json: Option<&Path>) -> io::Result<()> {
     if path.file_name().is_none() || path.is_dir() {
         return Err(invalid(format!(
             "--json requires a filename, got directory {}",
-            path.display()
+            path_text(path)
         )));
     }
     create_parent(path)
@@ -1586,7 +1624,7 @@ fn cmd_parity_report(args: &[&str], allow_software: bool) -> io::Result<()> {
     start_threads(threads)?;
     let (report, verdict) = parity_report::report(gpu, &failed)?;
     write_report(Some(path), &report)?;
-    print_line(format_args!("Written to  {}", path.display()))?;
+    print_line(format_args!("Written to  {}", path_text(path)))?;
     verdict.map_err(|message| io::Error::other(QaFailure(message)))
 }
 
@@ -1594,6 +1632,24 @@ fn cmd_parity_report(args: &[&str], allow_software: bool) -> io::Result<()> {
 mod tests {
     use super::*;
     use symplect3d::render::{hash_geometry, ImageBuffer, PixelGeometry};
+
+    #[cfg(feature = "wgpu")]
+    #[test]
+    fn the_hint_without_a_gpu_fits_the_command() {
+        for skipped in [false, true] {
+            for flag in ["parity", "parity report"] {
+                let hint = no_adapter_hint(flag, skipped);
+                assert!(hint.contains("graphics driver"), "{hint}");
+                assert!(!hint.contains("render on the CPU"), "{hint}");
+            }
+            let accepts = "--gpu-allow-software";
+            assert_eq!(no_adapter_hint("--gpu", skipped).contains(accepts), skipped);
+            assert_eq!(
+                no_adapter_hint("parity", skipped).contains(accepts),
+                skipped
+            );
+        }
+    }
 
     #[cfg(feature = "wgpu")]
     #[test]
