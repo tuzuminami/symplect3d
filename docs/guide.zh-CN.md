@@ -1,6 +1,6 @@
 [English](guide.md) | [日本語](guide.ja.md) | 简体中文 | [返回入门页](../README.zh-CN.md)
 
-# symplect3d 详细指南 (v0.6.0)
+# symplect3d 详细指南 (v0.6.1)
 
 > **symplect3d** 是一套独立于 CUDA 的 Rust 库和命令行工具，用于构建程序化 3D 场景、同步渲染 Beauty 与 Clay，并合成自然环境音。
 
@@ -10,7 +10,7 @@
 
 - [1. 概述与设计理念](#1-概述与设计理念)
 - [2. 前置环境与已验证运行环境](#2-前置环境与已验证运行环境)
-  <br>[macOS 实测 · 2027-01-01 JST](#macos-实测--2027-01-01-jst) · [Linux 与 Windows](#linux-与-windows) · [冒烟渲染 · 640×360](#冒烟渲染--640360)
+  <br>[macOS 实测 · 2027-01-02 JST](#macos-实测--2027-01-02-jst) · [Linux 与 Windows](#linux-与-windows) · [冒烟渲染 · 640×360](#冒烟渲染--640360)
 - [3. 安装与快速开始](#3-安装与快速开始)
   <br>[构建并查看内置场景](#构建并查看内置场景) · [分七个阶段绘制一张画面](#分七个阶段绘制一张画面) · [渲染两个场景并导出 QA JSON](#渲染两个场景并导出-qa-json) · [用 OpenCV 检查两组图像](#用-opencv-检查两组图像) · [性能测试与可复现性检查](#性能测试与可复现性检查) · [预览单帧硬切](#预览单帧硬切) · [布料模拟](#布料模拟) · [保存碰撞过程并绘制任意一步](#保存碰撞过程并绘制任意一步) · [线绳模拟](#线绳模拟) · [皮肤着色](#皮肤着色) · [为成人虚拟形象添加次级运动](#为成人虚拟形象添加次级运动) · [皮肤上流淌的液体](#皮肤上流淌的液体) · [台风中的飞叶](#台风中的飞叶) · [模拟惊鹿并听取敲击声](#模拟惊鹿并听取敲击声) · [把水面画到地平线](#把水面画到地平线) · [看进清水](#看进清水) · [让海浪冲进岩石潮池](#让海浪冲进岩石潮池) · [在地面上铺一团云](#在地面上铺一团云) · [让粉尘云沿斜坡流下](#让粉尘云沿斜坡流下) · [让岩石滚下斜坡](#让岩石滚下斜坡) · [让运动的物体模糊](#让运动的物体模糊) · [让地平线蒙上雾气](#让地平线蒙上雾气) · [放置数万块岩石](#放置数万块岩石) · [平滑地绘制垂落的布](#平滑地绘制垂落的布) · [给人体模型穿上衣服](#给人体模型穿上衣服) · [让泡沫沿墙滑落](#让泡沫沿墙滑落) · [追踪两帧之间的运动](#追踪两帧之间的运动) · [水气球模拟](#水气球模拟) · [让蛞蝓爬行](#让蛞蝓爬行) · [让液体滴落并拉丝](#让液体滴落并拉丝) · [捻一根绳](#捻一根绳) · [让秋叶飘落](#让秋叶飘落) · [透过镜头观看](#透过镜头观看) · [从保存的状态渲染](#从保存的状态渲染) · [在 GPU 上运行内核](#在-gpu-上运行内核) · [合成自然环境音并编码预览视频](#合成自然环境音并编码预览视频) · [CLI 命令参考](#cli-命令参考) · [Rust 库调用示例](#rust-库调用示例) · [区域、附加图像与状态保存](#区域附加图像与状态保存)
 - [4. 数学公式与代码的对应关系](#4-数学公式与代码的对应关系)
@@ -43,9 +43,9 @@
 
 构建库和 CLI 需要 Rust 与 Cargo **1.85 或更高版本**（Edition 2021）。可选工具包括用于诊断的 Python **3.10 或更高版本**、OpenCV 和 NumPy，以及用于视频的 FFmpeg（含 libx264 和 libx265）和 FFprobe。
 
-### macOS 实测 · 2027-01-01 JST
+### macOS 实测 · 2027-01-02 JST
 
-本章的数值都来自一台 Mac。工具版本对应 v0.6.0。测试数量还包括此后的改动。音频耗时用 v0.4.0 的代码测得，冒烟渲染耗时在 v0.3.0 和 v0.2.0 上测得，两者都没有重新测量。音频计时期间的 load average 约为 4。
+本章的数值都来自一台 Mac。测试数量和工具版本对应 v0.6.1。音频耗时用 v0.4.0 的代码测得，冒烟渲染耗时在 v0.3.0 和 v0.2.0 上测得，两者都没有重新测量。音频计时期间的 load average 约为 4。
 
 | 项目 | 本机实测结果 |
 | --- | --- |
@@ -267,7 +267,7 @@ RAYON_NUM_THREADS=2 cargo run --release --example skin_fingers -- 960 540 4 ./ou
 cargo test --locked --features adult-motion --lib soft_tissue
 ```
 
-cargo 特性 `adult-motion` 默认关闭，它提供 `soft_tissue::SwayModel`，即 [NatuPy](https://github.com/mino-minomushi/NatuPy) 中 `400_bra` 这一个算例的 Rust 移植。它**仅用于成人虚拟形象**，调用方必须确认对象为成年人。它不保证医学准确性，也不评价服装性能。上面的命令运行该模型的测试。在自己的 crate 中使用时，请运行 `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0 --features adult-motion`。
+cargo 特性 `adult-motion` 默认关闭，它提供 `soft_tissue::SwayModel`，即 [NatuPy](https://github.com/mino-minomushi/NatuPy) 中 `400_bra` 这一个算例的 Rust 移植。它**仅用于成人虚拟形象**，调用方必须确认对象为成年人。它不保证医学准确性，也不评价服装性能。上面的命令运行该模型的测试。在自己的 crate 中使用时，请运行 `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.1 --features adult-motion`。
 
 ### 皮肤上流淌的液体
 
@@ -643,7 +643,7 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 ### Rust 库调用示例
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.1
 ```
 
 Cargo 会忽略依赖包的 release 配置。要达到上述速度，请在自己工作区的 `[profile.release]` 中设置 `codegen-units = 1` 和 `lto = "fat"`。输出不受这些设置影响。
@@ -1477,6 +1477,7 @@ npx skills add tuzuminami/symplect3d
 - **v0.4.0** 增加了水冲击岩石处的飞沫、泡沫、气泡和湿润岩面、运动的身体无法穿透的多层布料、指向前一帧的运动和背景运动及有效性掩码、balanced 音频配置、碰撞过程的保存、智能体技能，以及启用 `adult-motion` 时的成人虚拟形象次级运动。默认的图像和声音与 v0.3.0 逐字节一致。
 - **v0.5.0** 增加了启用 `wgpu` 时内置场景的 GPU 预览与比对、可用 `verify` 核对的渲染证明、飘落与堆积的雪、清澈的海水、湿润的岩石、两种近距离环境音、程序化步态与表面，以及制作技巧。CPU 的默认输出与 v0.4.0 逐字节一致。
 - **v0.6.0** 增加了线性混合蒙皮的骨骼与权重传递、随骨骼运动的分层衣物、BS.1770 响度、带实测目录和 `sfx` 命令的程序化音效，以及按事件时间混音。内置场景的图像和 `audio` 的声音与 v0.5.0 逐字节一致。
+- **v0.6.1** 增加了把 GPU 与 CPU 的一致性写成可分享文件的 `parity report` 和 `parity compare`、CI 中基于软件适配器的 GPU 检查，以及把场景从 CPU 迁移到 GPU 的技巧。内置场景的图像和 `audio` 的声音与 v0.6.0 逐字节一致。
 - **进行中：** 不改变任何比特的加速（[#1](https://github.com/tuzuminami/symplect3d/issues/1)）。
 - **后续考虑：** 以流体方式求解的破碎浪。以上仅为方向，没有时间表。
 
@@ -1485,7 +1486,7 @@ npx skills add tuzuminami/symplect3d
 - **移植的代码与数据。** `soft_tissue`（特性 `adult-motion`）是 mino-minomushi（るー，`@ru__ru__ru__ru`）的 [NatuPy](https://github.com/mino-minomushi/NatuPy)（MIT）的 Rust 移植。正弦、余弦、指数和幂函数遵循 [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）。
 - **仅借鉴设计思路，未包含任何代码或素材。** Yong Su 的 [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、Nullframe, Inc. 的 [Physika](https://github.com/voyager-so/physika)（MIT OR Apache-2.0），以及 Jingyu Zhou、Chenyang Zhou、Junjie Cao、Miles Macklin、Anka He Chen 的 [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。音效的组合思路受到 Wyzowl 的 [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）启发。蒙皮权重传递采用 Rinat Abdrashitov 的 [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）的方法，不包含其代码；有一项测试与其计算出的数值进行比较。
 - **社区验证。** `@kininarunote34`（きになるノート LAB）在 Linux 的 Ryzen 9 5950X（32 线程）上做了验证，并对 `--motion` 和 `audio` 提出了反馈。`@proxyhikaru` 在 Windows 11 的 Core i7-13620H 上验证了纯 CPU 渲染和自定义场景。JukaStudio 使用 Rust 1.85.1 仅在 CPU 上验证了 v0.3.0：Linux（4 线程）和搭载 Ryzen 7 9700X 的 Windows（16 线程），并与 Blender 4.5.9 LTS 的 Cycles（CPU）做了对比（[#132](https://github.com/tuzuminami/symplect3d/issues/132)）。
-- **AI 工作流。** 本项目的开发有 Codex Astra、Codex Sol、Claude Opus 5.6、Claude Sonnet 5.6 和 Gemini 4 Neon 参与。
+- **AI 工作流。** 本项目的开发有 Codex Astra、Codex Sol、Claude Opus 5.6、Claude Sonnet 5.6、Claude Mythos 和 Gemini 4 Neon 参与。
 
 固定的提交和许可证见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
 

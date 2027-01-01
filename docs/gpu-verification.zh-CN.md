@@ -106,12 +106,13 @@ WGPU_BACKEND=vulkan LP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
 ```bash
 git clone https://github.com/tuzuminami/symplect3d.git
 cd symplect3d
+git checkout v0.6.1
 cargo run --release --locked --features wgpu -- parity report
 ```
 
 需要 Git、Rust 1.85 或更高版本，以及较新的显卡驱动，不需要 CUDA。文件默认写入 `out/parity-report.json`，可用 `--json` 更改。结果不一致时同样会写出文件，命令随后以退出码 `1` 结束。请使用未经修改的 Git 检出进行构建：如果报告不含已知的提交（例如由下载的压缩包构建），就无法与其他报告比较。遇到这种情况，命令会在结果之后说明。
 
-v0.6.0 及更早的版本没有此命令，因此上述步骤使用当前的 `main`。在包含此命令的版本发布之后，请在最后一行之前用 `git checkout <标签>` 切换到最新版本的标签。由同一标签生成的报告，版本和提交都相同，最便于比较。
+v0.6.1 是第一个包含此命令的版本。如果已有更新的版本，请在 `git checkout` 中使用其标签。由同一标签生成的报告，版本和提交都相同，最便于比较。
 
 ### 报告的内容
 
@@ -164,16 +165,19 @@ cargo run --release --locked -- parity compare a.json b.json
 | --- | --- |
 | 由同一版本标签或同一提交生成的、两块 GPU 或两种驱动的报告 | 能 |
 | 上述步骤中的 `out/vulkan.json` 与 `out/dx12.json` | 能 |
-| 已记录的 [M3 Pro 报告](parity-reports/apple-m3-pro-metal.json)，与版本仍为 0.6.0 的较新提交所生成的报告 | 只要 CPU 的状态相同就能 |
-| 版本不同，例如已记录的 0.6.0 报告与由 0.6.1 或更高版本生成的报告 | 不能 |
+| [v0.6.1 发布页所附的 M3 Pro 报告](https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json)，与由标签 `v0.6.1` 生成的报告 | 能 |
+| 版本不同，例如[本仓库中的 M3 Pro 报告](parity-reports/apple-m3-pro-metal.json)（版本 0.6.0）与由 v0.6.1 生成的报告 | 不能 |
 | 提交不同，且 CPU 的状态也不同 | 不能 |
 | 其中一份来自含有未提交修改的构建，或由下载的压缩包构建 | 不能 |
 
-例如，以下命令将您的 GPU 与已记录的 GPU 进行比较。已记录的报告来自版本 0.6.0，因此用其他版本的构建生成的报告无法与其比较，命令会显示 `not comparable` 并结束：
+例如，以下命令将您由标签 `v0.6.1` 生成的报告与 M3 Pro 的报告进行比较：
 
 ```bash
-cargo run --release --locked -- parity compare docs/parity-reports/apple-m3-pro-metal.json out/parity-report.json
+curl -fL --create-dirs -o out/parity-report-v0.6.1-apple-m3-pro-metal.json https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json
+cargo run --release --locked -- parity compare out/parity-report-v0.6.1-apple-m3-pro-metal.json out/parity-report.json
 ```
+
+在 Windows PowerShell 中，请把 `curl` 改为 `curl.exe`。
 
 只有当两块 GPU 都与各自的 CPU 一致时，结果才算相同。如果两块 GPU 以同样的方式偏离 CPU，则判为不同。如果无法确认适配器的舍入方式与 CPU 相同，报告中就没有 `gpu::NATIVE` 的状态。只有一份报告含有该状态时，会将其与另一份报告的 CPU 状态比较。最后一行说明比较的范围。两份报告的画面之间不作比较。该命令检查两份文件是否都包含全部 20 步，以及每份文件自身是否前后一致：判定结果与哈希相符，画面的数值在范围之内，并且 PSNR、最大差值与离群像素比例互不矛盾。这并不证明确实存在具有这些数值的画面。该命令无法判断文件由谁生成，也无法判断是否被人修改过。
 

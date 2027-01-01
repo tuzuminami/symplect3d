@@ -45,7 +45,7 @@ cargo build --release
 作为库使用时，请在您自己的项目中运行下面的命令。symplect3d 没有发布到 crates.io，因此 Cargo 从 Git 标签获取。
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.1
 ```
 
 默认构建只直接依赖 `crc32fast`、`glam`、`png`、`rayon` 四个库，并且不启用 `wgpu` 和 `adult-motion`。symplect3d 不附带任何 3D 网格文件、图像纹理或动作文件。自有代码为 MIT，移植自 Arm Optimized Routines 的部分同样是 MIT（[声明](LICENSES/Arm-MIT.txt)）。直接和间接依赖库声明的是 MIT、Apache-2.0、Zlib 或 0BSD 条款，清单见 [LICENSES/dependencies.txt](LICENSES/dependencies.txt)。
@@ -76,7 +76,7 @@ cargo build --release --features adult-motion   # 次级运动
 在您自己的项目中使用次级运动：
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0 --features adult-motion
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.1 --features adult-motion
 ```
 
 这会增加 `symplect3d::soft_tissue`，仅限用于已明确确认为成年人的虚拟形象。它移植自 `mino-minomushi` 的 [NatuPy](https://github.com/mino-minomushi/NatuPy) 中的 `400_bra`，采用 MIT 许可证，Copyright (c) 2026 るー (`@ru__ru__ru__ru`)；完整声明见 [LICENSES/NatuPy-MIT.txt](LICENSES/NatuPy-MIT.txt)。不附带第三方的验证用 CSV。无论哪种选择，系数文件 `src/soft_tissue/400_bra.bin` 都包含在您下载的源码中，但只有启用该 feature 时才会编译进程序。
@@ -377,7 +377,13 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 
 `out/pole/` 中会生成 Beauty 和 Clay 图像。改用 `--scene shore` 则是雪中的海岸。影像、声音和检查方法请接着看[详细指南](docs/guide.zh-CN.md#3-安装与快速开始)。
 
-### 0.6.0 版新增内容
+### 0.6.1 版新增内容
+
+- **分享 GPU 与 CPU 是否一致** — `parity report` 把 CPU 与 GPU 每一步之后的粒子状态的哈希值以及两者图像的差异写入 JSON 文件，`parity compare` 找出两个文件的结果最先出现差异的那一步。用法见 [GPU 验证指南](docs/gpu-verification.zh-CN.md)。AMD 和 Intel 的 GPU 以及 DirectX 12 仍未验证。
+- **在 CI 中检查 GPU 代码** — 每个 Pull Request 都会用在 CPU 上计算的 Mesa lavapipe 运行 GPU 测试和比较。它用于发现着色器的退化，无法反映真实 GPU 之间的差异。
+- **从 CPU 到 GPU** — 新增把自己的场景迁移到 GPU 渲染器的[技巧](docs/cpu-to-gpu-tips.zh-CN.md)，其中有一部影片的实测耗时和失败案例。
+
+0.6.0 版新增了以下内容：
 
 - **骨骼** — `skinning::Skeleton` 与 `SkinWeights` 用线性混合蒙皮为网格摆姿势，`SkinWeights::transfer` 把身体的权重传给覆盖在上面的衣物，可用于您自己的场景。
 - **随身体运动的衣物** — `cloth::SkinnedClothWorld` 让分层衣物随骨骼一起运动，示例 `dressed_mannequin` 绘制抬臂和分腿两个姿势下的着装人台。
@@ -385,7 +391,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 - **按事件时间发声** — `audio::SoundTimeline` 按撞击（`rigid::impacts`）和落步（`Gait::strikes`）的时间、依听者位置混合声音，可参见示例 `falling_stones` 和 `scripts/sound_sheet.py`。
 - **响度** — `audio::measure_loudness` 按 ITU-R BS.1770 测量响度与真峰值，WAV 文件现在可以保持信号原有电平。
 
-项目所有者试听了供试听的音频，整体评价良好；没有逐个评价各个声音，也没有评价混音。内置场景的图像和 `audio` 的声音与 0.5.0 逐字节相同。在本次发布所用的 Mac 上，默认构建的 1221 项 Rust 测试通过（另有 11 项 ignored），264 项 Python 测试通过（[实测数据](docs/guide.zh-CN.md#macos-实测--2027-01-01-jst)）。全部改动及其限制见[更新日志](CHANGELOG.md)（英文）。
+对于 0.6.0 新增的声音，项目所有者试听了供试听的音频，整体评价良好；没有逐个评价各个声音，也没有评价混音。0.6.1 内置场景的图像和 `audio` 的声音与 0.6.0 逐字节相同。在本次发布所用的 Mac 上，默认构建的 1251 项 Rust 测试通过（另有 11 项 ignored），274 项 Python 测试通过（[实测数据](docs/guide.zh-CN.md#macos-实测--2027-01-02-jst)）。全部改动及其限制见[更新日志](CHANGELOG.md)（英文）。
 
 ## 项目所有者的作品
 
@@ -422,7 +428,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 - **移植的代码与数据** — `adult-motion` 模型是 mino-minomushi（るー，`@ru__ru__ru__ru`）的 [NatuPy](https://github.com/mino-minomushi/NatuPy)（MIT）的 Rust 译本。正弦、余弦、指数和幂函数依据 [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）。
 - **设计灵感**（不含其代码、数据或素材） — 白沫参考 Yong Su 的 [Intertidal](https://github.com/jeantimex/Intertidal)（MIT），烘焙与回放参考 voyager-so 的 [Physika](https://github.com/voyager-so/physika)（Nullframe, Inc.，MIT 或 Apache-2.0），多层布料参考 Jingyu Zhou 等人的 [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。音效的组合思路受到 Wyzowl 的 [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）启发。蒙皮权重传递采用 Rinat Abdrashitov 的 [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）的方法，不包含其代码；有一项测试与其计算出的数值进行比较。
 - **社区验证** — `@kininarunote34`（きになるノート LAB）在 Linux 的 Ryzen 9 5950X（32 线程）上做了验证，并对 `--motion` 和 `audio` 提出反馈。`@proxyhikaru` 在搭载 Core i7-13620H 的 Windows 11 上，仅用 CPU 并用自定义场景做了验证。JukaStudio 使用 Rust 1.85.1 仅在 CPU 上验证了 v0.3.0：Linux（4 线程）和搭载 Ryzen 7 9700X 的 Windows（16 线程），并与 Blender 4.5.9 LTS 的 Cycles（CPU）做了对比（[#132](https://github.com/tuzuminami/symplect3d/issues/132)）。
-- **AI 工作流** — 0.6.0 版在所有者指导下，使用 Codex Astra、Codex Sol、Claude Opus 5.6 和 Claude Sonnet 5.6 开发。
+- **AI 工作流** — 0.6.1 版在所有者指导下，使用 Claude Opus 5.6 和 Claude Sonnet 5.6 开发。Codex Astra、Gemini 4 Neon 和 Claude Mythos 也参与了审查。
 
 版权声明、许可证和固定的修订版本见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
