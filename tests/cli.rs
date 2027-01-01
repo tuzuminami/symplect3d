@@ -74,6 +74,11 @@ fn help_version_info_and_scene_list() {
         (vec!["--help"], "symplect3d sfx inspect <id> [OPTIONS]"),
         (vec!["--help"], "symplect3d sfx render <id> [OPTIONS]"),
         (vec!["sfx", "--help"], "--wetness <w>"),
+        (vec!["--help"], "symplect3d parity report [OPTIONS]"),
+        (
+            vec!["parity", "compare", "--help"],
+            "symplect3d parity compare <a.json> <b.json>",
+        ),
     ] {
         let result = dir.run(&args, 0);
         assert!(String::from_utf8_lossy(&result.stdout).contains(text));
@@ -949,6 +954,8 @@ fn a_build_without_the_gpu_says_how_to_get_it() {
             "--json",
             "new/parity.json",
         ],
+        &["parity", "report"],
+        &["parity", "report", "--json", "new/report.json"],
     ] {
         let output = dir.run(args, 2);
         let message = String::from_utf8_lossy(&output.stderr);
@@ -980,13 +987,17 @@ const ABSENT: &str = if cfg!(target_os = "macos") {
 #[test]
 fn a_missing_gpu_is_an_error_and_never_a_render_on_the_cpu() {
     let dir = Scratch::new();
-    for args in [&["render", "--gpu"][..], &["parity"]] {
+    for args in [&["render", "--gpu"][..], &["parity"], &["parity", "report"]] {
         let output = dir.command(args).env("WGPU_BACKEND", ABSENT).output();
         let output = output.unwrap();
         let message = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{message}");
         assert!(message.contains("no suitable GPU adapter"), "{message}");
         assert!(message.contains("WGPU_BACKEND"), "{message}");
+        // The CPU is no replacement in a comparison with the GPU.
+        let render = args[0] == "render";
+        assert_eq!(message.contains("render on the CPU"), render, "{message}");
+        assert_eq!(message.contains("symplect3d info"), !render, "{message}");
     }
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
 }
@@ -1010,6 +1021,69 @@ fn more_samples_than_the_gpu_takes_are_refused_before_anything_starts() {
         assert!(output.stdout.is_empty(), "{args:?}");
     }
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+/// The names of the fields, each once.
+#[cfg(feature = "wgpu")]
+fn names(json: &str) -> std::collections::BTreeSet<&str> {
+    json.lines()
+        .filter_map(|line| line.trim().strip_prefix('"')?.split_once("\": "))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Nothing that names the user, the computer or a directory may reach a file that people
+/// share. Exactly the known fields are in it, and `tests/cli_json.rs` checks those of the
+/// recorded report against the schema.
+#[cfg(feature = "wgpu")]
+#[test]
+fn the_gpu_writes_a_parity_report_without_private_names() {
+    if symplect3d::gpu::Gpu::list().is_empty() {
+        let required = std::env::var("SYMPLECT3D_REQUIRE_GPU").as_deref() == Ok("1");
+        assert!(!required, "no GPU adapter found");
+        eprintln!("skipped: no GPU adapter");
+        return;
+    }
+    const PRIVATE: &str = "private-name";
+    let dir = Scratch::new();
+    let home = dir.0.join(PRIVATE);
+    fs::create_dir(&home).unwrap();
+    let variables = ["USER", "LOGNAME", "USERNAME", "HOSTNAME"];
+    // No driver tells a private name, so the computer gets the name of the adapter.
+    let adapter = symplect3d::gpu::Gpu::open_where(|_| true).unwrap();
+    let adapter = adapter.info().name.clone();
+    let output = dir
+        .command(&["parity", "report", "--gpu-allow-software", "--json"])
+        .arg(home.join("report.json"))
+        .current_dir(&home)
+        .envs(variables.map(|name| (name, PRIVATE)))
+        .env("COMPUTERNAME", &adapter)
+        .envs(["HOME", "USERPROFILE"].map(|name| (name, &home)))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let text = String::from_utf8(dir.read(&format!("{PRIVATE}/report.json"))).unwrap();
+    let directory = dir.0.file_name().unwrap().to_str().unwrap();
+    for private in [PRIVATE, directory, adapter.as_str()] {
+        assert!(!text.contains(private), "{text}");
+    }
+    assert!(text.contains("\"name\": \"[removed]"), "{text}");
+    let recorded = include_str!("../docs/parity-reports/apple-m3-pro-metal.json");
+    assert_eq!(names(&text), names(recorded), "{text}");
+    // The bits of the recorded adapter.
+    let last = "\"one_launch_hash\": \"bc81b0a03c94d436\"";
+    assert!(text.matches(last).count() >= 2, "{text}");
+    // `compare` reads what `report` writes. It may refuse to judge a build with changes.
+    let path = format!("{PRIVATE}/report.json");
+    let output = dir
+        .command(&["parity", "compare", &path, &path])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let refused = stderr.contains("the reports are not comparable: ");
+    assert!(output.status.success() || refused, "{stderr}");
+    println!("compared parity report: particles and pictures pass");
 }
 
 #[cfg(feature = "wgpu")]

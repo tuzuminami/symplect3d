@@ -99,13 +99,113 @@ Follow [AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md):
 - Record the exact commit SHA, Rust version, OS/driver version, adapter name, backend (`metal` / `vulkan` / `dx12`), commands, `parity` metrics, and bit-exact state hashes.
 - Keep generated evidence under ignored `out/` and omit local home-directory paths before sharing.
 
+## 5. Share the Result of Your GPU
+
+One command compares your GPU with the CPU of the same computer and writes a JSON file that you can share:
+
+```bash
+git clone https://github.com/tuzuminami/symplect3d.git
+cd symplect3d
+cargo run --release --locked --features wgpu -- parity report
+```
+
+You need Git, Rust 1.85 or newer and a current graphics driver. CUDA is not needed. The file is `out/parity-report.json`, or the path after `--json`. It is also written if the results do not agree, and the command then exits with `1`. Build from a Git checkout without changes: a report without a known commit, such as one from a downloaded archive, cannot be compared with another. The command says so after the results.
+
+v0.6.0 and earlier releases do not have this command, so the steps above use the current `main`. Once a release has it, run `git checkout <tag>` with the tag of the newest release before the last line. Reports from the same tag have the same version and commit, and that makes them the easiest to compare.
+
+### What the report says
+
+| Part | Comparison | Passes if |
+| --- | --- | --- |
+| `particles` | **Bit for bit.** 20,000 particles take 20 steps on the CPU and, with `gpu::NATIVE` and `gpu::EXACT`, on the GPU. The file has a hash of all positions and velocities after every step | Every hash is that of the CPU. Otherwise `first_different_step` names the first step that differs. It is `null` if only the 20 steps in a single launch differ (`one_launch_hash`) |
+| `images` | **By thresholds, not bit for bit.** Both built-in scenes at 640×360 with 1 sample, measured as by `parity` | PSNR is at least 50 dB and SSIM at least 0.99, and at most 0.1% of the pixels differ by over 2 code values. Pixels with another surface or depth are also at most 0.1% |
+| Cloth, soft bodies and rigid bodies | **Not compared.** Their physics runs only on the CPU | — |
+
+A pass of the images does not mean equal bytes, and it says nothing about the particles. The file also names the version and commit of symplect3d, the operating system, the adapter, the driver and the API. Elsewhere, `null` mostly stands for an unknown value. [`parity-report.schema.json`](parity-report.schema.json) describes every field.
+
+The report has no field for the name of a user or computer, or for a path. The names of the adapter and the driver are the words of your graphics driver. Should they hold the name of your user, computer or home directory as a word, in any case, `[removed]` takes its place. This only finds the names that the system tells the program, and not a name inside a longer word. So read the file before you share it. An ordinary word that is also such a name is removed too.
+
+### Steps for each vendor
+
+Nobody has reported a result for AMD, Intel or DirectX 12 yet, so these steps are untested there.
+
+| GPU | Linux | Windows |
+| --- | --- | --- |
+| NVIDIA | Install the NVIDIA driver of your distribution, including its Vulkan part | Install the driver from NVIDIA |
+| AMD | Install the Vulkan driver of Mesa (`mesa-vulkan-drivers` on Ubuntu and Debian) | Install the driver from AMD |
+| Intel | Install the Vulkan driver of Mesa (`mesa-vulkan-drivers` on Ubuntu and Debian) | Install the driver from Intel |
+
+1. Run `cargo run --release --locked --features wgpu -- info`. Your GPU has to be listed as `hardware`. On Linux, `vulkaninfo --summary` shows whether the driver works. For NVIDIA on Google Colab, set up Vulkan as in section 3 first.
+2. Run `parity report` as above. symplect3d uses a discrete GPU before an integrated one. To test the integrated GPU under Linux, point `VK_DRIVER_FILES` to the manifest of its driver in `/usr/share/vulkan/icd.d`.
+3. On Windows, also test DirectX 12. In PowerShell:
+
+   ```powershell
+   $env:WGPU_BACKEND = "vulkan"
+   cargo run --release --locked --features wgpu -- parity report --json out/vulkan.json
+   $env:WGPU_BACKEND = "dx12"
+   cargo run --release --locked --features wgpu -- parity report --json out/dx12.json
+   Remove-Item Env:WGPU_BACKEND
+   ```
+
+4. Check `adapter` in the file: `name` and `api` have to be those that you wanted to test, and `software` has to be `false`. An adapter with `true` runs on the CPU, and its report says nothing about a GPU.
+5. Post the file with the [GPU parity report form](https://github.com/tuzuminami/symplect3d/issues/new?template=gpu-parity-report.yml), also if something differs.
+
+If no GPU passes the check of its arithmetic at the start, the command ends with `does not reproduce the CPU results` and writes no file. Post that message with the same form. GPUs that do not open or fail this check before another one passes are listed in `failed_adapters`.
+
+### Compare two reports
+
+```bash
+cargo run --release --locked -- parity compare a.json b.json
+```
+
+This works in every build and needs no GPU. It compares the particle states of the CPU, of `gpu::NATIVE` and of `gpu::EXACT` in both files and names the first step that differs. Adapter, driver and operating system may differ. The version, the simulation with its initial state, and the settings and limits of the pictures have to be the same. The commits may differ only if the CPU gives the same states in both reports, in all 20 steps and in the single launch. If the GPU states differ then, the message adds that the cause may be the code or the GPU. Under other conditions the command says that the reports are not comparable, and it does not judge them.
+
+| Two reports | Comparable |
+| --- | --- |
+| Two GPUs or two drivers, both from the same release tag or commit | Yes |
+| `out/vulkan.json` and `out/dx12.json` from the steps above | Yes |
+| The recorded [report of the M3 Pro](parity-reports/apple-m3-pro-metal.json) and yours from a later commit of version 0.6.0 | Yes, while the CPU gives the same states |
+| Two versions, such as the recorded report of 0.6.0 and yours from 0.6.1 or later | No |
+| Two commits with different states on the CPU | No |
+| One of them from a build with uncommitted changes or from a downloaded archive | No |
+
+For example, this compares your GPU with the recorded one. That report is from version 0.6.0, so a build of another version ends with `not comparable` here:
+
+```bash
+cargo run --release --locked -- parity compare docs/parity-reports/apple-m3-pro-metal.json out/parity-report.json
+```
+
+The result is only the same if every GPU also agrees with its CPU. Two GPUs that differ from the CPU in the same way count as different. An adapter that is not known to round like the CPU has no states of `gpu::NATIVE`. If only one report has them, they are compared with the CPU of the other report. The last line names what was compared. The pictures of two reports are never compared with each other. The command checks that both files hold all 20 steps, and that each agrees with itself: its results fit its hashes, and the numbers of its pictures are in range. PSNR, largest difference and share of outliers also have to fit together. This does not prove that such pictures exist. It cannot tell who made a file or whether someone edited it.
+
+| Result | Exit code | Code with `--errors json` |
+| --- | --- | --- |
+| The same particle states | 0 | — |
+| Different particle states | 1 | `parity_differs` |
+| Different or unknown conditions | 1 | `not_comparable` |
+| A file that is no valid report or contradicts itself | 1 | `invalid_report` |
+
+The exit code `1` stands for all three failures, and also for a file that cannot be read (`io_error`). Scripts that have to tell them apart need `--errors json`.
+
+### Results so far
+
+Only results with a record are listed. "Not recorded" does not mean that something failed.
+
+| GPU | API, system | Particle states | Pictures (Beauty PSNR, pole / shore) | Record |
+| --- | --- | --- | --- | --- |
+| Apple M3 Pro | Metal, macOS 27.2.1 | The bits of the CPU in all 20 steps, `NATIVE` and `EXACT` | Within the limits, 71.08 / 75.61 dB | [Report](parity-reports/apple-m3-pro-metal.json) |
+| NVIDIA Tesla T4 | Vulkan, Ubuntu 24.04 on Google Colab, driver 580.82.07 | The bits of the CPU after 20 steps. Single steps not recorded | Within the limits, 92.91 / 93.97 dB | [#184](https://github.com/tuzuminami/symplect3d/issues/184), [#160](https://github.com/tuzuminami/symplect3d/pull/160), before this command existed |
+| None: Mesa lavapipe and llvmpipe run on the CPU | Vulkan, Linux. Pictures: Ubuntu 24.04 in CI, Mesa 25.2.8 | The bits of the CPU after 20 steps. Single steps not recorded | Within the limits, 82.07 / 77.92 dB | [#184](https://github.com/tuzuminami/symplect3d/issues/184), [#185](https://github.com/tuzuminami/symplect3d/pull/185), before this command existed. Says nothing about a GPU |
+| AMD | — | **Unverified** | **Unverified** | — |
+| Intel | — | **Unverified** | **Unverified** | — |
+| Any GPU | DirectX 12 | **Unverified** | **Unverified** | — |
+
 ## What CI checks with lavapipe
 
 The job `GPU on lavapipe / Linux` of [Checks](../.github/workflows/checks.yml) runs on every pull request and on `main`, with stable Rust, Mesa's lavapipe and no GPU. It runs:
 
 - `tests/gpu.rs` and `tests/gpu_render.rs`, one test at a time (`--test-threads=1`). `SYMPLECT3D_REQUIRE_GPU=1` is set, so a missing adapter fails them instead of skipping them. `SYMPLECT3D_REQUIRE_NATIVE_F32=1` is set too, so an adapter on which `Gpu::open` turns native f32 off fails them instead of leaving integer arithmetic only.
 - The unit tests of the library and the binary and the tests of the command line (`tests/cli.rs` and `tests/cli_json.rs`), all with the `wgpu` feature.
-- The GPU tests again without an adapter. Every test of `tests/gpu.rs` and `tests/gpu_render.rs` has to fail with `no GPU adapter found`, as do the two unit tests and the command line test that need an adapter.
+- The GPU tests again without an adapter. Every test of `tests/gpu.rs` and `tests/gpu_render.rs` has to fail with `no GPU adapter found`, as do the two unit tests and the two tests of `tests/cli.rs` that need an adapter.
 - `gpu_particles` with 20,000 particles and 20 steps. It compares every bit of the state on the CPU and on the GPU, with native and with integer arithmetic.
 - `parity` of both built-in scenes at 640×360 with 1 sample.
 

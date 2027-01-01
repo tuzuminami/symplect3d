@@ -45,7 +45,10 @@ NEEDS_ADAPTER = {
         "gpu::render::tests::the_shader_rounds_waves_like_the_cpu_across_powers_of_two",
         "gpu::tests::the_built_in_kernels_are_native_where_the_gpu_is",
     ),
-    "cli": ("the_gpu_renders_files_and_reports_its_distance_from_the_cpu",),
+    "cli": (
+        "the_gpu_renders_files_and_reports_its_distance_from_the_cpu",
+        "the_gpu_writes_a_parity_report_without_private_names",
+    ),
 }
 # Further tests of the GPU code that have to run. They pass without an adapter.
 WITHOUT_ADAPTER = {
