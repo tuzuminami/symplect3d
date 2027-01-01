@@ -8,10 +8,6 @@ use super::lex::{self, quote, Pos, Token};
 use super::record::*;
 use super::{SceneError, MAX_DEFINITIONS, MAX_NAME_BYTES, MAX_PROFILE_VERTICES, MAX_SURFACES};
 
-/// Millimetres and degrees become these units when the geometry is built.
-const METRES_PER_MM: f32 = 0.001;
-const RADIANS_PER_DEGREE: f32 = std::f32::consts::PI / 180.0;
-
 /// The name that only the ground of a scene can have.
 const GROUND: &str = "ground";
 
@@ -383,9 +379,9 @@ fn number(token: Token) -> Result<f32, SceneError> {
 }
 
 /// A number that stays nonzero after the change of its unit.
-fn converted(token: Token, factor: f32, unit: &str) -> Result<f32, SceneError> {
+fn converted(token: Token, convert: fn(f32) -> f32, unit: &str) -> Result<f32, SceneError> {
     let value = number(token)?;
-    if value != 0.0 && value * factor == 0.0 {
+    if value != 0.0 && convert(value) == 0.0 {
         let reason = format!("{} underflows to zero in {unit}", quote(token.text));
         return Err(token.pos.error(reason));
     }
@@ -394,11 +390,11 @@ fn converted(token: Token, factor: f32, unit: &str) -> Result<f32, SceneError> {
 
 /// A coordinate or offset in mm.
 fn length(token: Token) -> Result<f32, SceneError> {
-    converted(token, METRES_PER_MM, "metres")
+    converted(token, metres, "metres")
 }
 
 fn angle(token: Token) -> Result<f32, SceneError> {
-    converted(token, RADIANS_PER_DEGREE, "radians")
+    converted(token, radians, "radians")
 }
 
 fn check_that(value: f32, token: Token, holds: bool, wanted: &str) -> Result<f32, SceneError> {
@@ -483,8 +479,14 @@ fn direction(field: &Field) -> Result<[f32; 3], SceneError> {
     Ok(vector)
 }
 
-fn metres(point: [f32; 3]) -> [f32; 3] {
-    point.map(|v| v * METRES_PER_MM)
+/// Whether two points in mm are still apart as the geometry sees them: the squared
+/// length between them in metres has to be a normal f32, or it has no direction.
+fn apart<const N: usize>(a: [f32; N], b: [f32; N]) -> bool {
+    let squared: f32 = (0..N)
+        .map(|i| metres(b[i]) - metres(a[i]))
+        .map(|d| d * d)
+        .sum();
+    squared.is_normal()
 }
 
 fn material(values: &Values) -> Result<Material, SceneError> {
@@ -500,9 +502,9 @@ fn box_geometry(values: &Values) -> Result<Geometry, SceneError> {
     let size: [f32; 3] = Values::vector(values.need("size")?, positive)?;
     let edge = values.edge()?;
     if let Some((Edge::Chamfer(width) | Edge::Bevel(width), token)) = edge {
-        let half = size[0].min(size[1]).min(size[2]) * 0.5;
+        let half = metres(size[0].min(size[1]).min(size[2])) * 0.5;
         let wanted = "below half of the shortest side";
-        check_that(width, token, width < half, wanted)?;
+        check_that(width, token, metres(width) < half, wanted)?;
     }
     Ok(Geometry::Box {
         size,
@@ -515,8 +517,7 @@ fn capsule(values: &Values) -> Result<Geometry, SceneError> {
     let b = values.point("b")?;
     let r = values.scalar("r", positive)?;
     // The same arithmetic and bound as the capsule of `sdf`, which cannot draw a shorter axis.
-    let [from, to] = [metres(a), metres(b)];
-    let [x, y, z] = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let [x, y, z] = std::array::from_fn(|i| metres(b[i]) - metres(a[i]));
     let squared = x * x + y * y + z * z;
     if !(squared >= 1e-8 && squared.is_finite()) {
         let reason = "the ends of the capsule must be at least 0.1 mm apart and a finite distance";
@@ -551,7 +552,8 @@ fn loft(values: &Values) -> Result<Geometry, SceneError> {
     let tokens = Values::exactly(heights_field, sections.len())?;
     let heights = Values::list(heights_field, length)?;
     for (pair, &token) in heights.windows(2).zip(&tokens[1..]) {
-        check_that(pair[1], token, pair[1] > pair[0], "above the height before")?;
+        let above = metres(pair[1]) > metres(pair[0]);
+        check_that(pair[1], token, above, "above the height before")?;
     }
     Ok(Geometry::Loft {
         sections,
@@ -624,7 +626,8 @@ fn geometry(values: &Values) -> Result<Geometry, SceneError> {
             let major = scalar("major", positive)?;
             let token = values.one("minor")?;
             let minor = positive(token)?;
-            check_that(minor, token, minor < major, "below 'major'")?;
+            let below = metres(minor) < metres(major);
+            check_that(minor, token, below, "below 'major'")?;
             Geometry::Torus { major, minor }
         }
         "union" => boolean(values, Boolean::Union)?,
@@ -690,7 +693,26 @@ fn profile(values: &Values) -> Result<Vec<[f32; 2]>, SceneError> {
         return Err(field.key.pos.error(reason));
     }
     let numbers = Values::list(field, length)?;
-    Ok(numbers.chunks_exact(2).map(|p| [p[0], p[1]]).collect())
+    let corners: Vec<[f32; 2]> = numbers.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+    // The last corner is next to the first.
+    for (index, &corner) in corners.iter().enumerate() {
+        let next = (index + 1) % corners.len();
+        if !apart(corner, corners[next]) {
+            let reason = "two neighbouring corners are the same point in metres";
+            return Err(field.value[2 * index.max(next)].pos.error(reason));
+        }
+    }
+    Ok(corners)
+}
+
+/// `start` and `angle` of an arc, whose two ends have to differ in radians.
+fn arc_angles(values: &Values) -> Result<(f32, f32), SceneError> {
+    let start = values.scalar("start", angle)?;
+    let token = values.one("angle")?;
+    let sweep = sweep_angle(token)?;
+    let moves = radians(start) + radians(sweep) > radians(start);
+    check_that(sweep, token, moves, "large enough to move from 'start'")?;
+    Ok((start, sweep))
 }
 
 fn guide(values: &Values) -> Result<Guide, SceneError> {
@@ -699,8 +721,9 @@ fn guide(values: &Values) -> Result<Guide, SceneError> {
         "line" => {
             let a = values.point("a")?;
             let b = values.point("b")?;
-            if metres(a) == metres(b) {
-                let reason = "the ends of the line are the same point";
+            if !apart(a, b) {
+                let reason =
+                    "the ends of the line are the same point or not a finite distance apart";
                 return Err(values.need("b")?.value[0].pos.error(reason));
             }
             GuidePath::Line {
@@ -723,11 +746,9 @@ fn guide(values: &Values) -> Result<Guide, SceneError> {
                 .chunks_exact(3)
                 .map(|p| [p[0], p[1], p[2]])
                 .collect();
-            let same = points
-                .windows(2)
-                .position(|pair| metres(pair[0]) == metres(pair[1]));
+            let same = points.windows(2).position(|pair| !apart(pair[0], pair[1]));
             if let Some(index) = same {
-                let reason = "two points in a row are the same";
+                let reason = "two points in a row are the same or not a finite distance apart";
                 return Err(field.value[3 * (index + 1)].pos.error(reason));
             }
             GuidePath::Polyline {
@@ -735,24 +756,34 @@ fn guide(values: &Values) -> Result<Guide, SceneError> {
                 normal: direction(values.need("normal")?)?,
             }
         }
-        "arc" => GuidePath::Arc {
-            center: values.point("center")?,
-            r: scalar("r", positive)?,
-            start: scalar("start", angle)?,
-            angle: scalar("angle", sweep_angle)?,
-        },
+        "arc" => {
+            let center = values.point("center")?;
+            let r = scalar("r", positive)?;
+            let (start, angle) = arc_angles(values)?;
+            GuidePath::Arc {
+                center,
+                r,
+                start,
+                angle,
+            }
+        }
         "patch" => GuidePath::Patch {
             center: values.point("center")?,
             size: Values::vector(values.need("size")?, positive)?,
         },
         // `record` accepts no other operation of a guide.
-        _ => GuidePath::Band {
-            center: values.point("center")?,
-            r: scalar("r", positive)?,
-            start: scalar("start", angle)?,
-            angle: scalar("angle", sweep_angle)?,
-            h: scalar("h", positive)?,
-        },
+        _ => {
+            let center = values.point("center")?;
+            let r = scalar("r", positive)?;
+            let (start, angle) = arc_angles(values)?;
+            GuidePath::Band {
+                center,
+                r,
+                start,
+                angle,
+                h: scalar("h", positive)?,
+            }
+        }
     };
     Ok(Guide {
         path,
@@ -765,14 +796,14 @@ fn camera(values: &Values) -> Result<Camera, SceneError> {
     let target = values.point("target")?;
     let fov = values.scalar("fov", field_of_view)?;
     let up = values.optional("up", [0.0, 0.0, 1.0], direction)?;
-    // Judged on the coordinates in metres that the renderer gets, in f64 so that
-    // no square overflows.
-    let [from, to] = [metres(eye), metres(target)];
-    let view: [f64; 3] = std::array::from_fn(|i| f64::from(to[i]) - f64::from(from[i]));
-    if view == [0.0; 3] {
-        let reason = "'eye' and 'target' are the same point";
+    if !apart(eye, target) {
+        let reason = "'eye' and 'target' are the same point or not a finite distance apart";
         return Err(values.need("target")?.value[0].pos.error(reason));
     }
+    // The angle to `up` is judged on the coordinates in metres that the renderer gets,
+    // in f64 so that no square overflows.
+    let [from, to] = [eye.map(metres), target.map(metres)];
+    let view: [f64; 3] = std::array::from_fn(|i| f64::from(to[i]) - f64::from(from[i]));
     let above = up.map(f64::from);
     let side = [
         view[1] * above[2] - view[2] * above[1],

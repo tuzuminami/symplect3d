@@ -7,6 +7,17 @@
 
 use super::lex::Pos;
 
+// The changes of unit of the geometry. The checks compare the results, so the builder
+// has to use these functions too, or what was accepted can collapse there.
+
+pub(super) fn metres(millimetres: f32) -> f32 {
+    millimetres * 0.001
+}
+
+pub(super) fn radians(degrees: f32) -> f32 {
+    degrees * (std::f32::consts::PI / 180.0)
+}
+
 #[derive(Debug)]
 pub(super) struct Spec {
     /// In the order of the file.

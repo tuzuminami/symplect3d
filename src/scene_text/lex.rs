@@ -71,7 +71,13 @@ pub(super) fn lines(source: &[u8]) -> Result<impl Iterator<Item = (u32, &[u8])>,
         let pos = position_of(source, MAX_FILE_BYTES);
         return Err(pos.error(format!("file is longer than {MAX_FILE_BYTES} bytes")));
     }
-    Ok((1..).zip(source.split(|&b| b == b'\n')))
+    let lines = source.split_inclusive(|&b| b == b'\n').map(|line| {
+        // A carriage return belongs to the line break only right before a line feed.
+        line.strip_suffix(b"\r\n")
+            .or_else(|| line.strip_suffix(b"\n"))
+            .unwrap_or(line)
+    });
+    Ok((1..).zip(lines))
 }
 
 /// The tokens of a line, which spaces and tabs separate.
@@ -79,7 +85,6 @@ pub(super) fn words(
     line: u32,
     bytes: &[u8],
 ) -> Result<impl Iterator<Item = Token<'_>>, SceneError> {
-    let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
     let at = move |index: usize| Pos {
         line,
         column: index as u32 + 1,

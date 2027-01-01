@@ -167,6 +167,78 @@ fn z_is_up_unless_a_camera_says_otherwise() {
 }
 
 #[test]
+fn sizes_are_compared_as_the_geometry_sees_them() {
+    // 1000.001 and 1000.00104 mm differ in f32, and both are 1.0000011 m.
+    let cases = [
+        (
+            "l loft sections=square,square heights=1000.001,1000.00104",
+            48,
+            "above the height before",
+        ),
+        (
+            "t torus major=1000.00104 minor=1000.001",
+            32,
+            "below 'major'",
+        ),
+        (
+            "x box size=2000.0021,3000,3000 bevel=1000.001",
+            38,
+            "below half of the shortest side",
+        ),
+        (
+            "p profile xy=1000.001,0,1000.00104,0,0,5",
+            25,
+            "neighbouring corners",
+        ),
+        (
+            "p profile xy=1000.001,0,0,5,1000.00104,0",
+            29,
+            "neighbouring corners",
+        ),
+        (
+            "a line a=1000.001,0,0 b=1000.00104,0,0",
+            25,
+            "the same point",
+        ),
+        (
+            "a path xyz=0,0,0,1000.001,0,0,1000.00104,0,0 normal=0,0,1",
+            31,
+            "in a row",
+        ),
+        // Apart in metres, but the square of the distance is not a normal f32.
+        ("a line a=0,0,0 b=1e-20,0,0", 18, "the same point"),
+        ("a line a=-3e38,0,0 b=3e38,0,0", 22, "finite distance"),
+        (
+            "c camera eye=1000.001,0,0 target=1000.00104,0,0 fov=40",
+            34,
+            "the same point",
+        ),
+        (
+            "a arc center=0,0,0 r=1 start=90 angle=1e-7",
+            39,
+            "move from 'start'",
+        ),
+        (
+            "a band center=0,0,0 r=1 start=90 angle=1e-7 h=1",
+            40,
+            "move from 'start'",
+        ),
+    ];
+    for (line, column, part) in cases {
+        assert_line_refused(line, column, part);
+    }
+}
+
+#[test]
+fn a_carriage_return_belongs_only_before_a_line_feed() {
+    let scene = BASE.replace('\n', "\r\n");
+    assert!(check(scene.as_bytes()).is_ok());
+    assert_refused(&format!("{BASE}b sphere r=1\r"), 9, 13, "carriage return");
+    assert_refused(&format!("{BASE}\r"), 9, 1, "carriage return");
+    assert_line_refused("b sphere r=1\r\r", 13, "carriage return");
+}
+
+#[test]
 fn unknown_and_duplicate_words_are_refused() {
     assert_line_refused("b blob r=1", 3, "unknown operation 'blob'");
     assert_line_refused("b sphere r=1 h=2", 14, "unknown key 'h' for sphere");
@@ -454,7 +526,18 @@ fn files_definitions_and_corners_have_a_limit() {
     assert!(check(many(4096).as_bytes()).is_ok());
     assert_refused(&many(4097), 4098, 1, "more than 4096 definitions");
 
-    let profile = |corners: usize| format!("p profile xy={}", vec!["1,2"; corners].join(","));
+    let profile = |corners: usize| {
+        format!(
+            "p profile xy={}",
+            ["1,2", "2,1"]
+                .iter()
+                .cycle()
+                .take(corners)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    };
     assert!(check(format!("{BASE}{}\n", profile(256)).as_bytes()).is_ok());
     // The first number of corner 257.
     let column = "p profile xy=".len() as u32 + 256 * 4 + 1;
