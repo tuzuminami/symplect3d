@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "id": "practice_step_block",
+  "title": "Slab with a post (practice)",
+  "purpose": "practice",
+  "brief": [
+    "A flat slab carries one round post.",
+    "base: a box 0.400 wide (x), 0.300 deep (y) and 0.100 high (z), centred at x = 0, y = 0, standing on the ground.",
+    "post: an upright cylinder of radius 0.050 and height 0.200 on top of the slab, its axis at x = 0.100, y = 0.",
+    "Plain painted material, slab and post in two different colours, one main light from the front left."
+  ],
+  "owner_judges": ["Nothing. This task only proves that the harness works."],
+  "limits": {"active_s": 600, "fresh_tokens": 150000, "revisions": 8},
+  "size": {"final": [640, 480], "preview": [480, 360]},
+  "views": [
+    {
+      "name": "front",
+      "projection": "orthographic",
+      "position": [0, -3, 0.15],
+      "target": [0, 0, 0.15],
+      "up": [0, 0, 1],
+      "height_m": 0.45
+    },
+    {
+      "name": "top",
+      "projection": "orthographic",
+      "position": [0, 0, 3],
+      "target": [0, 0, 0],
+      "up": [0, 1, 0],
+      "height_m": 0.45
+    },
+    {
+      "name": "hero",
+      "projection": "perspective",
+      "position": [0.75, -1.05, 0.62],
+      "target": [0.02, 0, 0.12],
+      "up": [0, 0, 1],
+      "fov_y_deg": 26,
+      "render": true
+    }
+  ],
+  "parts": [{"part": "base", "count": [1, 1]}, {"part": "post", "count": [1, 1]}],
+  "checks": [
+    {
+      "id": "base width",
+      "type": "extent",
+      "part": "base",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.4,
+      "tol": 0.002
+    },
+    {
+      "id": "base depth",
+      "type": "extent",
+      "part": "base",
+      "axis": "y",
+      "measure": "size",
+      "value": 0.3,
+      "tol": 0.002
+    },
+    {
+      "id": "base height",
+      "type": "extent",
+      "part": "base",
+      "axis": "z",
+      "measure": "size",
+      "value": 0.1,
+      "tol": 0.002
+    },
+    {
+      "id": "base on the ground",
+      "type": "extent",
+      "part": "base",
+      "axis": "z",
+      "measure": "min",
+      "value": 0,
+      "tol": 0.001
+    },
+    {
+      "id": "base centred in x",
+      "type": "extent",
+      "part": "base",
+      "axis": "x",
+      "measure": "center",
+      "value": 0,
+      "tol": 0.002
+    },
+    {
+      "id": "post diameter",
+      "type": "extent",
+      "part": "post",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.1,
+      "tol": 0.003
+    },
+    {
+      "id": "post height",
+      "type": "extent",
+      "part": "post",
+      "axis": "z",
+      "measure": "size",
+      "value": 0.2,
+      "tol": 0.002
+    },
+    {
+      "id": "post on the slab",
+      "type": "extent",
+      "part": "post",
+      "axis": "z",
+      "measure": "min",
+      "value": 0,
+      "tol": 0.001,
+      "relative_to": {"part": "base", "measure": "max"}
+    },
+    {
+      "id": "post place",
+      "type": "positions",
+      "part": "post",
+      "axes": ["x", "y"],
+      "at": [[0.1, 0]],
+      "tol": 0.003
+    },
+    {"id": "no intersection", "type": "no_intersection", "tol": 0.0015},
+    {"id": "silhouette front", "type": "silhouette", "view": "front", "min_iou": 0.97},
+    {"id": "silhouette top", "type": "silhouette", "view": "top", "min_iou": 0.97},
+    {"id": "silhouette hero", "type": "silhouette", "view": "hero", "min_iou": 0.97}
+  ],
+  "reference": {
+    "parts": [
+      {
+        "part": "base",
+        "bounds": [[-0.2, -0.15, 0], [0.2, 0.15, 0.1]],
+        "cell_m": 0.005,
+        "ops": [
+          {
+            "op": "add",
+            "shape": "box",
+            "min": [-0.2, -0.15, 0],
+            "max": [0.2, 0.15, 0.1]
+          }
+        ]
+      },
+      {
+        "part": "post",
+        "bounds": [[0.05, -0.05, 0.1], [0.15, 0.05, 0.3]],
+        "cell_m": 0.0025,
+        "ops": [
+          {
+            "op": "add",
+            "shape": "cylinder",
+            "center": [0.1, 0, 0.2],
+            "axis": "z",
+            "radius": 0.05,
+            "length": 0.2
+          }
+        ]
+      }
+    ]
+  }
+}

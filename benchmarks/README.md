@@ -2,6 +2,8 @@
 
 `scripts/bench.py` times a release build, or two builds in turn, and fails if any run gives a different result. This page explains how to take the numbers and how to read them. `results/` holds recorded runs.
 
+`modeling/` belongs to another benchmark, which compares an AI agent that models with symplect3d and with Blender. See [Modeling benchmark](../docs/modeling-benchmark.md).
+
 ## Take a measurement
 
 ```bash

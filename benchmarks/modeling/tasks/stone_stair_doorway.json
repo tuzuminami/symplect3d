@@ -1,0 +1,403 @@
+{
+  "schema_version": 1,
+  "id": "stone_stair_doorway",
+  "title": "Stone stair and arched doorway",
+  "purpose": "benchmark",
+  "brief": [
+    "A short outdoor stair of stone blocks climbs in +y to a landing with a free-standing arched doorway. The front is -y.",
+    "step_1 to step_4: four blocks, each 1.600 wide (x, centred at 0) and 0.300 deep. Step n spans y = -1.200 + 0.300 (n - 1) to y = -1.200 + 0.300 n, stands on the ground and has its tread at z = 0.160 n.",
+    "landing: a block 2.200 wide (x, centred at 0), from y = 0 to y = 1.000 and z = 0 to z = 0.800.",
+    "jamb_1 and jamb_2: two upright blocks on the landing, from |x| = 0.600 to 0.900, y = 0.400 to 0.800 and z = 0.800 to 2.300, one on each side.",
+    "arch_1 to arch_9: nine equal wedge-shaped blocks that form a half ring over the jambs. The ring is centred at x = 0, z = 2.300, with inner radius 0.600 and outer radius 0.900, from y = 0.400 to y = 0.800. Each block takes 20 degrees, with open joints of 0.008 between neighbours.",
+    "The front top edge of every step is worn round with a radius of about 0.020. The other edges are worn a little too, not perfectly even.",
+    "Look: old weathered stone, with blocks that differ slightly in tone. Dimensions are those of the blocks before the surface relief, which must stay below 0.010."
+  ],
+  "owner_judges": [
+    "Blocks read as heavy, separate, worn stones.",
+    "The curve of the arch is even and its joints are convincing."
+  ],
+  "limits": {"active_s": 3600, "fresh_tokens": 400000, "revisions": 30},
+  "size": {"final": [1280, 960], "preview": [640, 480]},
+  "views": [
+    {
+      "name": "front",
+      "projection": "orthographic",
+      "position": [0, -8, 1.62],
+      "target": [0, 0, 1.62],
+      "up": [0, 0, 1],
+      "height_m": 3.5
+    },
+    {
+      "name": "right",
+      "projection": "orthographic",
+      "position": [8, 0, 1.62],
+      "target": [0, 0, 1.62],
+      "up": [0, 0, 1],
+      "height_m": 3.5
+    },
+    {
+      "name": "hero",
+      "projection": "perspective",
+      "position": [-3.4, -5.6, 2.5],
+      "target": [0, 0, 1.35],
+      "up": [0, 0, 1],
+      "fov_y_deg": 33,
+      "render": true
+    },
+    {
+      "name": "detail",
+      "projection": "perspective",
+      "position": [-1.5, -2.5, 1.05],
+      "target": [-0.25, -0.5, 0.45],
+      "up": [0, 0, 1],
+      "fov_y_deg": 34,
+      "render": true
+    }
+  ],
+  "parts": [
+    {"part": "step", "count": [4, 4]},
+    {"part": "landing", "count": [1, 1]},
+    {"part": "jamb", "count": [2, 2]},
+    {"part": "arch", "count": [9, 9]}
+  ],
+  "checks": [
+    {
+      "id": "tread 1",
+      "type": "level",
+      "parts": ["step"],
+      "side": "+z",
+      "window": [[-0.76, -1.16], [0.76, -0.92]],
+      "step_m": 0.01,
+      "value": 0.16,
+      "tol": 0.012,
+      "min_share": 0.9
+    },
+    {
+      "id": "tread 2",
+      "type": "level",
+      "parts": ["step"],
+      "side": "+z",
+      "window": [[-0.76, -0.86], [0.76, -0.62]],
+      "step_m": 0.01,
+      "value": 0.32,
+      "tol": 0.012,
+      "min_share": 0.9
+    },
+    {
+      "id": "tread 3",
+      "type": "level",
+      "parts": ["step"],
+      "side": "+z",
+      "window": [[-0.76, -0.56], [0.76, -0.32]],
+      "step_m": 0.01,
+      "value": 0.48,
+      "tol": 0.012,
+      "min_share": 0.9
+    },
+    {
+      "id": "tread 4",
+      "type": "level",
+      "parts": ["step"],
+      "side": "+z",
+      "window": [[-0.76, -0.26], [0.76, -0.02]],
+      "step_m": 0.01,
+      "value": 0.64,
+      "tol": 0.012,
+      "min_share": 0.9
+    },
+    {
+      "id": "worn edge 1",
+      "type": "solid",
+      "parts": ["step"],
+      "min": [-0.7, -1.2, 0.155],
+      "max": [0.7, -1.195, 0.16],
+      "fill": [0, 0.5]
+    },
+    {
+      "id": "worn edge 2",
+      "type": "solid",
+      "parts": ["step"],
+      "min": [-0.7, -0.9, 0.315],
+      "max": [0.7, -0.895, 0.32],
+      "fill": [0, 0.5]
+    },
+    {
+      "id": "worn edge 3",
+      "type": "solid",
+      "parts": ["step"],
+      "min": [-0.7, -0.6, 0.475],
+      "max": [0.7, -0.595, 0.48],
+      "fill": [0, 0.5]
+    },
+    {
+      "id": "worn edge 4",
+      "type": "solid",
+      "parts": ["step"],
+      "min": [-0.7, -0.3, 0.635],
+      "max": [0.7, -0.295, 0.64],
+      "fill": [0, 0.5]
+    },
+    {
+      "id": "step width",
+      "type": "extent",
+      "part": "step",
+      "axis": "x",
+      "measure": "size",
+      "value": 1.6,
+      "tol": 0.02,
+      "each": true
+    },
+    {
+      "id": "steps on the ground",
+      "type": "extent",
+      "part": "step",
+      "axis": "z",
+      "measure": "min",
+      "value": 0,
+      "tol": 0.005,
+      "each": true
+    },
+    {
+      "id": "stair front",
+      "type": "extent",
+      "part": "step",
+      "axis": "y",
+      "measure": "min",
+      "value": -1.2,
+      "tol": 0.012
+    },
+    {
+      "id": "landing width",
+      "type": "extent",
+      "part": "landing",
+      "axis": "x",
+      "measure": "size",
+      "value": 2.2,
+      "tol": 0.02
+    },
+    {
+      "id": "landing depth",
+      "type": "extent",
+      "part": "landing",
+      "axis": "y",
+      "measure": "size",
+      "value": 1.0,
+      "tol": 0.02
+    },
+    {
+      "id": "landing height",
+      "type": "extent",
+      "part": "landing",
+      "axis": "z",
+      "measure": "max",
+      "value": 0.8,
+      "tol": 0.012
+    },
+    {
+      "id": "landing on the ground",
+      "type": "extent",
+      "part": "landing",
+      "axis": "z",
+      "measure": "min",
+      "value": 0,
+      "tol": 0.005
+    },
+    {
+      "id": "jamb width",
+      "type": "extent",
+      "part": "jamb",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.3,
+      "tol": 0.02,
+      "each": true
+    },
+    {
+      "id": "jamb depth",
+      "type": "extent",
+      "part": "jamb",
+      "axis": "y",
+      "measure": "size",
+      "value": 0.4,
+      "tol": 0.02,
+      "each": true
+    },
+    {
+      "id": "jamb top",
+      "type": "extent",
+      "part": "jamb",
+      "axis": "z",
+      "measure": "max",
+      "value": 2.3,
+      "tol": 0.012,
+      "each": true
+    },
+    {
+      "id": "jambs on the landing",
+      "type": "extent",
+      "part": "jamb",
+      "axis": "z",
+      "measure": "min",
+      "value": 0,
+      "tol": 0.012,
+      "each": true,
+      "relative_to": {"part": "landing", "measure": "max"}
+    },
+    {
+      "id": "jamb places",
+      "type": "positions",
+      "part": "jamb",
+      "axes": ["x", "y"],
+      "at": [[-0.75, 0.6], [0.75, 0.6]],
+      "tol": 0.02
+    },
+    {
+      "id": "arch blocks on an even curve",
+      "type": "arc",
+      "part": "arch",
+      "center_xz": [0, 2.3],
+      "radius": 0.752,
+      "tol": 0.015,
+      "step_deg": 20,
+      "step_tol_deg": 1.5
+    },
+    {
+      "id": "arch depth",
+      "type": "extent",
+      "part": "arch",
+      "axis": "y",
+      "measure": "size",
+      "value": 0.4,
+      "tol": 0.02,
+      "each": true
+    },
+    {
+      "id": "arch crown",
+      "type": "extent",
+      "part": "arch",
+      "axis": "z",
+      "measure": "max",
+      "value": 3.2,
+      "tol": 0.015
+    },
+    {
+      "id": "open doorway",
+      "type": "solid",
+      "parts": ["jamb", "arch", "landing"],
+      "min": [-0.58, 0.4, 0.82],
+      "max": [0.58, 0.8, 2.28],
+      "fill": [0, 0.01]
+    },
+    {"id": "no intersection", "type": "no_intersection", "tol": 0.008},
+    {"id": "silhouette front", "type": "silhouette", "view": "front", "min_iou": 0.97},
+    {"id": "silhouette right", "type": "silhouette", "view": "right", "min_iou": 0.97},
+    {"id": "silhouette hero", "type": "silhouette", "view": "hero", "min_iou": 0.96}
+  ],
+  "reference": {
+    "parts": [
+      {
+        "part": "step",
+        "cell_m": 0.01,
+        "each": [
+          {
+            "bounds": [[-0.8, -1.2, 0], [0.8, -0.9, 0.16]],
+            "ops": [
+              {
+                "op": "add",
+                "shape": "box",
+                "min": [-0.8, -1.2, 0],
+                "max": [0.8, -0.9, 0.16],
+                "round": 0.02
+              }
+            ]
+          },
+          {
+            "bounds": [[-0.8, -0.9, 0], [0.8, -0.6, 0.32]],
+            "ops": [
+              {
+                "op": "add",
+                "shape": "box",
+                "min": [-0.8, -0.9, 0],
+                "max": [0.8, -0.6, 0.32],
+                "round": 0.02
+              }
+            ]
+          },
+          {
+            "bounds": [[-0.8, -0.6, 0], [0.8, -0.3, 0.48]],
+            "ops": [
+              {
+                "op": "add",
+                "shape": "box",
+                "min": [-0.8, -0.6, 0],
+                "max": [0.8, -0.3, 0.48],
+                "round": 0.02
+              }
+            ]
+          },
+          {
+            "bounds": [[-0.8, -0.3, 0], [0.8, -0.0, 0.64]],
+            "ops": [
+              {
+                "op": "add",
+                "shape": "box",
+                "min": [-0.8, -0.3, 0],
+                "max": [0.8, -0.0, 0.64],
+                "round": 0.02
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "part": "landing",
+        "bounds": [[-1.1, 0, 0], [1.1, 1, 0.8]],
+        "cell_m": 0.02,
+        "ops": [
+          {
+            "op": "add",
+            "shape": "box",
+            "min": [-1.1, 0, 0],
+            "max": [1.1, 1, 0.8],
+            "round": 0.02
+          }
+        ]
+      },
+      {
+        "part": "jamb",
+        "bounds": [[-0.15, 0.4, 0.8], [0.15, 0.8, 2.3]],
+        "cell_m": 0.015,
+        "at": [[-0.75, 0, 0], [0.75, 0, 0]],
+        "ops": [
+          {
+            "op": "add",
+            "shape": "box",
+            "min": [-0.15, 0.4, 0.8],
+            "max": [0.15, 0.8, 2.3],
+            "round": 0.012
+          }
+        ]
+      },
+      {
+        "part": "arch",
+        "bounds": [[-0.91, 0.4, 2.28], [0.91, 0.8, 3.21]],
+        "cell_m": 0.012,
+        "arc_steps": [
+          [0, 20], [20, 40], [40, 60], [60, 80], [80, 100],
+          [100, 120], [120, 140], [140, 160], [160, 180]
+        ],
+        "ops": [
+          {
+            "op": "add",
+            "shape": "arc",
+            "center_xz": [0, 2.3],
+            "inner": 0.6,
+            "outer": 0.9,
+            "y": [0.4, 0.8],
+            "gap": 0.008
+          }
+        ]
+      }
+    ]
+  }
+}

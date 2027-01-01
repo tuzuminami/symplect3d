@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/model_bench.py` and `scripts/model_judge.py` are the base of a benchmark that compares an AI agent writing scene text for symplect3d with the same agent driving Blender through Python. They hold four public tasks, checks that see only meshes and pictures, limits, a record of time, tokens, revisions, preview times and memory of every run, a blind rating page, rules of judgement that were written before the first run, and a place for the hashes of hidden tasks. `docs/modeling-benchmark.md`, in English, Japanese and Simplified Chinese, explains the rules and the contract of both engines. The symplect3d arm is not measured, because there is no scene text yet, and there is no result. The renderer does not change. (#192)
+
 ## [0.6.1] - 2027-01-02
 
 This release makes the agreement of a GPU with the CPU a file to share and to compare, and CI now runs the GPU code. The images of the built-in scenes and the WAV files of `audio` have the same bytes as in v0.6.0. The default build gains no dependency. No breaking changes.

@@ -1,0 +1,258 @@
+{
+  "schema_version": 1,
+  "id": "speed_blocks",
+  "title": "Slab with twenty blocks and studs (speed)",
+  "purpose": "practice",
+  "brief": [
+    "slab: a box 1.000 x 0.800 x 0.100 on the ground, centred at x = 0, y = 0.",
+    "block_1 to block_20: boxes of 0.140 x 0.140 x 0.100 with edges rounded by 0.010, in five columns and four rows with a pitch of 0.190 around the centre of the slab, standing on it.",
+    "stud_1 to stud_20: upright cylinders of radius 0.030 and height 0.040, one on the centre of every block. stud_1 is moved along x by the edited number."
+  ],
+  "owner_judges": ["Nothing. This scene only carries the speed measurement."],
+  "limits": {"active_s": 600, "fresh_tokens": 150000, "revisions": 8},
+  "size": {"final": [1280, 720], "preview": [640, 360]},
+  "views": [
+    {
+      "name": "front",
+      "projection": "orthographic",
+      "position": [0, -5, 0.12],
+      "target": [0, 0, 0.12],
+      "up": [0, 0, 1],
+      "height_m": 0.8
+    },
+    {
+      "name": "top",
+      "projection": "orthographic",
+      "position": [0, 0, 5],
+      "target": [0, 0, 0],
+      "up": [0, 1, 0],
+      "height_m": 0.95
+    },
+    {
+      "name": "hero",
+      "projection": "perspective",
+      "position": [1.1, -1.7, 1.2],
+      "target": [0, 0, 0.08],
+      "up": [0, 0, 1],
+      "fov_y_deg": 32,
+      "render": true
+    }
+  ],
+  "parts": [
+    {"part": "slab", "count": [1, 1]},
+    {"part": "block", "count": [20, 20]},
+    {"part": "stud", "count": [20, 20]}
+  ],
+  "checks": [
+    {
+      "id": "slab width",
+      "type": "extent",
+      "part": "slab",
+      "axis": "x",
+      "measure": "size",
+      "value": 1,
+      "tol": 0.002
+    },
+    {
+      "id": "slab depth",
+      "type": "extent",
+      "part": "slab",
+      "axis": "y",
+      "measure": "size",
+      "value": 0.8,
+      "tol": 0.002
+    },
+    {
+      "id": "slab height",
+      "type": "extent",
+      "part": "slab",
+      "axis": "z",
+      "measure": "max",
+      "value": 0.1,
+      "tol": 0.001
+    },
+    {
+      "id": "slab on the ground",
+      "type": "extent",
+      "part": "slab",
+      "axis": "z",
+      "measure": "min",
+      "value": 0,
+      "tol": 0.001
+    },
+    {
+      "id": "block width",
+      "type": "extent",
+      "part": "block",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.14,
+      "tol": 0.002,
+      "each": true
+    },
+    {
+      "id": "block depth",
+      "type": "extent",
+      "part": "block",
+      "axis": "y",
+      "measure": "size",
+      "value": 0.14,
+      "tol": 0.002,
+      "each": true
+    },
+    {
+      "id": "block top",
+      "type": "extent",
+      "part": "block",
+      "axis": "z",
+      "measure": "max",
+      "value": 0.2,
+      "tol": 0.001,
+      "each": true
+    },
+    {
+      "id": "block base",
+      "type": "extent",
+      "part": "block",
+      "axis": "z",
+      "measure": "min",
+      "value": 0.1,
+      "tol": 0.001,
+      "each": true
+    },
+    {
+      "id": "block places",
+      "type": "positions",
+      "part": "block",
+      "axes": ["x", "y"],
+      "at": [
+        [-0.38, -0.285], [-0.19, -0.285], [0.0, -0.285], [0.19, -0.285],
+        [0.38, -0.285], [-0.38, -0.095], [-0.19, -0.095], [0.0, -0.095],
+        [0.19, -0.095], [0.38, -0.095], [-0.38, 0.095], [-0.19, 0.095],
+        [0.0, 0.095], [0.19, 0.095], [0.38, 0.095], [-0.38, 0.285],
+        [-0.19, 0.285], [0.0, 0.285], [0.19, 0.285], [0.38, 0.285]
+      ],
+      "tol": 0.003
+    },
+    {
+      "id": "stud places",
+      "type": "positions",
+      "part": "stud",
+      "axes": ["x", "y"],
+      "at": [
+        [-0.38, -0.285], [-0.19, -0.285], [0.0, -0.285], [0.19, -0.285],
+        [0.38, -0.285], [-0.38, -0.095], [-0.19, -0.095], [0.0, -0.095],
+        [0.19, -0.095], [0.38, -0.095], [-0.38, 0.095], [-0.19, 0.095],
+        [0.0, 0.095], [0.19, 0.095], [0.38, 0.095], [-0.38, 0.285],
+        [-0.19, 0.285], [0.0, 0.285], [0.19, 0.285], [0.38, 0.285]
+      ],
+      "tol": 0.003
+    },
+    {
+      "id": "rounded edge",
+      "type": "solid",
+      "parts": ["block"],
+      "min": [-0.45, -0.33, 0.197],
+      "max": [-0.447, -0.24, 0.2],
+      "fill": [0, 0.3]
+    },
+    {
+      "id": "stud width",
+      "type": "extent",
+      "part": "stud",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.06,
+      "tol": 0.002,
+      "each": true
+    },
+    {
+      "id": "stud top",
+      "type": "extent",
+      "part": "stud",
+      "axis": "z",
+      "measure": "max",
+      "value": 0.24,
+      "tol": 0.001,
+      "each": true
+    },
+    {
+      "id": "stud base",
+      "type": "extent",
+      "part": "stud",
+      "axis": "z",
+      "measure": "min",
+      "value": 0.2,
+      "tol": 0.001,
+      "each": true
+    },
+    {"id": "no intersection", "type": "no_intersection", "tol": 0.0015},
+    {"id": "silhouette front", "type": "silhouette", "view": "front", "min_iou": 0.97},
+    {"id": "silhouette top", "type": "silhouette", "view": "top", "min_iou": 0.97},
+    {"id": "silhouette hero", "type": "silhouette", "view": "hero", "min_iou": 0.97}
+  ],
+  "reference": {
+    "parts": [
+      {
+        "part": "slab",
+        "bounds": [[-0.5, -0.4, 0], [0.5, 0.4, 0.1]],
+        "cell_m": 0.01,
+        "ops": [
+          {
+            "op": "add",
+            "shape": "box",
+            "min": [-0.5, -0.4, 0],
+            "max": [0.5, 0.4, 0.1]
+          }
+        ]
+      },
+      {
+        "part": "block",
+        "bounds": [[-0.07, -0.07, 0.1], [0.07, 0.07, 0.2]],
+        "cell_m": 0.005,
+        "at": [
+          [-0.38, -0.285, 0], [-0.19, -0.285, 0], [0.0, -0.285, 0],
+          [0.19, -0.285, 0], [0.38, -0.285, 0], [-0.38, -0.095, 0],
+          [-0.19, -0.095, 0], [0.0, -0.095, 0], [0.19, -0.095, 0],
+          [0.38, -0.095, 0], [-0.38, 0.095, 0], [-0.19, 0.095, 0],
+          [0.0, 0.095, 0], [0.19, 0.095, 0], [0.38, 0.095, 0],
+          [-0.38, 0.285, 0], [-0.19, 0.285, 0], [0.0, 0.285, 0],
+          [0.19, 0.285, 0], [0.38, 0.285, 0]
+        ],
+        "ops": [
+          {
+            "op": "add",
+            "shape": "box",
+            "min": [-0.07, -0.07, 0.1],
+            "max": [0.07, 0.07, 0.2],
+            "round": 0.01
+          }
+        ]
+      },
+      {
+        "part": "stud",
+        "bounds": [[-0.03, -0.03, 0.2], [0.03, 0.03, 0.24]],
+        "cell_m": 0.003,
+        "at": [
+          [-0.38, -0.285, 0], [-0.19, -0.285, 0], [0.0, -0.285, 0],
+          [0.19, -0.285, 0], [0.38, -0.285, 0], [-0.38, -0.095, 0],
+          [-0.19, -0.095, 0], [0.0, -0.095, 0], [0.19, -0.095, 0],
+          [0.38, -0.095, 0], [-0.38, 0.095, 0], [-0.19, 0.095, 0],
+          [0.0, 0.095, 0], [0.19, 0.095, 0], [0.38, 0.095, 0],
+          [-0.38, 0.285, 0], [-0.19, 0.285, 0], [0.0, 0.285, 0],
+          [0.19, 0.285, 0], [0.38, 0.285, 0]
+        ],
+        "ops": [
+          {
+            "op": "add",
+            "shape": "cylinder",
+            "center": [0, 0, 0.22],
+            "axis": "z",
+            "radius": 0.03,
+            "length": 0.04
+          }
+        ]
+      }
+    ]
+  }
+}
