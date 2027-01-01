@@ -383,7 +383,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 - **Sound at the times of events.** `audio::SoundTimeline` mixes sounds for a listener at the times of collisions (`rigid::impacts`) and steps (`Gait::strikes`). The `falling_stones` example and `scripts/sound_sheet.py` show it.
 - **Loudness.** `audio::measure_loudness` measures loudness and true peak after ITU-R BS.1770, and a WAV file can now keep the level of the signal.
 
-Nobody has judged the new sounds by ear yet. The images of the built-in scenes and the sound of `audio` have the same bytes as those of 0.5.0. On the Mac used for this release, 1221 Rust tests pass in the default build (11 ignored) and 256 Python tests pass ([measurements](docs/guide.md#measured-on-macos--2027-01-01-jst)). The [changelog](CHANGELOG.md) lists every change with its limits.
+The project owner listened to audition audio of the new sounds and judged it favorably as a whole. Neither the single sounds nor a mix has been judged. The images of the built-in scenes and the sound of `audio` have the same bytes as those of 0.5.0. On the Mac used for this release, 1221 Rust tests pass in the default build (11 ignored) and 264 Python tests pass ([measurements](docs/guide.md#measured-on-macos--2027-01-01-jst)). The [changelog](CHANGELOG.md) lists every change with its limits.
 
 ## Works by the owner
 

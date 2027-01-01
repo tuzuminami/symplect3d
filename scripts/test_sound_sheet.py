@@ -3,9 +3,14 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
+import struct
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 import wave
 
 import cv2
@@ -14,6 +19,7 @@ import numpy as np
 from scripts import sound_sheet as sheet
 
 RATE = 48_000
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def event(time, **changes):
@@ -50,6 +56,17 @@ class SoundSheetTests(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn(message, err)
         self.assertFalse(self.out.exists())
+
+    def reject_process(self, message, *args, wav=None, out=None):
+        """Like reject, in a process of its own: a crash in OpenCV ends the whole process."""
+        command = [sys.executable, str(ROOT / "scripts/sound_sheet.py"), wav or self.wav, self.json,
+                   out or self.out, *args]
+        done = subprocess.run(command, cwd=ROOT, capture_output=True, timeout=120)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertIn(message, done.stderr.decode())
+        self.assertNotIn("Traceback", done.stderr.decode())
+        self.assertEqual(done.stdout, b"")
+        self.assertEqual(list(self.root.glob("*.png")), [])
 
     def test_samples_keep_their_values_and_channels(self):
         samples = np.array([[0.5, -0.5], [-1.0, 1.0], [0.25, 0.0]])
@@ -215,6 +232,108 @@ class SoundSheetTests(unittest.TestCase):
         self.reject("expected a sound")
         self.wav.unlink()
         self.reject("mix.wav")
+
+    def test_names_that_are_not_unicode_are_refused_without_a_crash(self):
+        for name in ("\ud800", "stone \udfff"):
+            # Without a picture of it as well, and for an event that is not drawn.
+            for changes, args in (({}, ()), ({}, ("--zoom", "0")),
+                                  ({"status": "outside", "time_s": -1, "audio_frame": -RATE}, ())):
+                with self.subTest(name=ascii(name), changes=changes, args=args):
+                    self.save(np.zeros((1, 1)), [event(0, sound=name, **changes)], 2)
+                    self.reject_process("event 0: sound is not valid Unicode", *args)
+
+    def test_paths_that_are_not_unicode_are_refused_without_a_crash(self):
+        self.save(np.zeros((1, 1)), [event(0)], 2)
+        folder = os.fsencode(self.root)
+        try:
+            Path(os.fsdecode(folder + b"/\xff.wav")).write_bytes(self.wav.read_bytes())
+        except OSError:
+            pass  # Some file systems refuse such a name. The tool must not get as far as reading.
+        self.reject_process("name of the WAV file is not valid Unicode", wav=folder + b"/\xff.wav")
+        self.reject_process("path of the output is not valid Unicode", out=folder + b"/\xff.png")
+
+    def test_drawing_refuses_text_that_is_not_unicode(self):
+        code = ("import numpy as np; from scripts import sound_sheet as s\n"
+                "try: s.draw(np.zeros((1, 1)), 48_000, [], '\\ud800', 0)\n"
+                "except ValueError as error: print(error)")
+        done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(b"text of the sheet is not valid Unicode", done.stdout)
+
+    def test_other_writing_can_be_drawn(self):
+        self.save(np.zeros((1, 1)), [event(0, sound="\u77f3 \U0001faa8 e\u0301\n\0")], 2)
+        self.assertEqual(self.cli()[0], 0)
+
+    def test_long_names_and_files_are_refused(self):
+        longest = "x" * sheet.MAX_NAME
+        self.save(np.zeros((1, 1)), [event(0, sound=longest + "x")], 2)
+        self.reject("event 0: sound has more than 255 characters")
+        self.save(np.zeros((1, 1)), [event(0, sound=longest)], 2)
+        size = self.json.stat().st_size
+        with mock.patch.object(sheet, "MAX_JSON_BYTES", size - 1):
+            self.reject(f"up to {size - 1} bytes")
+        wav = self.wav
+        self.wav = self.root / (longest + ".wav")
+        self.reject("name of the WAV file has more than 255 characters")
+        self.wav = wav
+        with self.assertRaisesRegex(ValueError, "more than 510 characters"):
+            sheet.Sheet(10).text("x" * 511, 0, 0)
+        with mock.patch.object(sheet, "MAX_JSON_BYTES", size):
+            self.assertEqual(self.cli()[0], 0)
+
+    def test_true_is_not_a_number(self):
+        # One frame, which true would equal.
+        audio = {"sample_rate_hz": RATE, "frames": 1}
+        for changes, message in (
+            ({"schema_version": True}, "schema_version 1"),
+            ({"audio": {**audio, "frames": True}}, "another length"),
+            ({"events": [event(0, audio_frame=False)]}, "must be a number"),
+            ({"events": [event(0, time_s=False)]}, "must be a number"),
+            ({"events": [event(0, gains=[True, 0])]}, "must be a number"),
+        ):
+            with self.subTest(changes=changes):
+                self.save(np.zeros((1, 1)), **{"events": [], "width": 2, **changes})
+                self.reject(message)
+        with self.assertRaisesRegex(ValueError, "must be a number"):
+            sheet.number(True, "x", 0, 1)
+        self.assertFalse(sheet.equals(True, 1))
+        self.assertTrue(sheet.equals(1, 1))
+
+    def riff(self, bits, data, width=2, tag=1, extra=b"", before=b""):
+        """Writes a mono WAV file with any number of bits and bytes."""
+        layout = struct.pack("<HHIIHH", tag, 1, RATE, RATE * width, width, bits) + extra
+        chunks = before + b"fmt " + struct.pack("<I", len(layout)) + layout
+        chunks += b"data" + struct.pack("<I", len(data)) + data + b"\0" * (len(data) % 2)
+        self.wav.write_bytes(b"RIFF" + struct.pack("<I", 4 + len(chunks)) + b"WAVE" + chunks)
+
+    def test_bits_and_bytes_that_wave_rounds_are_refused(self):
+        self.save(np.zeros((1, 1)), [], 2)
+        for bits, width in ((12, 2), (15, 2), (20, 3), (23, 3), (8, 1), (32, 4)):
+            with self.subTest(bits=bits):
+                self.riff(bits, bytes(width), width)
+                self.reject("expected 16 or 24 bits")
+        self.riff(16, bytes(3))
+        self.reject("within a frame")
+        self.riff(24, bytes(4), 3)
+        self.reject("within a frame")
+        # A chunk of odd length before the format does not hide it.
+        odd = b"LIST" + struct.pack("<I", 3) + b"abc\0"
+        self.riff(12, bytes(2), before=odd)
+        self.reject("expected 16 or 24 bits")
+        for bits, width in ((16, 2), (24, 3)):
+            self.riff(bits, bytes(range(1, width + 1)), width, before=odd)
+            samples, rate = sheet.read_wav(self.wav)
+            self.assertEqual((samples.shape, rate), ((1, 1), RATE))
+            wanted = int.from_bytes(bytes(range(1, width + 1)), "little") / 2 ** (bits - 1)
+            self.assertEqual(samples[0, 0], wanted)
+
+    def test_valid_bits_of_the_extensible_format_count(self):
+        # Python reads this format from 3.12 on, so look at the header alone.
+        guid = struct.pack("<H", 1) + bytes.fromhex("000000001000800000aa00389b71")
+        for valid in (20, 24):
+            self.riff(24, bytes(6), 3, 0xFFFE, struct.pack("<HHI", 22, valid, 4) + guid)
+            with open(self.wav, "rb") as stream:
+                self.assertEqual(sheet.wav_layout(stream), (valid, 6))
 
     def test_output_must_be_a_png(self):
         self.save(np.zeros((100, 2)), [])

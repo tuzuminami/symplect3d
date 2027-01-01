@@ -57,7 +57,7 @@
 | `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**、11 ignored |
 | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1261 passed, 0 failed**、11 ignored · Apple M3 Pro（Metal）で実行する `tests/gpu.rs` の 13 件と `tests/gpu_render.rs` の 6 件を含む |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy は `--features wgpu`、`--features adult-motion`、`--all-features` でも、rustdoc は `--features wgpu` と `--all-features` でも同じ |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **256 passed, 0 failed** |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **264 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` も同じ |
 | 風の音 · `sunset_pole_clouds` · 3.00 秒 | `9.7 ms`（9 回の中央値） · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | 風の音 · `snow_shore_macro` · 3.00 秒 | `7.9 ms`（9 回の中央値） · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |
@@ -422,7 +422,7 @@ ffmpeg -n -framerate 30 -i ./out/falling_stones/beauty_%04d.png -i ./out/falling
 
 6 個の石が石灰岩の舗装の坂に落ち、転がり、互いにぶつかります。音の位置と時刻は、すべてシミュレーションの接触から決まります。`rigid::impacts` が 8 秒間に 83 回の衝突を見つけ、`Impact::sound` がそれぞれを石の打撃音に変え、`audio::SoundTimeline` が静かな波の音に重ねて、カメラの位置で聞こえる音にミックスします。衝突の速さが音の強さを、石の長さが大きさ（`size`）を決めるため、大きな石ほど低く鳴ります。この例で音が出るのは衝突だけで、弾まずに転がる石は音を立てません。
 
-引数は出力先、幅、高さ、画素あたりのサンプル数、描画するフレームの間隔です。間隔を 0 にすると音と一覧だけを書き出し、ビルド後は 1 秒もかかりません。それ以外では、Beauty と Clay も 30 fps の連番 PNG で書き出します。描画できない画像サイズやサンプル数は、何かを書き込む前に拒否します。`mix.wav` は 48 kHz、24 ビット、−28 LUFS です。`events.json` は `schema_version` を持ち、出来事ごとに時刻、音声のフレーム、映像のフレーム、音の種類と強さ・大きさ・シード、ぶつかった物体、速さ、位置、左右のゲイン、状態を記録します。これらのファイルは、どのスレッド数でもバイト単位で一致します。もう一度実行すると、新しいファイルが完成してから、同じアクセス権で前回のファイルと入れ替えます。そのため、書き出しに失敗しても前回のファイルは残り、そのファイルへのハードリンクの内容も変わりません。書き出し先がシンボリックリンクの場合や、書き込む権限がない場合は、何も書き込まずにエラーで終了します。
+引数は出力先、幅、高さ、画素あたりのサンプル数、描画するフレームの間隔です。間隔を 0 にすると音と一覧だけを書き出し、ビルド後は 1 秒もかかりません。それ以外では、Beauty と Clay も 30 fps の連番 PNG で書き出します。描画できない画像サイズやサンプル数は、何かを書き込む前に拒否します。`mix.wav` は 48 kHz、24 ビット、−28 LUFS です。`events.json` は `schema_version` を持ち、出来事ごとに時刻、音声のフレーム、映像のフレーム、音の種類と強さ・大きさ・シード、ぶつかった物体、速さ、位置、左右のゲイン、状態を記録します。これらのファイルは、どのスレッド数でもバイト単位で一致します。もう一度実行すると、新しいファイルが完成してから、前回のファイルと入れ替えます。Unix では、前回のファイルの所有者、グループ、アクセス権の下位 9 ビットを引き継ぎます。アクセス制御リスト（ACL）は引き継ぎません。Unix 以外では、どれも引き継ぎません。完成してから入れ替えるため、書き出しに失敗しても前回のファイルは残り、そのファイルへのハードリンクの内容も変わりません。書き出し先がシンボリックリンクの場合や、書き込む権限がない場合は、何も書き込まずにエラーで終了します。
 
 <p><img src="images/examples/falling-stones-sound.webp" width="100%" alt="ミックスの確認図。上から順に、83 件の出来事の強さ、左右のチャンネルの波形、スペクトログラム、特に大きく鳴る 4 件の拡大図。どの出来事の線も、音の立ち上がりと重なっている。"></p>
 
@@ -1272,7 +1272,7 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 
 `audio::save_wav` はどの音も同じ音量にそろえます。複数の音の大小関係を保つには `audio::save_wav_unscaled` で保存します。ゲインをかけず、クリップしたサンプルの数を返します。`audio::save_wav_at_loudness` は音全体に 1 つのゲインをかけ、dBTP で指定したトゥルーピークの上限を超えない範囲で `LoudnessTarget` の LUFS 値に合わせます。上限を優先し、圧縮はしません。トゥルーピークは勧告の短いフィルタで求めるため、20 kHz より上の成分が強い音では低い値になります。そのような音では上限を低めに指定してください。長いフィルタとの差は音によって変わり、一般的な上限はありません。24 ビットへの丸めで静かな部分が勧告のゲートをまたぐことがあるため、ラウドネスは丸めた後の値で確認しています。`audio::measure_loudness` は ITU-R BS.1770-4 の積分ラウドネス、3 秒と 400 ms の最大ラウドネス、トゥルーピークを返します。400 ms より短い打音やクリック音には積分ラウドネスがありません。その場合は、最も大きい 100 ms を測る `LoudnessMeasure::Brief` を使います。これは勧告にはない、本ライブラリ独自の尺度です。計算は 1 スレッドで行い、どの環境でも同じビットになります。
 
-`audio::synthesize_sfx` は、シミュレーションなしで 1 つの出来事の音を作ります。石・木・金属・ガラスへの衝突、コンクリート・石灰岩・玄武岩・雪の上の足音、水滴と小さな水しぶき、衣擦れの音です。`SfxParams` で強さ、大きさ、シードを指定します。強いほど音が大きく、大きいほど音が低くなり、シードを変えると少しずつ違う音になります。`FootstepGround::from_surface` は `surface::SurfaceKind` に対応する地面を返します。漆喰と布には `None` を返します。出来事は先頭のサンプルで起こるので、そのサンプルを映像で接触が起こる時刻に合わせてください。音量も結果に含まれるため、保存には `save_wav_unscaled` を使います。`cargo run --release --example sfx_audition` は全種類の効果音を 1 つの WAV に書き出し、それぞれの開始時刻を表示します。どの音もモデルによる合成で、録音に合わせた調整はしていません。人の耳による確認もまだ行っていません。
+`audio::synthesize_sfx` は、シミュレーションなしで 1 つの出来事の音を作ります。石・木・金属・ガラスへの衝突、コンクリート・石灰岩・玄武岩・雪の上の足音、水滴と小さな水しぶき、衣擦れの音です。`SfxParams` で強さ、大きさ、シードを指定します。強いほど音が大きく、大きいほど音が低くなり、シードを変えると少しずつ違う音になります。`FootstepGround::from_surface` は `surface::SurfaceKind` に対応する地面を返します。漆喰と布には `None` を返します。出来事は先頭のサンプルで起こるので、そのサンプルを映像で接触が起こる時刻に合わせてください。音量も結果に含まれるため、保存には `save_wav_unscaled` を使います。`cargo run --release --example sfx_audition` は全種類の効果音を 1 つの WAV に書き出し、それぞれの開始時刻を表示します。どの音もモデルによる合成で、録音に合わせた調整はしていません。オーナーが試聴用の音源を聴き、全体として好意的に評価しました。音ごとの評価とミックスの評価は行っていません。
 
 `symplect3d sfx` は、これらの効果音と `audio` コマンドの環境音をカタログとして提供します。`sfx list` は全体の一覧、`sfx inspect` は 1 つの音の用途・設定・測定値を表示し、`sfx render` は WAV も書き出します。
 
