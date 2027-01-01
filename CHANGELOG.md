@@ -4,35 +4,48 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
-### Added: loudness of sounds
+## [0.6.0] - 2027-01-01
 
-- `audio::measure_loudness` measures stereo samples at 48 kHz after Recommendation ITU-R BS.1770-4: the gated integrated loudness, the greatest loudness over 3 s and 400 ms and the true peak between the samples. For effects shorter than 400 ms it also gives the greatest loudness over 100 ms (`BRIEF_WINDOW_MS`), which is not part of the recommendation. The bits are the same on every platform.
-- `audio::save_wav_unscaled` writes samples without normalization, so that several sounds keep their levels relative to each other, and counts the samples that it clips. `audio::save_wav_at_loudness` applies one gain that reaches a `LoudnessTarget` in LUFS without exceeding a true peak in dBTP. Both return a `WavReport` with the levels of the file. The bytes of `save_wav` and of the built-in sounds do not change.
-
-### Added: sound effects of single events
-
-- `audio::synthesize_sfx` makes short mono sounds at 48 kHz from an `Sfx` and its strength, size and seed: blows on stone, wood, metal and glass (`ImpactMaterial`), steps on concrete, limestone, basalt and snow, dry or wet (`FootstepGround`, also from a `surface::SurfaceKind`), a drop and a splash of water, and cloth that rustles for a chosen time at a chosen speed. Harder events are louder and larger ones are lower. The event is at the first sample, and the samples have the same bits on every platform. The effects are models that were fitted to no recording, and no person has judged them by ear for this change. No built-in scene uses them. `examples/sfx_audition.rs` writes all of them into one WAV to listen to.
-
-### Added: catalog of sounds
-
-- `symplect3d sfx list`, `sfx inspect <id>` and `sfx render <id>` offer the 11 sound effects and the four ambiences of `audio` with their uses, tags, settings and measured values: length, onset, peak, end of the decay, loudness, true peak and spectrum. `sfx render` writes a WAV. The values are measured from the samples of that file each time and are not stored. With `--json` each command prints one document with a `schema_version`, described by `docs/sound-catalog.schema.json`. Wrong arguments exit with status 2. The `audio` command does not change.
-- Library: `audio::SoundEntry` for the catalog, `audio::Sound` with `with_setting`, `measure` and `save_wav`, and `audio::measure_catalog`, `audio::SoundReport` and `audio::sound_catalog_json` for the JSON. The bytes are the same on every platform and at any number of threads.
-
-### Added: sounds at the times of events
-
-- `audio::SoundTimeline` places sound effects at the times and positions of events, over ambiences for the whole length, and mixes them in stereo for a `Listener`, for example a moving camera. Each sound starts at the frame closest to its event. Distance and direction set the gains of both channels. A 5 ms ramp ends sounds that the start or the end of the mix cuts, and beyond `max_voices` the quietest sounds are left out whole. The result tells the frame, the gains and the status of each event. The order of the events does not matter, and the bits are the same on every platform and at any number of threads. Write the mix with `audio::save_wav_at_loudness`. No person has judged a mix by ear for this change, and no built-in scene uses one.
-- `rigid::impacts` sums up the contacts of each collision in a `RigidWorld`, and `Impact::sound` makes a sound event from it. `gait::Gait::strikes` lists the times and the feet of the steps in an interval.
-- `examples/falling_stones.rs` shows the whole path: six stones fall onto a paved ramp, roll and hit each other, and their 83 collisions place the sounds over a quiet surf. It writes Beauty, Clay, `mix.wav` and `events.json`, a list with the time, the audio and video frame, the sound, the place and the gains of each event. Its tests check fixed hashes of the motion, the samples and the list on every platform of the checks. A new output takes the place of an old one only when it is complete, with the permissions of the old one. Hard links to the old files keep their contents, and symbolic links and files without write access are refused.
-- `scripts/sound_sheet.py` draws the waveforms and the spectrogram of a mix with the times of its events, and the loudest events from close by. It fails if the list does not fit the WAV file or if the output is one of its inputs. The sheet shows whether the times agree, not how the sound is heard.
-- The guide explains in three languages how to choose and place sounds.
-- The bytes of the `audio` and `sfx` commands do not change.
+This release adds skeletons and garments that follow a body, and sound: loudness measures, effects of single events, a catalog and a mix at the times of events. Everything new comes from new commands and library APIs. The images of the built-in scenes and the WAV files of `audio` have the same bytes as in v0.5.0. The default build gains no dependency. No built-in scene uses the new blocks. No person has judged the new sounds or a mix by ear.
 
 ### Added: skeletons and garments that follow a body
 
 - `skinning::Skeleton` poses a tree of bones, and `Skeleton::deform` moves vertices and normals with them by linear blend skinning. `SkinWeights::normalize` checks the weights and limits the bones per vertex. The bits are the same on every platform and at any thread count. (#168)
 - `SkinWeights::transfer` gives a garment the weights of the body beneath it. It copies them where the body is close and faces the same way, and fills in the rest smoothly. `TransferredWeights::matched` tells which vertices were copied. `bvh::TriangleBvh::closest_point` finds the nearest point of a mesh. Both meshes have to overlap in the same bind pose, and the vertices of seams have to be merged. (#169)
 - `cloth::SkinnedClothWorld` moves a body and its garments as layered cloth from one pose to the next. `SkinFollow` fixes a vertex to the skeleton, pulls it there or leaves it free, and `LayeredClothWorld::pull` offers the same pull without a skeleton. A `PinTarget` may now also name a pulled vertex. (#170)
-- `examples/dressed_mannequin.rs` dresses a procedural mannequin and compares copied weights, transferred weights and cloth with raised arms and with the legs apart.
+- `examples/dressed_mannequin.rs` dresses a procedural mannequin and compares copied weights, transferred weights and cloth with raised arms and with the legs apart. (#172)
+
+### Added: loudness of sounds
+
+- `audio::measure_loudness` measures stereo samples at 48 kHz after Recommendation ITU-R BS.1770-4: the gated integrated loudness, the greatest loudness over 3 s and 400 ms and the true peak between the samples. For effects shorter than 400 ms it also gives the greatest loudness over 100 ms (`BRIEF_WINDOW_MS`), which is not part of the recommendation. The bits are the same on every platform. (#167)
+- `audio::save_wav_unscaled` writes samples without normalization, so that several sounds keep their levels relative to each other, and counts the samples that it clips. `audio::save_wav_at_loudness` applies one gain that reaches a `LoudnessTarget` in LUFS without exceeding a true peak in dBTP. Both return a `WavReport` with the levels of the file. The bytes of `save_wav` and of the built-in sounds do not change. (#167)
+
+### Added: sound effects of single events
+
+- `audio::synthesize_sfx` makes short mono sounds at 48 kHz from an `Sfx` and its strength, size and seed: blows on stone, wood, metal and glass (`ImpactMaterial`), steps on concrete, limestone, basalt and snow, dry or wet (`FootstepGround`, also from a `surface::SurfaceKind`), a drop and a splash of water, and cloth that rustles for a chosen time at a chosen speed. Harder events are louder and larger ones are lower. The event is at the first sample, and the samples have the same bits on every platform. The effects are models that were fitted to no recording, and no person has judged them by ear for this change. No built-in scene uses them. `examples/sfx_audition.rs` writes all of them into one WAV to listen to. (#171)
+
+### Added: catalog of sounds
+
+- `symplect3d sfx list`, `sfx inspect <id>` and `sfx render <id>` offer the 11 sound effects and the four ambiences of `audio` with their uses, tags, settings and measured values: length, onset, peak, end of the decay, loudness, true peak and spectrum. `sfx render` writes a WAV. The values are measured from the samples of that file each time and are not stored. With `--json` each command prints one document with a `schema_version`, described by `docs/sound-catalog.schema.json`. Wrong arguments exit with status 2. The `audio` command does not change. (#173)
+- Library: `audio::SoundEntry` for the catalog, `audio::Sound` with `with_setting`, `measure` and `save_wav`, and `audio::measure_catalog`, `audio::SoundReport` and `audio::sound_catalog_json` for the JSON. The bytes are the same on every platform and at any number of threads. (#173)
+
+### Added: sounds at the times of events
+
+- `audio::SoundTimeline` places sound effects at the times and positions of events, over ambiences for the whole length, and mixes them in stereo for a `Listener`, for example a moving camera. Each sound starts at the frame closest to its event. Distance and direction set the gains of both channels. A 5 ms ramp ends sounds that the start or the end of the mix cuts, and beyond `max_voices` the quietest sounds are left out whole. The result tells the frame, the gains and the status of each event. The order of the events does not matter, and the bits are the same on every platform and at any number of threads. Write the mix with `audio::save_wav_at_loudness`. No person has judged a mix by ear for this change, and no built-in scene uses one. (#174)
+- `rigid::impacts` sums up the contacts of each collision in a `RigidWorld`, and `Impact::sound` makes a sound event from it. `gait::Gait::strikes` lists the times and the feet of the steps in an interval. (#174)
+- `examples/falling_stones.rs` shows the whole path: six stones fall onto a paved ramp, roll and hit each other, and their 83 collisions place the sounds over a quiet surf. It writes Beauty, Clay, `mix.wav` and `events.json`, a list with the time, the audio and video frame, the sound, the place and the gains of each event. Its tests check fixed hashes of the motion, the samples and the list on every platform of the checks. A new output takes the place of an old one only when it is complete, with the permissions of the old one. Hard links to the old files keep their contents, and symbolic links and files without write access are refused. (#175)
+- `scripts/sound_sheet.py` draws the waveforms and the spectrogram of a mix with the times of its events, and the loudest events from close by. It fails if the list does not fit the WAV file or if the output is one of its inputs. The sheet shows whether the times agree, not how the sound is heard. (#175)
+- The guide explains in three languages how to choose and place sounds. (#175)
+- The bytes of the `audio` and `sfx` commands do not change. (#173, #174)
+
+### Added: guides and prompts
+
+- Workflows for two ASMR films made with v0.5.0 (`prompts/v050-snow-crab-asmr-tips*.md`) and tips for combining image generation with a coding agent (`prompts/ai-image-prompt-workflow*.md`), in three languages. (#161)
+
+### Verification, provenance and release process
+
+- The provenance list gains the method of the skin weight transfer (`RSW`, inspiration), the sound catalog schema and the pictures of the new examples. (#169, #172, #173, #175)
+- `scripts/test_sound_sheet.py` is part of the Python tests of the Checks workflow. (#175)
 
 ## [0.5.0] - 2026-12-31
 
