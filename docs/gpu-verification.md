@@ -91,20 +91,6 @@ WGPU_BACKEND=vulkan LP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
 
 Never report software-fallback runs as hardware NVIDIA or speed evidence.
 
-### What CI checks with lavapipe
-
-The job `GPU on lavapipe / Linux` of [Checks](../.github/workflows/checks.yml) runs on every pull request and on `main`, with stable Rust, Mesa's lavapipe and no GPU. It runs:
-
-- `tests/gpu.rs`, `tests/gpu_render.rs`, the unit tests of the library and the binary and the GPU tests of the command line, one at a time (`--test-threads=1`). `SYMPLECT3D_REQUIRE_GPU=1` is set, so a missing adapter fails them instead of skipping them.
-- `gpu_particles` with 20,000 particles and 20 steps. It compares every bit of the state on the CPU and on the GPU, with native and with integer arithmetic.
-- `parity` of both built-in scenes at 640×360 with 1 sample.
-
-The log shows the name and version of the driver. The particle and render comparisons of the tests and `gpu_particles` print a `compared` line, and `parity` prints its table. The other tests show their name and result.
-
-**What a green run shows:** the shaders and the comparisons have no regression on lavapipe. The noise, arithmetic and particle kernels must return the bits of the CPU, so a change of one bit fails. The renderer only has to stay within the thresholds of `parity`, so a smaller change of its shaders passes.
-
-**What it does not show:** anything about real GPUs and their drivers, including other vendors. lavapipe runs on the CPU and does not fuse or reorder operations on its own, so it does not exercise the protection of `gpu::NATIVE` against such drivers. Cloth, soft bodies and rigid bodies have no GPU code, so nothing compares their physics between the CPU and a GPU. It also says nothing about speed.
-
 ## 4. Recording Evidence
 
 Follow [AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md):
@@ -112,3 +98,28 @@ Follow [AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md):
 - Separate measured results, estimates, and unverified platforms.
 - Record the exact commit SHA, Rust version, OS/driver version, adapter name, backend (`metal` / `vulkan` / `dx12`), commands, `parity` metrics, and bit-exact state hashes.
 - Keep generated evidence under ignored `out/` and omit local home-directory paths before sharing.
+
+## What CI checks with lavapipe
+
+The job `GPU on lavapipe / Linux` of [Checks](../.github/workflows/checks.yml) runs on every pull request and on `main`, with stable Rust, Mesa's lavapipe and no GPU. It runs:
+
+- `tests/gpu.rs` and `tests/gpu_render.rs`, one test at a time (`--test-threads=1`). `SYMPLECT3D_REQUIRE_GPU=1` is set, so a missing adapter fails them instead of skipping them. `SYMPLECT3D_REQUIRE_NATIVE_F32=1` is set too, so an adapter on which `Gpu::open` turns native f32 off fails them instead of leaving integer arithmetic only.
+- The unit tests of the library and the binary and the tests of the command line (`tests/cli.rs` and `tests/cli_json.rs`), all with the `wgpu` feature.
+- The GPU tests again without an adapter. Every test of `tests/gpu.rs` and `tests/gpu_render.rs` has to fail with `no GPU adapter found`, as do the two unit tests and the command line test that need an adapter.
+- `gpu_particles` with 20,000 particles and 20 steps. It compares every bit of the state on the CPU and on the GPU, with native and with integer arithmetic.
+- `parity` of both built-in scenes at 640×360 with 1 sample.
+
+The log shows the name and version of the driver. The particle and render comparisons of the tests and `gpu_particles` print a `compared` line, and `parity` prints its table. The other tests show their name and result.
+
+A test run also succeeds when a test is ignored, and `gpu_particles` when it makes one comparison of two. So [`scripts/check_gpu_ci.py`](../scripts/check_gpu_ci.py) reads the output and looks for what has to have run:
+
+- The tests of the GPU code that the script lists by name, each as passed, and from each test its number of comparisons. Only the long tests without a GPU that the script lists may be ignored.
+- Without an adapter, the listed tests as failed, each for that reason, no other failure, and the other command line tests of the GPU as passed.
+- Both particle comparisons, one with native and one with integer arithmetic as `Gpu::native` reports them, each of 120,000 words after 20 steps.
+- A passing `parity` result for both scenes, at 640×360 with 1 sample.
+
+Change the script together with the tests and commands. It does not list every unit test, so it does not notice the removal of one that it does not name.
+
+**What a green run shows:** the shaders and the comparisons have no regression on lavapipe. The noise, arithmetic and particle kernels must return the bits of the CPU, so a result that differs in one bit fails. The renderer only has to stay within the thresholds of `parity`, so a smaller change of its shaders passes.
+
+**What it does not show:** anything about real GPUs and their drivers, including other vendors. lavapipe runs on the CPU and does not fuse or reorder operations on its own, so it does not exercise the protection of `gpu::NATIVE` against such drivers. Cloth, soft bodies and rigid bodies have no GPU code, so nothing compares their physics between the CPU and a GPU. It also says nothing about speed.

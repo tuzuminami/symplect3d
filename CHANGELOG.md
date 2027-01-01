@@ -6,7 +6,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Added
 
-- CI runs the GPU tests, a bit comparison of the particle step and a small `parity` of both scenes on Mesa's lavapipe for every pull request. The GPU tests fail without an adapter, and the log names the driver and shows the particle, render and parity comparisons. This finds regressions of the shaders and of the comparisons, not differences of real GPUs.
+- CI runs the GPU tests, a bit comparison of the particle step and a small `parity` of both scenes on Mesa's lavapipe for every pull request. The GPU tests fail without an adapter, and the log names the driver and shows the particle, render and parity comparisons. This finds regressions of the shaders and of the comparisons, not differences of real GPUs. The job also checks what ran: it fails when one of the GPU tests that `scripts/check_gpu_ci.py` names does not run and pass, when a test that is not on its list of long tests is ignored, when a particle or `parity` comparison is missing or runs with other conditions, or when native f32 is not used.
 - `docs/cpu-to-gpu-tips.md`, in English, Japanese and Simplified Chinese, helps to decide whether to move a CPU scene to a GPU renderer of its own, to port it with an AI agent and to check the result. It reports measured times and picture differences of one film, failures and fixes, and the results of two local language models. The renderer of that film is not part of symplect3d, and `render --gpu` does not change.
 
 ## [0.6.0] - 2027-01-01
