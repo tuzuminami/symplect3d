@@ -91,6 +91,20 @@ WGPU_BACKEND=vulkan LP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
 
 Never report software-fallback runs as hardware NVIDIA or speed evidence.
 
+### What CI checks with lavapipe
+
+The job `GPU on lavapipe / Linux` of [Checks](../.github/workflows/checks.yml) runs on every pull request and on `main`, with stable Rust, Mesa's lavapipe and no GPU. It runs:
+
+- `tests/gpu.rs`, `tests/gpu_render.rs` and the GPU tests of the library and the command line, one at a time (`--test-threads=1`). `SYMPLECT3D_REQUIRE_GPU=1` is set, so a missing adapter fails them instead of skipping them.
+- `gpu_particles` with 20,000 particles and 20 steps. It compares every bit of the state on the CPU and on the GPU, with native and with integer arithmetic.
+- `parity` of both built-in scenes at 640×360 with 1 sample.
+
+The log shows the name and version of the driver, and a `compared` line or a `parity` table for the comparisons between the CPU and the GPU.
+
+**What a green run shows:** the shaders and the comparisons have no regression on lavapipe. The noise, arithmetic and particle kernels must return the bits of the CPU, so a change of one bit fails. The renderer only has to stay within the thresholds of `parity`, so a smaller change of its shaders passes.
+
+**What it does not show:** anything about real GPUs and their drivers, including other vendors. lavapipe runs on the CPU and does not fuse or reorder operations on its own, so it does not exercise the protection of `gpu::NATIVE` against such drivers. Cloth, soft bodies and rigid bodies have no GPU code, so nothing compares their physics between the CPU and a GPU. It also says nothing about speed.
+
 ## 4. Recording Evidence
 
 Follow [AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md):

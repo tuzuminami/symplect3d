@@ -40,11 +40,11 @@ GitHub Actions runs `.github/workflows/checks.yml` on every pull request and on 
 | Tests with default features | Linux with Rust 1.85.0 and stable and Windows with stable; macOS with stable on `main` only | |
 | Formatting, Clippy and rustdoc, with and without `wgpu` | Linux with Rust 1.85.0 and stable | |
 | Python script tests | Linux with Python 3.10 | |
-| GPU kernels and GPU renders | Compiled on Linux, never run | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --features wgpu` if you change GPU code or the CPU code it repeats |
+| GPU kernels and GPU renders | Linux with stable, on Mesa's lavapipe without a GPU | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --features wgpu` on a real GPU if you change GPU code or the CPU code it repeats |
 | Smoke renders | No | If a change can affect an image |
 | Performance | No | If a change is meant to affect speed |
 
-A green run says nothing about real GPUs, image quality or speed. Report those results in the pull request.
+A green run says nothing about real GPUs, image quality or speed. See [what CI checks with lavapipe](docs/gpu-verification.md#what-ci-checks-with-lavapipe). Report those results in the pull request.
 
 ## Smoke renders
 
