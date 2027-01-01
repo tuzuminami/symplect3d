@@ -106,12 +106,13 @@ One command compares your GPU with the CPU of the same computer and writes a JSO
 ```bash
 git clone https://github.com/tuzuminami/symplect3d.git
 cd symplect3d
+git checkout v0.6.1
 cargo run --release --locked --features wgpu -- parity report
 ```
 
 You need Git, Rust 1.85 or newer and a current graphics driver. CUDA is not needed. The file is `out/parity-report.json`, or the path after `--json`. It is also written if the results do not agree, and the command then exits with `1`. Build from a Git checkout without changes: a report without a known commit, such as one from a downloaded archive, cannot be compared with another. The command says so after the results.
 
-v0.6.0 and earlier releases do not have this command, so the steps above use the current `main`. Once a release has it, run `git checkout <tag>` with the tag of the newest release before the last line. Reports from the same tag have the same version and commit, and that makes them the easiest to compare.
+v0.6.1 is the first release with this command. If there is a newer release, use its tag in `git checkout`. Reports from the same tag have the same version and commit, and that makes them the easiest to compare.
 
 ### What the report says
 
@@ -164,15 +165,16 @@ This works in every build and needs no GPU. It compares the particle states of t
 | --- | --- |
 | Two GPUs or two drivers, both from the same release tag or commit | Yes |
 | `out/vulkan.json` and `out/dx12.json` from the steps above | Yes |
-| The recorded [report of the M3 Pro](parity-reports/apple-m3-pro-metal.json) and yours from a later commit of version 0.6.0 | Yes, while the CPU gives the same states |
-| Two versions, such as the recorded report of 0.6.0 and yours from 0.6.1 or later | No |
+| The [report of the M3 Pro attached to the release v0.6.1](https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json) and yours from the tag `v0.6.1` | Yes |
+| Two versions, such as the [report of the M3 Pro in this repository](parity-reports/apple-m3-pro-metal.json), which is from version 0.6.0, and yours from v0.6.1 | No |
 | Two commits with different states on the CPU | No |
 | One of them from a build with uncommitted changes or from a downloaded archive | No |
 
-For example, this compares your GPU with the recorded one. That report is from version 0.6.0, so a build of another version ends with `not comparable` here:
+For example, this compares your report from the tag `v0.6.1` with that of the M3 Pro:
 
 ```bash
-cargo run --release --locked -- parity compare docs/parity-reports/apple-m3-pro-metal.json out/parity-report.json
+curl -L --create-dirs -o out/parity-report-v0.6.1-apple-m3-pro-metal.json https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json
+cargo run --release --locked -- parity compare out/parity-report-v0.6.1-apple-m3-pro-metal.json out/parity-report.json
 ```
 
 The result is only the same if every GPU also agrees with its CPU. Two GPUs that differ from the CPU in the same way count as different. An adapter that is not known to round like the CPU has no states of `gpu::NATIVE`. If only one report has them, they are compared with the CPU of the other report. The last line names what was compared. The pictures of two reports are never compared with each other. The command checks that both files hold all 20 steps, and that each agrees with itself: its results fit its hashes, and the numbers of its pictures are in range. PSNR, largest difference and share of outliers also have to fit together. This does not prove that such pictures exist. It cannot tell who made a file or whether someone edited it.

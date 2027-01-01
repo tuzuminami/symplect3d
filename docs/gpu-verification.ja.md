@@ -106,12 +106,13 @@ WGPU_BACKEND=vulkan LP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
 ```bash
 git clone https://github.com/tuzuminami/symplect3d.git
 cd symplect3d
+git checkout v0.6.1
 cargo run --release --locked --features wgpu -- parity report
 ```
 
 必要なものは、Git、Rust 1.85 以降、最新のグラフィックスドライバです。CUDA は不要です。出力先は `out/parity-report.json` で、`--json` で変更できます。結果が一致しない場合もファイルを書き出し、終了コード `1` で終わります。ビルドには、変更を加えていない Git のチェックアウトを使ってください。ダウンロードしたアーカイブからのビルドなど、commit が分からないレポートは、ほかのレポートと比較できません。その場合は、結果のあとにその旨を表示します。
 
-v0.6.0 以前のリリースにはこのコマンドがないため、上の手順では現在の `main` を使います。このコマンドを含むリリースが出たあとは、最後の行の前に `git checkout <タグ>` で最新のリリースのタグを指定してください。同じタグから作ったレポートは版と commit がそろうため、最も確実に比較できます。
+このコマンドを含む最初のリリースは v0.6.1 です。より新しいリリースがある場合は、`git checkout` にそのタグを指定してください。同じタグから作ったレポートは版と commit がそろうため、最も確実に比較できます。
 
 ### レポートの内容
 
@@ -164,15 +165,16 @@ cargo run --release --locked -- parity compare a.json b.json
 | --- | --- |
 | 同じリリースのタグまたは同じ commit で作った、2 つの GPU またはドライバのレポート | できる |
 | 上の手順で作った `out/vulkan.json` と `out/dx12.json` | できる |
-| 記録済みの [M3 Pro のレポート](parity-reports/apple-m3-pro-metal.json)と、版 0.6.0 のまま進んだ commit で作ったレポート | CPU の状態が同じ間はできる |
-| 記録済みの 0.6.0 のレポートと、0.6.1 以降で作ったレポートなど、版が違うもの | できない |
+| [リリース v0.6.1 に添付した M3 Pro のレポート](https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json)と、タグ `v0.6.1` で作ったレポート | できる |
+| 版が違うもの。たとえば、[このリポジトリにある M3 Pro のレポート](parity-reports/apple-m3-pro-metal.json)（版 0.6.0）と v0.6.1 で作ったレポート | できない |
 | commit が違い、CPU の状態も違うもの | できない |
 | 片方が、未 commit の変更があるビルドや、ダウンロードしたアーカイブからのビルドのもの | できない |
 
-たとえば、次のコマンドでお使いの GPU を記録済みの GPU と比べられます。記録済みのレポートは版 0.6.0 のものです。ほかの版のビルドで作ったレポートとは比べられず、`not comparable` と表示して終わります。
+たとえば、次のコマンドで、タグ `v0.6.1` で作ったレポートを M3 Pro のレポートと比べられます。
 
 ```bash
-cargo run --release --locked -- parity compare docs/parity-reports/apple-m3-pro-metal.json out/parity-report.json
+curl -L --create-dirs -o out/parity-report-v0.6.1-apple-m3-pro-metal.json https://github.com/tuzuminami/symplect3d/releases/download/v0.6.1/parity-report-v0.6.1-apple-m3-pro-metal.json
+cargo run --release --locked -- parity compare out/parity-report-v0.6.1-apple-m3-pro-metal.json out/parity-report.json
 ```
 
 「同じ」と判定するのは、どちらの GPU もそれぞれの CPU と一致する場合だけです。2 つの GPU が CPU と同じように食い違っている場合は、「違う」と判定します。丸め方が CPU と同じだと確認できないアダプタには、`gpu::NATIVE` の状態がありません。片方のレポートだけにある場合は、もう片方の CPU の状態と比べます。最後の行に、比べた範囲を示します。2 つのレポートの画像どうしは比べません。このコマンドは、両方のファイルに全 20 ステップがあることと、各ファイルの内容に矛盾がないことを確かめます。具体的には、判定がハッシュと合うことと、画像の数値が範囲内にあることです。PSNR、最大差、外れ値の割合については、互いに矛盾しないことも確かめます。ただし、その数値になる画像が実際にあることまでは証明しません。だれが作ったか、あとから書き換えられていないかは分かりません。
