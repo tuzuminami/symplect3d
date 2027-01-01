@@ -11,7 +11,8 @@
 - [5. 查找外部素材](#5-查找外部素材)
 - [6. 安全使用外部素材](#6-安全使用外部素材)
 - [7. 物理计算前检查几何](#7-物理计算前检查几何)
-- [8. 已检查的范围](#8-已检查的范围)
+- [8. 为已完成的影片后期添加音效](#8-为已完成的影片后期添加音效)
+- [9. 已检查的范围](#9-已检查的范围)
 
 ## 1. 先做形体
 
@@ -241,7 +242,84 @@ fn check_solid(
 
 布料等开放曲面并不封闭，应跳过最后两项检查。这些检查无法发现自相交，请从多个方向查看 Clay。布料求解器另有自身的限制，详见[指南](guide.zh-CN.md#5-架构与核心不变量ai-智能体契约)。
 
-## 8. 已检查的范围
+## 8. 为已完成的影片后期添加音效
+
+无声完成的影片也可以在不重新渲染的情况下添加声音。需要的是影片本身，以及生成它时的运动记录。如果要在模拟运行时放置声音，请参阅指南中的[水流、运动与声音的耦合](guide.zh-CN.md#水流运动与声音的耦合)。
+
+音效功能（`audio::synthesize_sfx`、`audio::SoundTimeline` 和 `sfx` 命令）可在 v0.6.0 及更高版本中使用。所有声音均由模型合成，没有使用录音。
+
+1. **将事件提取为 CSV。** 从模拟或渲染的记录中逐行写出时刻、速度、位置和大小。接触取接触发生的时刻；持续的运动取速度的峰值及其前后的波谷。如果没有记录，请先重新生成记录，不要凭目测对齐。相机的运动不算事件：只有画面中相互接触的物体才发出声音。
+2. **为每个事件确定种类、强度、大小和种子。** 种类取决于什么与什么接触，强度取自与全片最剧烈事件的比值，大小取自物体的尺寸。每个事件使用不同的种子。请先用 `sfx inspect <id>` 确认用途和设置范围。
+3. **将声音的峰值对准运动的峰值。** 撞击声的第一个采样就是事件本身。布料摩擦声等持续的声音在中途最强，如果把开头放在运动的峰值上，听起来就会滞后。
+4. **分层混音。** 将主角、配角和背景分别写成 WAV，确定每一层的音量后再叠加。这样可以立即看出问题来自哪一层。
+5. **测量响度和真峰值。** 各层平衡后，只对整体施加一个增益。`save_wav_at_loudness` 会调整到目标响度；如果真峰值会超过上限，则相应降低音量。它不做压缩。
+6. **合并时复制视频流。** 不要重新编码视频。
+7. **检查合并后的文件。** 确认视频哈希与原片一致、声音没有滞后，并且编码后的峰值仍在上限以内。
+8. **由人试听后决定。** 测量只能说明时刻、音量和有无缺陷，无法说明声音是否悦耳、是否符合材质。
+
+下面的函数在布料运动的每个峰值处放置一个摩擦声，并写出 -21 LUFS 的 WAV。
+
+```rust
+use std::io;
+use symplect3d::audio::{
+    save_wav_at_loudness, Listener, LoudnessMeasure, LoudnessTarget, Sfx, SfxParams, Sound,
+    SoundEvent, SoundTimeline,
+};
+
+/// 布料的一次运动：峰值时刻（秒）、前后波谷的间隔（秒）、峰值速度（m/s）。
+struct Stroke {
+    peak: f64,
+    valley_to_valley: f32,
+    speed: f32,
+}
+
+/// `fastest` 是全片最快的峰值速度。
+fn dub(strokes: &[Stroke], fastest: f32, seconds: f32, out: &str) -> io::Result<()> {
+    let mut timeline = SoundTimeline::new(seconds);
+    for (i, s) in strokes.iter().enumerate() {
+        let ratio = s.speed / fastest;
+        let length = (s.valley_to_valley * (2.0 - 0.6 * ratio)).clamp(0.14, 0.9);
+        let sfx = Sfx::ClothRustle {
+            seconds: length,
+            speed: (2.6 * s.speed).clamp(0.3, 2.0),
+        };
+        let params = SfxParams {
+            strength: 0.35 + 0.65 * ratio,
+            size: 1.0,
+            seed: i as u32,
+        };
+        // 布料摩擦声在其长度的 35%～50% 处滑动最快。将 42% 处对准运动的峰值。
+        let start = s.peak - 0.42 * f64::from(length);
+        let gain = 20.0 * ratio.powf(1.6).log10();
+        timeline
+            .events
+            .push(SoundEvent::new(start, Sound::Effect(sfx, params)).with_gain(gain));
+    }
+    let mix = timeline.mix(|_| Listener::default())?;
+    let target = LoudnessTarget {
+        measure: LoudnessMeasure::Integrated,
+        lufs: -21.0,
+        max_true_peak_dbtp: -3.0,
+    };
+    save_wav_at_loudness(&mix.samples, target, out)?;
+    Ok(())
+}
+```
+
+合并和检查可以用 FFmpeg 完成。如果两个 `streamhash` 相同，视频就没有改变任何一位。
+
+```bash
+ffmpeg -i film.mp4 -i mix.wav -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 320k -movflags +faststart dubbed.mp4
+ffmpeg -v error -i film.mp4 -map 0:v -c copy -f streamhash -
+ffmpeg -v error -i dubbed.mp4 -map 0:v -c copy -f streamhash -
+ffmpeg -hide_banner -nostats -i dubbed.mp4 -map 0:a -af ebur128=peak=true -f null -
+```
+
+**同步要用同类的量来比较。** 将布料速度和声音包络等随时间变化的曲线放在一起，测量峰值位置的偏差，以及整个区间互相关的滞后。如果比较的是不同的量，例如声音的起始和速度的峰值，就可能把同步的声音判为滞后，或者相反。如果同时按 [`examples/falling_stones.rs`](../examples/falling_stones.rs) 的格式将事件写成 JSON，就可以用 `scripts/sound_sheet.py` 把时刻叠加在波形上绘制出来。
+
+添加水声和布料摩擦声的实例、设定值、失败与修正方法，以及空间音频版的导出，见[着装柔体技巧](../prompts/dressed-softbody-tips.zh-CN.md)的技巧 5。
+
+## 9. 已检查的范围
 
 2026-12-30 针对 symplect3d 0.4.0 的检查情况：
 
@@ -253,3 +331,11 @@ fn check_solid(
 | 上述智能体的图像生成功能 | 依据厂商页面，**未实际试用** |
 | 在 symplect3d 画面中使用图像生成纹理（包括接缝和去光影） | **实验性，未尝试** |
 | 所列网站的许可声明 | 依据网站页面或其搜索摘要；编写本页时未下载任何素材 |
+
+第 8 节于 2027-01-01 针对 `main` 的提交 `b0fdd8b` 进行了检查：
+
+| 项目 | 状态 |
+| --- | --- |
+| `dub` 函数 | 在独立 crate 中编译并运行；写出的 WAV 为 -21.0 LUFS |
+| FFmpeg 命令 | 用 34 秒的影片运行；视频哈希不变，声音没有延迟 |
+| 成品声音的听感 | **尚未经人耳评判**，仅做了测量 |

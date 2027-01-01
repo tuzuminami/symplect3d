@@ -11,7 +11,8 @@ symplect3d で画を作るときの実践的な助言です。手作業でもコ
 - [5. 外部素材を探す](#5-外部素材を探す)
 - [6. 外部素材を安全に使う](#6-外部素材を安全に使う)
 - [7. 物理計算の前に形状を確認する](#7-物理計算の前に形状を確認する)
-- [8. 確認した範囲](#8-確認した範囲)
+- [8. 完成した映像に効果音を後付けする](#8-完成した映像に効果音を後付けする)
+- [9. 確認した範囲](#9-確認した範囲)
 
 ## 1. まず形
 
@@ -241,7 +242,84 @@ fn check_solid(
 
 布のような開いた面は閉じていないため、最後の 2 つの検査は省きます。これらの検査では自己交差は見つからないので、Clay を複数の方向から確認してください。布のソルバーには固有の制約があり、[ガイド](guide.ja.md#5-アーキテクチャと中核不変条件ai-エージェント契約)で説明しています。
 
-## 8. 確認した範囲
+## 8. 完成した映像に効果音を後付けする
+
+無音で完成した動画にも、描き直さずに音を付けられます。必要なのは、映像と、その映像を作ったときの動きの記録です。シミュレーションの実行中に音を置く場合は、ガイドの[水・運動・音の連動](guide.ja.md#水運動音の連動)を参照してください。
+
+効果音の機能（`audio::synthesize_sfx`、`audio::SoundTimeline`、`sfx` コマンド）は、v0.6.0 以降で使えます。音はすべてモデルによる合成で、録音は使っていません。
+
+1. **出来事を CSV から取り出します。** シミュレーションや描画の記録から、時刻、速さ、位置、大きさを 1 行ずつ書き出します。接触なら接触した時刻、続く動きなら速さの山と、その前後の谷です。記録がなければ、目分量で合わせる前に記録を作り直します。カメラの動きは出来事に含めません。画面の中で触れ合う物だけが音を出します。
+2. **出来事ごとに、種類、強さ、大きさ、シードを決めます。** 種類は、何と何が触れるかで選びます。強さは、その映像で最も激しい出来事との比から決めます。大きさは物の寸法から決め、シードは出来事ごとに変えます。`sfx inspect <id>` で、用途と設定の範囲を先に確かめます。
+3. **音の山を、動きの山に合わせます。** 衝突音は先頭のサンプルが出来事です。衣擦れのように続く音は途中で最も強くなるため、先頭を動きの山に置くと遅れて聞こえます。
+4. **層に分けて混ぜます。** 主役、脇役、背景を別々の WAV にし、層ごとに音量を決めてから重ねます。問題のある音がどの層のものか、すぐに分かります。
+5. **ラウドネスとトゥルーピークを測ります。** 層の釣り合いが決まったら、全体には 1 つのゲインだけをかけます。`save_wav_at_loudness` は目標のラウドネスに合わせ、トゥルーピークが上限を超えるときは、その分だけ小さく書き出します。圧縮はしません。
+6. **映像を複写して結合します。** 映像は符号化し直しません。
+7. **結合後のファイルを検査します。** 映像のハッシュが元と同じか、音が遅れていないか、符号化後のピークが上限以内かを確かめます。
+8. **人が聴いて決めます。** 測定で分かるのは、時刻、音量、欠陥の有無だけです。心地よいか、素材らしく聞こえるかは分かりません。
+
+次の関数は、布の動きの山ごとに衣擦れを 1 つ置き、-21 LUFS の WAV を書き出します。
+
+```rust
+use std::io;
+use symplect3d::audio::{
+    save_wav_at_loudness, Listener, LoudnessMeasure, LoudnessTarget, Sfx, SfxParams, Sound,
+    SoundEvent, SoundTimeline,
+};
+
+/// 布の動きの山。山の時刻（秒）、前後の谷の間隔（秒）、山の速さ（m/s）。
+struct Stroke {
+    peak: f64,
+    valley_to_valley: f32,
+    speed: f32,
+}
+
+/// `fastest` は、映像全体で最も速い山の速さ。
+fn dub(strokes: &[Stroke], fastest: f32, seconds: f32, out: &str) -> io::Result<()> {
+    let mut timeline = SoundTimeline::new(seconds);
+    for (i, s) in strokes.iter().enumerate() {
+        let ratio = s.speed / fastest;
+        let length = (s.valley_to_valley * (2.0 - 0.6 * ratio)).clamp(0.14, 0.9);
+        let sfx = Sfx::ClothRustle {
+            seconds: length,
+            speed: (2.6 * s.speed).clamp(0.3, 2.0),
+        };
+        let params = SfxParams {
+            strength: 0.35 + 0.65 * ratio,
+            size: 1.0,
+            seed: i as u32,
+        };
+        // 衣擦れは長さの 35～50 % で最も速い。42 % の位置を動きの山に合わせる。
+        let start = s.peak - 0.42 * f64::from(length);
+        let gain = 20.0 * ratio.powf(1.6).log10();
+        timeline
+            .events
+            .push(SoundEvent::new(start, Sound::Effect(sfx, params)).with_gain(gain));
+    }
+    let mix = timeline.mix(|_| Listener::default())?;
+    let target = LoudnessTarget {
+        measure: LoudnessMeasure::Integrated,
+        lufs: -21.0,
+        max_true_peak_dbtp: -3.0,
+    };
+    save_wav_at_loudness(&mix.samples, target, out)?;
+    Ok(())
+}
+```
+
+結合と検査は FFmpeg でできます。2 つの `streamhash` が同じなら、映像は 1 ビットも変わっていません。
+
+```bash
+ffmpeg -i film.mp4 -i mix.wav -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 320k -movflags +faststart dubbed.mp4
+ffmpeg -v error -i film.mp4 -map 0:v -c copy -f streamhash -
+ffmpeg -v error -i dubbed.mp4 -map 0:v -c copy -f streamhash -
+ffmpeg -hide_banner -nostats -i dubbed.mp4 -map 0:a -af ebur128=peak=true -f null -
+```
+
+**同期は、同じ種類の量どうしで比べます。** 布の速さと音の包絡線のように時間変化を並べ、山の位置のずれと、区間全体の相互相関の遅れを測ります。音の立ち上がりと速さの山のように別の量を比べると、ずれていないものを遅れと判定したり、その逆が起きたりします。出来事の一覧を [`examples/falling_stones.rs`](../examples/falling_stones.rs) と同じ形式の JSON でも書き出せば、`scripts/sound_sheet.py` で波形に時刻を重ねて描けます。
+
+水音と衣擦れを付けた実例、設定値、失敗と直し方、空間オーディオ版の書き出しは、[着衣ソフトボディ Tips](../prompts/dressed-softbody-tips.ja.md) の Tip 5 にまとめました。
+
+## 9. 確認した範囲
 
 2026-12-30 に、symplect3d 0.4.0 を対象に確認しました。
 
@@ -253,3 +331,11 @@ fn check_solid(
 | 上記エージェントの画像生成 | 提供元のページで確認。**実際には未試行** |
 | symplect3d の画での画像生成テクスチャ（継ぎ目と陰影除去を含む） | **試験的。未試行** |
 | 掲載サイトのライセンス表記 | 各ページ、またはその検索結果の抜粋で確認。このページの作成では素材を 1 つもダウンロードしていません |
+
+第 8 節は、2027-01-01 に、`main` のコミット `b0fdd8b` を対象に確認しました。
+
+| 項目 | 状況 |
+| --- | --- |
+| `dub` 関数 | 別のクレートでコンパイルして実行。書き出した WAV は -21.0 LUFS |
+| FFmpeg のコマンド | 34 秒の映像で実行。映像のハッシュは変わらず、音の遅れもなし |
+| 完成した音の聞こえ方 | **人の耳では未確認**。測定のみ |
