@@ -18,7 +18,7 @@ fn main() -> io::Result<()> {
 
     let step = |ground, wetness| Sfx::Footstep { ground, wetness };
     let cloth = |seconds, speed| Sfx::ClothRustle { seconds, speed };
-    let mut sounds: Vec<(Sfx, &str)> = Sfx::PRESETS.map(|sfx| (sfx, "")).into();
+    let mut sounds: Vec<(Sfx, &str)> = Sfx::PRESETS.iter().map(|&sfx| (sfx, "")).collect();
     sounds.extend([
         (step(FootstepGround::Concrete, 1.0), " wet"),
         (step(FootstepGround::Limestone, 1.0), " wet"),

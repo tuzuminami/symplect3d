@@ -408,7 +408,10 @@ fn settings_outside_their_ranges_are_rejected() {
 
 #[test]
 fn every_preset_has_a_name_of_its_own() {
-    let mut names = Sfx::PRESETS.map(Sfx::name).to_vec();
+    let mut names = Sfx::PRESETS
+        .iter()
+        .map(|sfx| sfx.name())
+        .collect::<Vec<_>>();
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), Sfx::PRESETS.len());

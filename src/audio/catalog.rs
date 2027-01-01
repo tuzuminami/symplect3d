@@ -1,5 +1,6 @@
 //! A catalog of the effects of [synthesize_sfx] and of the ambiences, with words for choosing
-//! one and measurements of what each really sounds like.
+//! one and values measured from the samples of each. They do not tell what a sound is like to
+//! hear.
 //!
 //! The words are fixed, but no measurement is: every one comes from the samples of the WAV file
 //! that [Sound::save_wav] writes. Only the time of the event is known from the synthesis. It all
@@ -28,7 +29,8 @@ use crate::output::replace_file;
 use crate::scenes::BuiltinScene;
 
 /// The version of the fields in the JSON of the catalog. Later releases may add fields to a
-/// version, but do not remove, rename or redefine any.
+/// version, and new values to the fields for which `docs/sound-catalog.schema.json` lists the
+/// known ones, such as `category`. They do not remove, rename or redefine any.
 const SCHEMA_VERSION: u32 = 1;
 
 /// Greatest length in s of an ambience as a [Sound]. All of it is kept in memory for the
@@ -912,7 +914,14 @@ impl SoundReport {
     /// The entry of the catalog, the settings and the measurements as JSON. The file
     /// `docs/sound-catalog.schema.json` describes the fields.
     pub fn to_json(&self) -> String {
-        document("sound", ("sound", self.json()))
+        document("sound", [("sound", self.json())])
+    }
+
+    /// [SoundReport::to_json] with the `path` of the file that [Sound::save_wav] wrote.
+    pub fn to_json_with_path(&self, path: &Path) -> String {
+        let path = path.display().to_string();
+        let fields = [("path", path.as_str().into()), ("sound", self.json())];
+        document("sound", fields)
     }
 
     fn json(&self) -> Json {
@@ -953,18 +962,17 @@ pub fn measure_catalog() -> io::Result<Vec<SoundReport>> {
 /// `docs/sound-catalog.schema.json` describes the fields.
 pub fn sound_catalog_json(reports: &[SoundReport]) -> String {
     let sounds = reports.iter().map(SoundReport::json);
-    document("sound_catalog", ("sounds", Json::list(sounds)))
+    document("sound_catalog", [("sounds", Json::list(sounds))])
 }
 
-fn document(kind: &str, content: (&'static str, Json)) -> String {
-    let document = Json::object([
+fn document(kind: &str, content: impl IntoIterator<Item = (&'static str, Json)>) -> String {
+    let head = [
         ("schema_version", SCHEMA_VERSION.into()),
         ("type", kind.into()),
         ("sample_rate_hz", SAMPLE_RATE.into()),
         ("brief_window_ms", BRIEF_WINDOW_MS.into()),
-        content,
-    ]);
-    document.to_string()
+    ];
+    Json::object(head.into_iter().chain(content)).to_string()
 }
 
 fn texts(texts: &[&str]) -> Json {

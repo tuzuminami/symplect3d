@@ -1,12 +1,12 @@
 //! The JSON of the command line, read by a strict parser.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use symplect3d::audio::{measure_loudness, sound_catalog_json};
+use symplect3d::audio::{measure_loudness, sound_catalog_json, SoundEntry, SoundReport};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
@@ -737,6 +737,14 @@ fn problems(value: &Value, rule: &Value, schema: &Value, at: &str, found: &mut V
         (Number(x), "integer") => x.fract() == 0.0,
         _ => false,
     };
+    // A part of a rule does not describe every field.
+    let part = |rule: &Value| {
+        let mut found = Vec::new();
+        problems(value, rule, schema, at, &mut found);
+        found.retain(|problem| !problem.ends_with(UNKNOWN));
+        found
+    };
+    let mut of_parts = Vec::new();
     for (name, rule) in rules {
         match (name.as_str(), value) {
             ("$schema" | "$defs" | "title" | "description", _) => {}
@@ -780,15 +788,14 @@ fn problems(value: &Value, rule: &Value, schema: &Value, at: &str, found: &mut V
                 }
             }
             ("oneOf", _) => {
-                let fits = |rule: &&Value| {
-                    let mut found = Vec::new();
-                    problems(value, rule, schema, at, &mut found);
-                    found.iter().all(|problem| problem.ends_with(UNKNOWN))
-                };
+                let fits = |rule: &&Value| part(rule).is_empty();
                 if rule.items().iter().filter(fits).count() != 1 {
                     fail("not one of the kinds".into());
                 }
             }
+            ("allOf", _) => of_parts.extend(rule.items().iter().flat_map(part)),
+            ("if", _) if part(rule).is_empty() => of_parts.extend(part(&rules["then"])),
+            ("if" | "then", _) => {}
             ("properties" | "items", _) => {}
             (
                 "const" | "enum" | "minimum" | "exclusiveMinimum" | "maximum" | "minLength"
@@ -798,6 +805,7 @@ fn problems(value: &Value, rule: &Value, schema: &Value, at: &str, found: &mut V
             (other, _) => panic!("this test does not know the rule {other:?}"),
         }
     }
+    found.append(&mut of_parts);
     match (value, rules.get("properties"), rules.get("items")) {
         (Object(fields), Some(Object(known)), _) => {
             for (name, value) in fields {
@@ -845,29 +853,32 @@ fn a_catalog_without_sounds_matches_the_schema() {
     assert_eq!(sound_problems(&empty), [] as [String; 0]);
 }
 
+/// The object behind a path such as `sound/measured`.
+fn field<'a>(value: &'a mut Value, path: &str) -> &'a mut BTreeMap<String, Value> {
+    let steps = path.split('/').filter(|step| !step.is_empty());
+    let end = steps.fold(value, |value, step| match value {
+        Object(fields) => fields.get_mut(step).unwrap(),
+        List(items) => &mut items[step.parse::<usize>().unwrap()],
+        _ => panic!("no {step}"),
+    });
+    match end {
+        Object(fields) => fields,
+        _ => panic!("{path} is no object"),
+    }
+}
+
 #[test]
 fn the_schema_of_the_sounds_finds_wrong_documents() {
     let dir = Scratch::new();
     let good = sfx(&dir, &["inspect", "cloth_rustle"]);
-    /// The field behind a path such as `sound/measured/frames`.
-    fn field<'a>(value: &'a mut Value, path: &str) -> &'a mut BTreeMap<String, Value> {
-        let steps = path.split('/').filter(|step| !step.is_empty());
-        let end = steps.fold(value, |value, step| match value {
-            Object(fields) => fields.get_mut(step).unwrap(),
-            List(items) => &mut items[step.parse::<usize>().unwrap()],
-            _ => panic!("no {step}"),
-        });
-        match end {
-            Object(fields) => fields,
-            _ => panic!("{path} is no object"),
-        }
-    }
     let text = |s: &str| Some(Text(s.into()));
     for (path, name, value) in [
         ("", "schema_version", Some(Number(2.0))),
         ("", "sample_rate_hz", None),
         ("", "type", text("sound_catalog")),
-        ("sound", "category", text("noise")),
+        ("", "path", text("")),
+        ("sound", "category", text("")),
+        ("sound", "category", Some(Null)),
         ("sound", "summary", text("")),
         ("sound", "tags", Some(List(vec![]))),
         (
@@ -880,7 +891,12 @@ fn the_schema_of_the_sounds_finds_wrong_documents() {
         ("sound/settings", "seed", Some(Number(0.5))),
         ("sound/settings", "size", Some(Number(4.5))),
         ("sound/parameters/0", "max", None),
-        ("sound/parameters/0", "unit", text("m")),
+        ("sound/parameters/0", "default", text("0.7")),
+        ("sound/parameters/0", "name", Some(Null)),
+        ("sound/parameters/0", "unit", Some(Number(1.0))),
+        // Without `choices`.
+        ("sound/parameters/0", "kind", text("choice")),
+        ("sound/settings", "scene", Some(Number(1.0))),
         ("sound/measured", "frames", Some(Number(0.0))),
         ("sound/measured", "peak_s", text("0.1")),
         ("sound/measured", "true_peak_dbtp", None),
@@ -893,6 +909,76 @@ fn the_schema_of_the_sounds_finds_wrong_documents() {
             None => fields.remove(name),
         };
         assert!(!sound_problems(&bad).is_empty(), "{path}/{name}");
+    }
+}
+
+/// Later releases may add such values without a new version.
+#[test]
+fn new_values_match_the_schema_of_the_sounds() {
+    let dir = Scratch::new();
+    let good = sfx(&dir, &["inspect", "legacy", "--duration", "0.3"]);
+    let text = |s: &str| Text(s.into());
+    for (path, name, value) in [
+        ("sound", "category", text("machine")),
+        ("sound/parameters/0", "name", text("distance")),
+        ("sound/parameters/0", "unit", text("Hz")),
+        ("sound/settings", "scene", text("harbour")),
+    ] {
+        let mut new = good.clone();
+        assert!(field(&mut new, path).insert(name.into(), value).is_some());
+        assert_eq!(sound_problems(&new), [] as [String; 0], "{path}/{name}");
+    }
+    // A new kind has neither a range nor choices.
+    let mut new = good.clone();
+    let parameter = field(&mut new, "sound/parameters/0");
+    parameter.retain(|name, _| ["name", "description", "unit"].contains(&name.as_str()));
+    parameter.insert("kind".into(), text("switch"));
+    parameter.insert("default".into(), Bool(true));
+    assert_eq!(sound_problems(&new), [] as [String; 0]);
+}
+
+/// The schema accepts any text in these fields, so this finds a value that it does not list, and
+/// one that it lists without need.
+#[test]
+fn the_schema_lists_the_values_of_the_catalog() {
+    // The measurements do not matter here, so one sound lends them to all.
+    let measured = SoundEntry::from_id("impact_stone").unwrap().sound.measure();
+    let measured = measured.unwrap();
+    let reports = SoundEntry::all().iter();
+    let reports: Vec<_> = reports
+        .map(|entry| SoundReport::new(entry.sound, measured))
+        .collect();
+    let catalog = parse(&sound_catalog_json(&reports)).unwrap();
+    assert_eq!(sound_problems(&catalog), [] as [String; 0]);
+
+    let mut used = BTreeMap::<_, BTreeSet<String>>::new();
+    let mut add = |definition, name, value: &Value| {
+        if *value != Null {
+            let values = used.entry((definition, name)).or_default();
+            values.insert(value.text().into());
+        }
+    };
+    for sound in catalog["sounds"].items() {
+        add("sound", "category", &sound["category"]);
+        for parameter in sound["parameters"].items() {
+            for name in ["name", "unit", "kind"] {
+                add("parameter", name, &parameter[name]);
+            }
+            if parameter["name"].text() == "scene" {
+                for scene in parameter["choices"].items() {
+                    add("settings", "scene", scene);
+                }
+            }
+        }
+    }
+    assert_eq!(used.len(), 5);
+    let schema = sound_schema();
+    for ((definition, name), values) in used {
+        let rule = &schema["$defs"][definition]["properties"][name];
+        let known = rule["description"].text().strip_prefix("Known values: ");
+        let known = known.unwrap().split('.').next().unwrap();
+        let known: BTreeSet<_> = known.split(", ").map(String::from).collect();
+        assert_eq!(values, known, "{definition} {name}");
     }
 }
 
@@ -951,6 +1037,7 @@ fn the_listed_sounds_are_those_of_the_files() {
         let file = format!("sounds/{id}.wav");
         let rendered = sfx(&dir, &["render", id, "--out", &file]);
         assert_eq!(rendered["type"], Text("sound".into()));
+        assert_eq!(rendered["path"], Text(file.clone()));
         assert_eq!(&rendered["sound"], listed, "{id}");
         let wav = fs::read(dir.0.join(&file)).unwrap();
         if listed["category"].text() == "ambience" {
@@ -1016,7 +1103,9 @@ fn the_settings_of_a_sound_reach_its_json_and_its_file() {
         assert_eq!(found[&pair[0][2..]], Number(wanted));
     }
     // The defaults in `parameters` stay, and the file has the usual name.
+    assert_eq!(wet["path"], Text("out/footstep_basalt.wav".into()));
     let dry = sfx(&dir, &["inspect", "footstep_basalt"]);
+    assert!(!dry.names().contains(&"path"));
     assert_eq!(dry["sound"]["parameters"], wet["sound"]["parameters"]);
     assert_ne!(dry["sound"]["measured"], wet["sound"]["measured"]);
     let wav = fs::read(dir.0.join("out/footstep_basalt.wav")).unwrap();

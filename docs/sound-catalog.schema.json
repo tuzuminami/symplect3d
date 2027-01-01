@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Sounds of symplect3d",
-  "description": "The output of `symplect3d sfx list --json` (type sound_catalog) and of `symplect3d sfx inspect` and `render` with --json (type sound). Later releases may add fields to a schema version, so readers should ignore unknown ones.",
+  "description": "The output of `symplect3d sfx list --json` (type sound_catalog) and of `symplect3d sfx inspect` and `render` with --json (type sound). Later releases may add fields to a schema version, and new values to every field whose description lists the known ones. Readers should ignore unknown fields and accept unknown values there.",
   "type": "object",
   "required": [
     "schema_version",
@@ -25,6 +25,11 @@
     "brief_window_ms": {
       "description": "Length of the window of max_brief_lufs.",
       "const": 100
+    },
+    "path": {
+      "description": "The WAV file that `sfx render` wrote, as in --out or the default. Only in the output of `render`.",
+      "type": "string",
+      "minLength": 1
     },
     "sounds": {
       "type": "array",
@@ -81,13 +86,9 @@
           "minLength": 1
         },
         "category": {
-          "enum": [
-            "impact",
-            "footstep",
-            "water",
-            "cloth",
-            "ambience"
-          ]
+          "description": "Known values: impact, footstep, water, cloth, ambience.",
+          "type": "string",
+          "minLength": 1
         },
         "summary": {
           "type": "string",
@@ -166,42 +167,29 @@
       ],
       "properties": {
         "name": {
-          "enum": [
-            "strength",
-            "size",
-            "seed",
-            "wetness",
-            "seconds",
-            "speed",
-            "scene",
-            "duration"
-          ]
+          "description": "Known values: strength, size, seed, wetness, seconds, speed, scene, duration.",
+          "type": "string",
+          "minLength": 1
         },
         "description": {
           "type": "string",
           "minLength": 1
         },
         "unit": {
-          "description": "null for ratios, names and seeds.",
-          "enum": [
-            "s",
-            "m/s",
-            null
-          ]
+          "description": "Known values: s, m/s. null for ratios, names and seeds.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
         },
         "kind": {
-          "enum": [
-            "number",
-            "integer",
-            "choice"
-          ]
+          "description": "Known values: number, integer, choice.",
+          "type": "string",
+          "minLength": 1
         },
         "default": {
-          "description": "The value that the catalog measures.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "description": "The value that the catalog measures: a string for a choice, a number for the other known kinds."
         },
         "min": {
           "type": "number"
@@ -223,35 +211,47 @@
           "minItems": 1
         }
       },
-      "oneOf": [
+      "allOf": [
         {
-          "required": [
-            "min",
-            "max",
-            "min_included"
-          ],
-          "properties": {
-            "kind": {
-              "enum": [
-                "number",
-                "integer"
-              ]
-            },
-            "default": {
-              "type": "number"
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "number",
+                  "integer"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "min",
+              "max",
+              "min_included"
+            ],
+            "properties": {
+              "default": {
+                "type": "number"
+              }
             }
           }
         },
         {
-          "required": [
-            "choices"
-          ],
-          "properties": {
-            "kind": {
-              "const": "choice"
-            },
-            "default": {
-              "type": "string"
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "choice"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "choices"
+            ],
+            "properties": {
+              "default": {
+                "type": "string"
+              }
             }
           }
         }
@@ -292,10 +292,9 @@
           "maximum": 3
         },
         "scene": {
-          "enum": [
-            "sunset_pole_clouds",
-            "snow_shore_macro"
-          ]
+          "description": "Known values: sunset_pole_clouds, snow_shore_macro.",
+          "type": "string",
+          "minLength": 1
         },
         "duration": {
           "type": "number",

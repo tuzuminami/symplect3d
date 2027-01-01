@@ -642,9 +642,19 @@ fn run(args: &[String]) -> io::Result<()> {
         0 => Vec::new(),
         _ => (0..FRAMES).step_by(every as usize).collect(),
     };
+    let config = |frame| RenderConfig {
+        width,
+        height,
+        frame,
+        fps: FPS,
+        samples,
+    };
+    // Before the work, and before anything is written.
+    for &frame in &frames {
+        config(frame).validate()?;
+    }
     fs::create_dir_all(&dir)?;
     let (wav_path, json_path) = (dir.join("mix.wav"), dir.join("events.json"));
-    // Before the work, and before anything is written.
     old_output(&wav_path)?;
     old_output(&json_path)?;
     for &frame in &frames {
@@ -693,14 +703,7 @@ fn run(args: &[String]) -> io::Result<()> {
     let (start, mut geometry, mut failed) = (Instant::now(), Vec::new(), 0);
     let mut drawn = 0;
     for frame in frames {
-        let cfg = RenderConfig {
-            width,
-            height,
-            frame,
-            fps: FPS,
-            samples,
-        };
-        let out = try_render_dual(&View(&film), &CpuRayonBackend, cfg)?;
+        let out = try_render_dual(&View(&film), &CpuRayonBackend, config(frame))?;
         for (pass, image) in [("beauty", &out.beauty), ("clay", &out.clay)] {
             replace(&picture(&dir, pass, frame), |temp| image.save_png(temp))?;
         }
@@ -934,6 +937,39 @@ mod tests {
             fs::remove_file(&path).unwrap();
         }
         fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_image_that_cannot_be_rendered_is_refused_before_anything_is_written() {
+        let root = scratch("size");
+        let dir = root.join("out");
+        let bad = [
+            ["0", "8", "1"],
+            ["8", "0", "1"],
+            ["32769", "1", "1"],
+            ["8", "8", "0"],
+        ];
+        let refused = || {
+            for size in bad {
+                let [width, height, samples] = size;
+                let every = FRAMES.to_string();
+                let args = [dir.to_str().unwrap(), width, height, samples, &every];
+                let error = run(&args.map(String::from)).unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::InvalidInput, "{size:?}: {error}");
+                for name in OUTPUTS.iter().filter(|_| dir.exists()) {
+                    assert_eq!(fs::read(dir.join(name)).unwrap(), b"old", "{size:?} {name}");
+                }
+            }
+        };
+        refused();
+        assert!(!dir.exists());
+        fs::create_dir(&dir).unwrap();
+        for name in OUTPUTS {
+            fs::write(dir.join(name), "old").unwrap();
+        }
+        refused();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), OUTPUTS.len());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// 0600 is narrower and 0666 wider than what a new file gets with the usual umask.

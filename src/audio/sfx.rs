@@ -83,7 +83,7 @@ pub enum Sfx {
 
 impl Sfx {
     /// One of each kind: dry ground, and cloth that slides for 0.6 s at up to 0.8 m/s.
-    pub const PRESETS: [Self; 11] = [
+    pub const PRESETS: &'static [Self] = &[
         Self::Impact(ImpactMaterial::Stone),
         Self::Impact(ImpactMaterial::Wood),
         Self::Impact(ImpactMaterial::Metal),
