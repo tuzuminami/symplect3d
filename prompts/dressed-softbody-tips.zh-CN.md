@@ -2,7 +2,7 @@
 
 [English](dressed-softbody-tips.md) | [日本語](dressed-softbody-tips.ja.md) | 简体中文 | [示例一览](README.zh-CN.md)
 
-本指南提炼自基于 `symplect3d`（`v0.4.0`，提交 `d6926b8c758e1ee9fa47b8cc2127227f3465ac3b`）完成的两部 4K 着装半身像服饰习作，提供实测验证的制作经验与可直接复制使用的提示词模板。
+本指南提炼自基于 `symplect3d`（`v0.4.0`，提交 `d6926b8c758e1ee9fa47b8cc2127227f3465ac3b`）完成的两部 4K 着装半身像服饰习作，提供实测验证的制作经验与可直接复制使用的提示词模板。技巧 5 与提示词 C 介绍后续工序：为已完成的无声影片后期添加音效。
 
 ## 适用范围与免责声明
 
@@ -111,6 +111,123 @@
 
 ---
 
+## 技巧 5：为已完成的无声影片后期添加水声和布料摩擦声
+
+本例只为一段 34 秒、24 fps、816 帧的无声特写影片添加声音。影片依次为：干燥布料旋转一周（`f0–263`）、注水（`f264–383`）、湿布旋转一周（`f384–815`）。适用于任何题材的步骤和 Rust 示例见[画面制作技巧第 8 节](../docs/craft-tips.zh-CN.md#8-为已完成的影片后期添加音效)。
+
+- **音效是 v0.6.0 的功能。** 截至 2027-01-01，v0.6.0 尚未发布，请构建 `main` 使用。本例使用 `main` 的提交 `a615df2` 合成。
+- **没有使用录音。** 水声和布料摩擦声都由计算合成。
+- **人工试听尚未完成。** 项目所有者听过汇集各种音效的试听 WAV，并对整体给予好评。尚未评价单个声音，也没有人试听过为本片添加的声音。下文的数字都是测量值，不代表声音悦耳。
+- `symplect3d` 用于合成 `cloth_rustle`、`water_drop`、`water_splash` 以及写出 WAV。水流、气泡、纤维细粒、空气声、滤波、立体声与 7.1.4 混音以及整体增益，都由仓库之外的独立 crate 完成。如果只需要立体声，可以用 `audio::SoundTimeline` 和 `save_wav_at_loudness` 完成混音和音量调整。
+
+### 只让画面中相互接触的物体发声
+
+混音共有四层：布料、水流、水滴，以及极轻的空气声（约 -55 LUFS）。**相机的运动不配声音。** 风噪、螺旋桨声或跟随镜头的“嗖嗖”声，会让人以为画面外有一台机器，还会掩盖细小的摩擦声和水声。人台旋转时，也只有因旋转而摩擦的布料发声。没有加入人声、呼吸声和音乐。
+
+### 区分干布与湿布的声音
+
+先从已保存的布料解算中，将布料相对身体的速度逐帧写入 CSV，再在每个速度峰值处左右各放置一个 `cloth_rustle`。
+
+| 设置 | 干布 | 湿布 |
+|---|---|---|
+| `size` | 1.0 | 1.9 |
+| 单个声音的长度 | 速度波谷间隔的 1.4 倍（快）至 2.0 倍（慢） | 干布长度的 1.25 倍 |
+| 最终频带 | 260 Hz～6.0 kHz | 150 Hz～3.6 kHz |
+| 纤维细粒声 | 每秒最多 210 个，3.2～7.2 kHz | 每秒最多 130 个，1.5～3.4 kHz |
+| 成品在 1～2 kHz / 4～8 kHz 的电平 | -37.7 / -33.1 dBFS | -29.3 / -36.2 dBFS |
+
+- **运动越快，声音越短、越强、越响。** 长度为 0.14～0.9 秒。`speed` 取布料速度第 95 百分位数的 2.6 倍（限制在 0.3～2.0 m/s）。`strength` 为 0.35 + 0.65 ×（与最快峰值的速度比），音量与该比值的 1.6 次方成正比。
+- **峰值位于 42% 处。** `cloth_rustle` 在其长度的 35%～50% 处滑动最快。将这一位置对准布料速度的峰值，并让音量跟随布料的实际速度。
+- 旋转期间，轻轻叠加 1.5～2.4 秒的缓慢 `cloth_rustle`，衔接细小动作之间的空隙。
+
+用以下两条命令可以比较干布与湿布。在此设置下，频谱质心从 5.6 kHz 降至 4.0 kHz。
+
+```bash
+./target/release/symplect3d sfx render cloth_rustle --seconds 0.35 --speed 0.85 --size 1.0 --seed 1 --out dry.wav
+./target/release/symplect3d sfx render cloth_rustle --seconds 0.44 --speed 0.85 --size 1.9 --seed 1 --out wet.wav
+```
+
+### 水量大的区间用水流声衔接
+
+注水期间，一帧之内就有许多水滴落下。如果每滴都播放 `water_drop`，听起来会是密集的颗粒声，而不是水流。
+
+- **水流：** 在 4 个位置放置频带限制在 420～2,900 Hz 的噪声，音量与流量的 0.6 次方成正比，再叠加缓慢的起伏和细小的气泡声。
+- **重点：** 只在首次落水和流量的 9 个峰值处放置 `water_splash`（`size` 0.55～0.95）。
+- **水滴：** 从半径不小于 0.7 mm 的水滴中，选出 101 个（流量越大越密集，间隔约 0.05～0.6 秒），播放 `water_drop`（`size` 0.6～1.9）。其余水滴用细粒声表现。注水期间两者都保持较轻。
+- **结尾：** 水流声随流量减弱，过渡到湿布和水滴的声音。
+
+### ASMR 风格的音量与测量值
+
+每一层的音量都在该层担任主角的区间内确定：布料 -22.5 LUFS，水流 -20.5 LUFS，水滴 -25.5 LUFS（均为施加整体增益之前的值）。叠加后只对整体施加一个增益，不使用压缩器和限制器，以保留轻重声音之间的差别。
+
+| 测量项（编码后） | 立体声版（AAC） | 空间版（APAC 7.1.4） |
+|---|---:|---:|
+| 响度 | -21.06 LUFS | -22.08 LUFS |
+| 真峰值 | -4.00 dBTP | -5.92 dBTP |
+| 响度范围 | 4.8 LU | 5.0 LU |
+| 削波、中断、不连续 | 0 | 0 |
+| 相对原始混音的延迟 | 0 个采样 | 0 个采样 |
+
+- 同步在 25 处布料运动以及注水的开始和结束处检查，最大偏差为 22 ms（24 fps 的一帧约为 42 ms）。布料声音与速度的峰值之间，偏差的中位数为 0 ms，范围为 -28～+51 ms。按整个区间的互相关计算，声音的滞后为：干布 +3 ms，湿布 +1 ms，水流 0 ms。
+- 原片与所有成品的视频流哈希一致。
+
+### 实际发生的失败与修正
+
+| 现象 | 原因 | 修正与结果 |
+|---|---|---|
+| 摩擦声滞后：干布 129 ms，湿布 148 ms | 将音量达到一半的时刻对准速度峰值，使声音主体落在峰值之后 | 改为将长度的 42% 处对准峰值，并让音量跟随布料速度，滞后变为 +3 / +1 ms。检查方法也改为比较声音与速度的包络 |
+| 水声比注水结束早约 60 ms 消失 | 结尾的淡出开始过早 | 淡出推迟 0.3 秒，并收窄起伏幅度，变为 +14 ms |
+| 注水期间水滴声过于突出并出现削波 | 水量越大，水滴声调得越响 | 改为在注水期间降至 0.55 倍，削波为 0 |
+| 水滴落点被统计为约 72,000 次 | 水滴下落时会拉长，却按厚度进行匹配 | 改用不受拉伸影响的（半长 × 厚度²）的立方根匹配，变为 7,659 次 |
+| 空间版缩混为立体声后峰值达 -0.84 dBTP | 12 个声道的声音相加 | 空间版降低 1 LU 至 -22 LUFS，变为 -2.04 dBTP |
+
+### 导出空间音频版（macOS）
+
+先将声音布置到 7.1.4 的 12 个声道，写成 CAF，再用 Apple 的 APAC 编码。左右对应画面中的位置，高度对应主体的高度，LFE 为静音。声道顺序为 L R C LFE Ls Rs Rls Rrs Vhl Vhr Ltr Rtr。
+
+```bash
+afconvert -f mp4f -d apac -b 1024000 -l Atmos_7_1_4 mix-7.1.4.caf spatial.mp4
+```
+
+然后在 AVFoundation 的 `AVMutableComposition` 中放入原片的视频轨和 `spatial.mp4` 的音频轨，用 `AVAssetExportPresetPassthrough` 导出为 `.mov`。视频和音频都不会重新编码。`Atmos_7_1_4` 只是 `afconvert` 中声道布局的名称。**该文件不是 Dolby Atmos。**
+
+### 导出 YouTube 版（Eclipsa Audio）
+
+[YouTube 的上传规格](https://support.google.com/youtube/answer/1722171?hl=en)列出了立体声与 Eclipsa Audio 的组合，没有列出 APAC。以下命令复制 H.264 视频，第一条音轨写入 AAC 立体声，第二条写入 7.1.4 的 Eclipsa Audio（IAMF，Opus）。
+
+```bash
+ffmpeg -i film.mp4 -i mix-stereo.wav -i mix-7.1.4.caf -filter_complex "
+  [2:a]channelmap=0|1:stereo[front]; [2:a]channelmap=4|5:stereo[side];
+  [2:a]channelmap=6|7:stereo[back]; [2:a]channelmap=8|9:stereo[topfront];
+  [2:a]channelmap=10|11:stereo[topback];
+  [2:a]channelmap=2:mono[center]; [2:a]channelmap=3:mono[lfe]" \
+  -map 0:v:0 -map 1:a:0 -map '[front]' -map '[side]' -map '[back]' \
+  -map '[topfront]' -map '[topback]' -map '[center]' -map '[lfe]' \
+  -stream_group "type=iamf_audio_element:id=1:st=2:st=3:st=4:st=5:st=6:st=7:st=8:audio_element_type=channel,layer=ch_layout=7.1.4" \
+  -stream_group "type=iamf_mix_presentation:id=3:stg=0:annotations=en-us=default_mix_presentation,submix=parameter_id=100:parameter_rate=48000:default_mix_gain=-1.3|element=stg=0:headphones_rendering_mode=binaural:annotations=en-us=7.1.4:parameter_id=101:parameter_rate=48000:default_mix_gain=0.0|layout=sound_system=stereo:integrated_loudness=-21.03:digital_peak=-2.30" \
+  -streamid 0:1 -streamid 1:2 -streamid 2:10 -streamid 3:11 -streamid 4:12 \
+  -streamid 5:13 -streamid 6:14 -streamid 7:15 -streamid 8:16 \
+  -c:v copy -c:a libopus -b:a 256k -b:a:6 128k -b:a:7 128k -c:a:0 aac -b:a:0 384k \
+  -use_editlist 0 -movflags +faststart+negative_cts_offsets youtube.mp4
+```
+
+- **`default_mix_gain`、`integrated_loudness` 和 `digital_peak` 是本例的数值。** 请针对自己的声音重新测量。本例中，Eclipsa Audio 缩混为立体声后比第一条音轨响约 1.3 dB，因此用 `default_mix_gain=-1.3` 使两者一致。
+- `-c:a:0 aac` 要写在 `-c:a libopus` 之后。FFmpeg 以后面的选项为准，顺序相反时第一条音轨也会变成 Opus。
+- 为符合规格，本例不使用 Edit List，因此不同播放端对 AAC 开头填充的处理不同。本例的偏差在 FFmpeg 中为 +21 ms，在 macOS 中为 -23 ms，均在一帧以内。
+
+### 已确认与未确认的事项
+
+| 项目 | 状态 |
+|---|---|
+| macOS 判定空间版可以播放，并能解码出 12 声道、48 kHz | 已确认（未外放声音，使用 AVFoundation 检查） |
+| 空间版和 Eclipsa Audio 均保持 12 个声道的顺序 | 已确认（使用逐声道测试音核对） |
+| 官方解码器 libiamf 可以无延迟地解码 Eclipsa Audio | 已确认 |
+| 在 Mac 内置扬声器或耳机上听起来有空间感 | **未确认** |
+| QuickTime Player 会为内置扬声器对 7.1.4 APAC 进行空间化 | **未确认** |
+| YouTube 接受 Eclipsa Audio 音轨并作为空间音频播放 | **未确认。本例没有上传** |
+
+---
+
 ## 即用复制提示词模板
 
 将下列任一文本框完整粘贴给可访问 `symplect3d` 仓库的 AI 编程助手即可使用；尺寸、服饰配色、机位与时间上限可按需修改。
@@ -203,10 +320,51 @@
   全部实测数据与局限。
 ```
 
+### 提示词 C — 为已完成的无声影片后期添加音效（水声与布料摩擦声）
+
+```text
+请使用 symplect3d 的程序化音效，为已完成的无声影片添加声音。
+不要重新渲染画面，也不要重新编码视频。
+
+输入（只读，不得修改、移动或覆盖）:
+- 影片：<film.mp4>
+- 运动记录：<逐帧布料速度、水流量、水滴位置与大小的 CSV，或解算缓存>
+- symplect3d 仓库（需包含 sfx 命令和 audio::SoundTimeline）
+
+范围与约束:
+- 如果运动记录无法使用，不要凭目测对齐，应停止并报告。
+- 以水声和布料摩擦声为主。不加入人声、呼吸声、身体声音和音乐。
+- 相机的运动不配声音：禁止风噪、螺旋桨声和跟随镜头的“嗖嗖”声。
+- 不使用录音素材。不修改 symplect3d 的受跟踪文件，在独立的 Rust crate 中制作。
+- 不外放声音，用测量来检查。不发布，也不上传。
+
+声音设计:
+- 用 `symplect3d sfx inspect cloth_rustle`、`water_drop`、`water_splash` 确认用途和设置范围。
+- 布料：在每个速度峰值处放置 cloth_rustle，将其长度的 42% 处对准峰值，并让音量跟随布料速度。
+  运动越快，声音越短、越强。干布以 size 1.0、湿布以 size 1.9 为起点，并减弱湿布的高频。
+- 水：注水期间用跟随流量的连续水流声衔接。water_splash 只放在首次落水和流量峰值处。
+  water_drop 只从较大的水滴中挑选少量，注水期间保持较轻。
+- 每个事件使用不同的种子，并将时刻、种类、设置和依据的数值写入 events.csv。
+- 将布料、水流、水滴和空气声分别写成 WAV，确定音量后再混音。整体只施加一个增益，
+  不使用压缩器和限制器。
+
+目标与检查:
+- 立体声约 -21 LUFS，真峰值不超过 -3 dBTP；削波、中断、不连续均为 0。
+- 用 -c:v copy 合并，并确认 ffmpeg 的视频 streamhash 与原片一致。
+- 在 10 处以上的事件以及整个区间的互相关上测量同步，偏差控制在一帧以内。
+  声音与运动要用同类的量比较，例如两者的包络。
+- 解码编码后的声音，重新测量响度、真峰值和延迟。
+- 用相同输入生成两次，确认所有音频和 CSV 文件一致。
+- 最多改进 3 轮；仍不合格的项目如实报告为不合格。
+
+在 REPORT.md 中分别写明设置、测量值、发生的失败与修正方法，以及未确认的事项。
+如果没有人试听过，请注明“尚未进行人工试听”，不要声称已经听过并确认。
+```
+
 ---
 
 ## 致谢与声明
 
 - **NatuPy（`mino-minomushi/NatuPy`）** — MIT 许可证，`Copyright (c) 2026 るー (@ru__ru__ru__ru)`，锁定提交 `dfc65a6cee27d32ca167632c95808764f6039b1a`。详见 [`LICENSES/NatuPy-MIT.txt`](../LICENSES/NatuPy-MIT.txt) 与 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。`symplect3d` 本体的可选 `adult-motion` 特性仅内置 `400_bra` 的 Rust 移植；`859.93_none` 适配位于外部场景 crate，并随附上游 MIT 声明。
 - **Neural Deformable Optimizer（NeDO）** — Apache-2.0（`zhojyu/nedo`，`arXiv:2612.31513v2`）。仅为 `cloth::LayeredClothWorld` 中交错穿透截断的设计灵感来源，不含任何 NeDO 代码、权重或数据。
-- **AI 协作流程披露** — 本指南引用的第一阶段与第二阶段实测习作由 AI 编程与评审代理完成：第一阶段由 Claude Opus 负责设计、造型、布料、灯光与目视检查，Claude Sonnet 子代理负责封装校验脚本与权利声明整理；第二阶段基于第一阶段造型，分设独立 AI 角色承担运动选型与 Rust 物理/布料耦合、独立 Python 数值比对与特写/交付工程、以及独立视觉核查。相关报告记录时，成品视频的人工复核尚未完成。
+- **AI 协作流程披露** — 本指南引用的第一阶段与第二阶段实测习作由 AI 编程与评审代理完成：第一阶段由 Claude Opus 负责设计、造型、布料、灯光与目视检查，Claude Sonnet 子代理负责封装校验脚本与权利声明整理；第二阶段基于第一阶段造型，分设独立 AI 角色承担运动选型与 Rust 物理/布料耦合、独立 Python 数值比对与特写/交付工程、以及独立视觉核查。相关报告记录时，成品视频的人工复核尚未完成。技巧 5 的水声和布料摩擦声由 Claude Opus 5.6 设计、合成并测量；尚未由人结合影片进行试听。

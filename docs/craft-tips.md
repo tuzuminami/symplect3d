@@ -11,7 +11,8 @@ Practical advice for making a picture with symplect3d, by hand or with a coding 
 - [5. Finding external assets](#5-finding-external-assets)
 - [6. Using external assets safely](#6-using-external-assets-safely)
 - [7. Check geometry before physics](#7-check-geometry-before-physics)
-- [8. What was checked](#8-what-was-checked)
+- [8. Adding sound effects to a finished film](#8-adding-sound-effects-to-a-finished-film)
+- [9. What was checked](#9-what-was-checked)
 
 ## 1. Shape first
 
@@ -242,7 +243,84 @@ fn check_solid(
 
 Open sheets such as cloth are not closed; skip the last two checks for them. These checks do not find self-intersections, so look at Clay from several sides. Cloth solvers have limits of their own, described in the [guide](guide.md#5-architecture--core-invariants-ai-agent-contract).
 
-## 8. What was checked
+## 8. Adding sound effects to a finished film
+
+A film that was finished without sound can get its sound later, with no new rendering. You need the film and a record of the motion that made it. To place sounds while a simulation runs, see [Coupling water, motion and sound](guide.md#coupling-water-motion-and-sound) in the guide.
+
+The sound effects (`audio::synthesize_sfx`, `audio::SoundTimeline` and the `sfx` command) arrive with v0.6.0. As of 2027-01-01 that version is not released, so build `main` to use them. Every sound is synthesized by a model; no recording is used.
+
+1. **Extract the events into a CSV.** From the records of the simulation or the render, write one row per event with its time, speed, place and size. For a contact, take the time of the contact. For a continuing motion, take the peak of the speed and the valleys around it. If there is no record, make one again before you place anything by eye. Leave the motion of the camera out: only things that touch each other in the picture make a sound.
+2. **Choose the kind, strength, size and seed of each event.** The kind follows from what touches what, the strength from the ratio to the hardest event of the film, and the size from the dimensions of the object. Give every event its own seed. Read the uses and the ranges in `sfx inspect <id>` first.
+3. **Put the peak of the sound on the peak of the motion.** The first sample of an impact is the event. A continuing sound such as a rustle is strongest partway through, so it sounds late if its first sample sits on the peak of the motion.
+4. **Mix in layers.** Write the lead, the support and the background to separate WAV files, set the level of each layer, then add them. You can tell at once which layer a problem comes from.
+5. **Measure the loudness and the true peak.** Once the layers are balanced, apply only one gain to the whole. `save_wav_at_loudness` brings the mix to the target loudness, or to less if the true peak would exceed its limit. It does not compress.
+6. **Copy the picture when you join them.** Do not encode the video again.
+7. **Check the joined file.** Confirm that the video hash matches the original, that the sound is not late, and that the peak stays below the limit after encoding.
+8. **Let a person listen and decide.** Measurements show times, levels and defects. They do not show whether a sound is pleasant or fits its material.
+
+This function puts one rustle on each peak of a cloth motion and writes a WAV at -21 LUFS.
+
+```rust
+use std::io;
+use symplect3d::audio::{
+    save_wav_at_loudness, Listener, LoudnessMeasure, LoudnessTarget, Sfx, SfxParams, Sound,
+    SoundEvent, SoundTimeline,
+};
+
+/// One stroke of cloth: time of its peak (s), gap between the valleys around it (s), peak speed (m/s).
+struct Stroke {
+    peak: f64,
+    valley_to_valley: f32,
+    speed: f32,
+}
+
+/// `fastest` is the speed of the fastest peak in the whole film.
+fn dub(strokes: &[Stroke], fastest: f32, seconds: f32, out: &str) -> io::Result<()> {
+    let mut timeline = SoundTimeline::new(seconds);
+    for (i, s) in strokes.iter().enumerate() {
+        let ratio = s.speed / fastest;
+        let length = (s.valley_to_valley * (2.0 - 0.6 * ratio)).clamp(0.14, 0.9);
+        let sfx = Sfx::ClothRustle {
+            seconds: length,
+            speed: (2.6 * s.speed).clamp(0.3, 2.0),
+        };
+        let params = SfxParams {
+            strength: 0.35 + 0.65 * ratio,
+            size: 1.0,
+            seed: i as u32,
+        };
+        // A rustle slides fastest from 35 to 50 % of its length. Put 42 % on the peak of the motion.
+        let start = s.peak - 0.42 * f64::from(length);
+        let gain = 20.0 * ratio.powf(1.6).log10();
+        timeline
+            .events
+            .push(SoundEvent::new(start, Sound::Effect(sfx, params)).with_gain(gain));
+    }
+    let mix = timeline.mix(|_| Listener::default())?;
+    let target = LoudnessTarget {
+        measure: LoudnessMeasure::Integrated,
+        lufs: -21.0,
+        max_true_peak_dbtp: -3.0,
+    };
+    save_wav_at_loudness(&mix.samples, target, out)?;
+    Ok(())
+}
+```
+
+FFmpeg can join and check the files. If both `streamhash` values are equal, not one bit of the video has changed.
+
+```bash
+ffmpeg -i film.mp4 -i mix.wav -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 320k -movflags +faststart dubbed.mp4
+ffmpeg -v error -i film.mp4 -map 0:v -c copy -f streamhash -
+ffmpeg -v error -i dubbed.mp4 -map 0:v -c copy -f streamhash -
+ffmpeg -hide_banner -nostats -i dubbed.mp4 -map 0:a -af ebur128=peak=true -f null -
+```
+
+**Measure sync between quantities of the same kind.** Compare two curves over time, such as the speed of the cloth and the envelope of the sound: the offset between their peaks and the lag of their cross-correlation over the whole section. If you compare different things, such as the onset of a sound with the peak of a speed, a sound in sync can look late, and a late one can look right. If you also write the events as JSON in the format of [`examples/falling_stones.rs`](../examples/falling_stones.rs), `scripts/sound_sheet.py` draws their times over the waveform.
+
+For a worked example with water and cloth, its settings, its failures and fixes, and the export of spatial audio versions, see Tip 5 of the [dressed soft-body tips](../prompts/dressed-softbody-tips.md).
+
+## 9. What was checked
 
 On 2026-12-30, against symplect3d 0.4.0:
 
@@ -254,3 +332,11 @@ On 2026-12-30, against symplect3d 0.4.0:
 | Image generation in the agents above | Read from vendor pages; **not tried** |
 | Image-generated textures in a symplect3d picture, including seams and delighting | **Experimental, not tried** |
 | License statements of the listed sites | Read from their pages or search excerpts of them; no asset was downloaded for this page |
+
+Section 8 was checked on 2027-01-01, against commit `b0fdd8b` of `main`:
+
+| Item | Status |
+| --- | --- |
+| The `dub` function | Compiled and run in a separate crate; the WAV measured -21.0 LUFS |
+| The FFmpeg commands | Run on a film of 34 seconds; the video hash did not change and the sound had no delay |
+| How the finished sound is heard | **Not judged by ear**; only measured |

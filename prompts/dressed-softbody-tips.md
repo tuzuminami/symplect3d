@@ -2,7 +2,7 @@
 
 English | [日本語](dressed-softbody-tips.ja.md) | [简体中文](dressed-softbody-tips.zh-CN.md) | [All prompts](README.md)
 
-Practical lessons and copy-paste prompt templates distilled from two 4K dressed torso-costume production studies built on `symplect3d` (`v0.4.0`, commit `d6926b8c758e1ee9fa47b8cc2127227f3465ac3b`).
+Practical lessons and copy-paste prompt templates distilled from two 4K dressed torso-costume production studies built on `symplect3d` (`v0.4.0`, commit `d6926b8c758e1ee9fa47b8cc2127227f3465ac3b`). Tip 5 and Prompt C cover a later step: adding sound effects to a finished silent film.
 
 ## Scope & disclaimer
 
@@ -112,9 +112,126 @@ Never launch a 360-frame 4K render directly from numeric CSV logs alone. Walk th
 
 ---
 
+## Tip 5: Add water and cloth sounds to a finished silent film
+
+This example adds only sound to a silent close-up of 34 seconds, 24 fps and 816 frames. The film shows one turn with dry cloth (`f0–263`), pouring water (`f264–383`) and one turn with wet cloth (`f384–815`). For steps that suit any subject and a Rust example, see [section 8 of the craft tips](../docs/craft-tips.md#8-adding-sound-effects-to-a-finished-film).
+
+- **The sound effects belong to v0.6.0.** As of 2027-01-01 that version is not released, so build `main` to use them. This example was synthesized with commit `a615df2` of `main`.
+- **No recordings are used.** The water and the cloth are both computed.
+- **Listening tests are incomplete.** The project owner listened to an audition WAV of the sound effects and liked it as a whole. The single sounds have not been rated, and nobody has yet judged the sound made for this film by ear. The numbers below are measurements; they do not show that the sound is pleasant.
+- `symplect3d` supplied the `cloth_rustle`, `water_drop` and `water_splash` effects and the WAV writer. The stream, the bubbles, the fiber grains, the air tone, the filters, the stereo and 7.1.4 mixes and the final gain come from a separate crate outside this repository. For stereo alone, `audio::SoundTimeline` and `save_wav_at_loudness` can mix the effects and set the level.
+
+### Sound only what touches in the picture
+
+The mix has four layers: cloth, water, drops and a very quiet air tone (about -55 LUFS). **The motion of the camera gets no sound.** Wind noise, propeller noise or a whoosh that follows the camera suggests a machine that is not in the picture, and it masks small rustles and drops. Where the form turns, only the cloth that the turn rubs is heard. There are no voices, no breathing and no music.
+
+### Dry and wet cloth sound different
+
+The speed of the cloth relative to the body was written to a CSV for every frame, from the saved cloth simulation. Each peak of the speed got two `cloth_rustle` sounds, one on the left and one on the right.
+
+| Setting | Dry cloth | Wet cloth |
+|---|---|---|
+| `size` | 1.0 | 1.9 |
+| Length of one sound | 1.4 (fast) to 2.0 (slow) times the gap between the valleys of the speed | 1.25 times the dry length |
+| Final band | 260 Hz–6.0 kHz | 150 Hz–3.6 kHz |
+| Fine fiber grains | up to 210 per second, 3.2–7.2 kHz | up to 130 per second, 1.5–3.4 kHz |
+| Finished mix at 1–2 kHz / 4–8 kHz | -37.7 / -33.1 dBFS | -29.3 / -36.2 dBFS |
+
+- **Faster motion sounds shorter, stronger and louder.** The length is 0.14–0.9 s. `speed` is 2.6 times the 95th percentile of the cloth speed, limited to 0.3–2.0 m/s. `strength` is 0.35 + 0.65 × the ratio of the speed to the fastest peak, and the level follows that ratio to the power of 1.6.
+- **The peak sits at 42 %.** A `cloth_rustle` slides fastest from 35 to 50 % of its length. That part goes on the peak of the cloth speed, and the level follows the actual speed of the cloth.
+- During the turns, quiet, slow `cloth_rustle` sounds of 1.5–2.4 s fill the gaps between the small motions.
+
+These two commands let you compare dry and wet cloth. With these settings the spectral centroid falls from 5.6 kHz to 4.0 kHz.
+
+```bash
+./target/release/symplect3d sfx render cloth_rustle --seconds 0.35 --speed 0.85 --size 1.0 --seed 1 --out dry.wav
+./target/release/symplect3d sfx render cloth_rustle --seconds 0.44 --speed 0.85 --size 1.9 --seed 1 --out wet.wav
+```
+
+### Join dense water with a stream
+
+While the water pours, many drops land in a single frame. One `water_drop` for each of them sounds like a rattle of grains and not like a stream.
+
+- **Stream:** noise limited to 420–2,900 Hz at four places, with a level that follows the flow to the power of 0.6. A slow sway and fine bubble sounds lie on top.
+- **Accents:** `water_splash` (`size` 0.55–0.95) only at the first landing and at nine peaks of the flow.
+- **Drops:** 101 drops, chosen from those with a radius of at least 0.7 mm closer together when the flow is stronger (about 0.05–0.6 s apart), play `water_drop` (`size` 0.6–1.9). The others become small grains. Both stay quiet while the water pours.
+- **End:** the stream fades with the flow and hands over to the wet cloth and the drops.
+
+### Levels for an ASMR-like mix, and measurements
+
+Each layer was set in the section where it leads: cloth at -22.5 LUFS, water at -20.5 LUFS and drops at -25.5 LUFS, all before the final gain. The sum got a single gain, with no compressor and no limiter, to keep the difference between quiet and loud sounds.
+
+| Measured after encoding | Stereo (AAC) | Spatial (APAC 7.1.4) |
+|---|---:|---:|
+| Loudness | -21.06 LUFS | -22.08 LUFS |
+| True peak | -4.00 dBTP | -5.92 dBTP |
+| Loudness range | 4.8 LU | 5.0 LU |
+| Clipping, dropouts, jumps | 0 | 0 |
+| Delay against the source mix | 0 samples | 0 samples |
+
+- Sync was checked at 25 cloth motions and at the start and the end of the water. The largest offset was 22 ms; one frame at 24 fps is about 42 ms. Between the peaks of the cloth sound and of the speed, the median offset was 0 ms and the range -28 to +51 ms. By cross-correlation over whole sections, the sound lags by +3 ms for dry cloth, +1 ms for wet cloth and 0 ms for water.
+- The hash of the video stream is the same in the original film and in every finished version.
+
+### What went wrong, and the fixes
+
+| What happened | Cause | Fix and result |
+|---|---|---|
+| The rustles were 129 ms late for dry cloth and 148 ms late for wet cloth | The time at which a sound reached half its level was put on the peak of the speed, so its body came after the peak | 42 % of the length went on the peak, and the level followed the cloth speed: +3 / +1 ms. The check was also changed to compare the envelopes of the sound and the speed |
+| The water faded about 60 ms before the pour ended | The final fade began too early | The fade starts 0.3 s later and the sway is narrower: +14 ms |
+| Drops stood out during the pour, and the mix clipped | Drops were made louder as the water increased | They now drop to 0.55 times their level during the pour: no clipping |
+| About 72,000 landings of drops were counted | Falling drops stretch, and they were matched by their thickness | They were matched by the cube root of half length × thickness², which stretching does not change: 7,659 landings |
+| The spatial version peaked at -0.84 dBTP when folded down to stereo | The sounds of twelve channels added up | The spatial version is 1 LU quieter, at -22 LUFS: -2.04 dBTP |
+
+### Export a spatial audio version (macOS)
+
+The sounds were placed in the twelve channels of a 7.1.4 CAF file and encoded with Apple's APAC. Left and right follow the place on the screen, height follows the height of the subject, and the LFE is silent. The channels are in the order L R C LFE Ls Rs Rls Rrs Vhl Vhr Ltr Rtr.
+
+```bash
+afconvert -f mp4f -d apac -b 1024000 -l Atmos_7_1_4 mix-7.1.4.caf spatial.mp4
+```
+
+The video track of the film and the audio track of `spatial.mp4` then went into an `AVMutableComposition` of AVFoundation, exported as `.mov` with `AVAssetExportPresetPassthrough`. This encodes neither of them again. `Atmos_7_1_4` is only the name `afconvert` gives to this channel layout. **The file is not Dolby Atmos.**
+
+### Export for YouTube (Eclipsa Audio)
+
+[YouTube's upload specifications](https://support.google.com/youtube/answer/1722171?hl=en) list stereo together with Eclipsa Audio. They do not list APAC. This command copies the H.264 video and adds AAC stereo as the first audio track and 7.1.4 Eclipsa Audio (IAMF with Opus) as the second.
+
+```bash
+ffmpeg -i film.mp4 -i mix-stereo.wav -i mix-7.1.4.caf -filter_complex "
+  [2:a]channelmap=0|1:stereo[front]; [2:a]channelmap=4|5:stereo[side];
+  [2:a]channelmap=6|7:stereo[back]; [2:a]channelmap=8|9:stereo[topfront];
+  [2:a]channelmap=10|11:stereo[topback];
+  [2:a]channelmap=2:mono[center]; [2:a]channelmap=3:mono[lfe]" \
+  -map 0:v:0 -map 1:a:0 -map '[front]' -map '[side]' -map '[back]' \
+  -map '[topfront]' -map '[topback]' -map '[center]' -map '[lfe]' \
+  -stream_group "type=iamf_audio_element:id=1:st=2:st=3:st=4:st=5:st=6:st=7:st=8:audio_element_type=channel,layer=ch_layout=7.1.4" \
+  -stream_group "type=iamf_mix_presentation:id=3:stg=0:annotations=en-us=default_mix_presentation,submix=parameter_id=100:parameter_rate=48000:default_mix_gain=-1.3|element=stg=0:headphones_rendering_mode=binaural:annotations=en-us=7.1.4:parameter_id=101:parameter_rate=48000:default_mix_gain=0.0|layout=sound_system=stereo:integrated_loudness=-21.03:digital_peak=-2.30" \
+  -streamid 0:1 -streamid 1:2 -streamid 2:10 -streamid 3:11 -streamid 4:12 \
+  -streamid 5:13 -streamid 6:14 -streamid 7:15 -streamid 8:16 \
+  -c:v copy -c:a libopus -b:a 256k -b:a:6 128k -b:a:7 128k -c:a:0 aac -b:a:0 384k \
+  -use_editlist 0 -movflags +faststart+negative_cts_offsets youtube.mp4
+```
+
+- **`default_mix_gain`, `integrated_loudness` and `digital_peak` are the values of this example.** Measure them again for your own sound. Here the Eclipsa Audio track was about 1.3 dB louder than the first track when folded down to stereo, and `default_mix_gain=-1.3` made them equal.
+- Write `-c:a:0 aac` after `-c:a libopus`. FFmpeg gives priority to the later option, so in the other order the first track becomes Opus as well.
+- The specifications ask for no edit list, and without one, players treat the padding at the start of AAC differently. In this example the offset was +21 ms in FFmpeg and -23 ms on macOS, both within one frame.
+
+### What was checked, and what was not
+
+| Item | Status |
+|---|---|
+| macOS reports the spatial version as playable and decodes 12 channels at 48 kHz | Checked with AVFoundation, without playing it aloud |
+| The order of the twelve channels survives in the spatial version and in Eclipsa Audio | Checked with a test tone for each channel |
+| libiamf, the official decoder, decodes the Eclipsa Audio track without delay | Checked |
+| The sound appears spatial on the built-in speakers of a Mac or on headphones | **Not checked** |
+| QuickTime Player spatializes 7.1.4 APAC for the built-in speakers | **Not checked** |
+| YouTube accepts the Eclipsa Audio track and plays it as spatial audio | **Not checked; this example was not uploaded** |
+
+---
+
 ## Copy-paste prompt templates
 
-Copy either block into an AI coding agent with access to a `symplect3d` checkout. Edit measurements, garment colors, camera framing, or time budgets as needed.
+Copy any block into an AI coding agent with access to a `symplect3d` checkout. Edit measurements, garment colors, camera framing, or time budgets as needed.
 
 ### Prompt A — Stage 1: Full-torso costume sculpture, studio lighting, `subsurface::Skin`, `LayeredClothWorld`, 4K Beauty/Clay wipe
 
@@ -221,10 +338,58 @@ Bake-once multi-framing & QA:
   work/bake.bin and qa/ logs, and summarize all measurements and limitations in REPORT.md.
 ```
 
+### Prompt C — Add sound effects to a finished silent film (water and cloth)
+
+```text
+Add procedural sound effects from symplect3d to a finished silent film. Do not render
+the picture again and do not encode it again.
+
+Inputs (read only; do not change, move or overwrite them):
+- Film: <film.mp4>
+- Motion records: <CSV files with the cloth speed per frame, the water flow, and the
+  places and sizes of the drops, or the simulation cache>
+- A symplect3d checkout that includes the sfx command and audio::SoundTimeline
+
+Scope & rules:
+- If the motion records cannot be used, stop and report it. Do not place sounds by eye.
+- Water and cloth lead. No voices, breathing, body sounds or music.
+- Give the motion of the camera no sound: no wind noise, no propeller noise and no whoosh
+  that follows the camera.
+- Use no recordings. Do not modify tracked files in symplect3d; work in a separate Rust crate.
+- Do not play sound aloud; check it by measurement. Do not publish or upload anything.
+
+Sound design:
+- Read the uses and ranges in `symplect3d sfx inspect cloth_rustle`, `water_drop` and
+  `water_splash`.
+- Cloth: put a cloth_rustle on each peak of the speed, with 42 % of its length on the peak,
+  and let the level follow the cloth speed. Faster motion is shorter and stronger. Start
+  from size 1.0 for dry cloth and 1.9 for wet cloth, and weaken the high band of wet cloth.
+- Water: while it pours, join it with a continuous stream that follows the flow. Use
+  water_splash only at the first landing and at peaks of the flow. Choose a few large drops
+  for water_drop and keep them quiet during the pour.
+- Give each event its own seed. Write its time, kind, settings and source values to events.csv.
+- Write cloth, water, drops and air to separate WAV files and set their levels before you mix
+  them. Apply one gain to the whole, with no compressor and no limiter.
+
+Targets & checks:
+- Stereo at about -21 LUFS with a true peak of at most -3 dBTP, and 0 clipped samples,
+  dropouts and jumps.
+- Join with -c:v copy and confirm that the ffmpeg streamhash of the video matches the original.
+- Measure sync at 10 or more events and by cross-correlation over whole sections, and keep it
+  within one frame. Compare quantities of the same kind, such as two envelopes.
+- Decode the encoded sound and measure the loudness, true peak and delay again.
+- Generate everything twice from the same inputs and confirm that all sound and CSV files are identical.
+- Make at most 3 rounds of improvements. Report anything that still fails as a failure.
+
+Write REPORT.md with separate parts for the settings, the measurements, the failures and
+their fixes, and the unverified items. If no person has listened to the sound, say so, and
+do not claim that it was checked by ear.
+```
+
 ---
 
 ## Credits & notices
 
 - **NatuPy (`mino-minomushi/NatuPy`)** — MIT License, `Copyright (c) 2026 るー (@ru__ru__ru__ru)`, pinned commit `dfc65a6cee27d32ca167632c95808764f6039b1a`. See [`LICENSES/NatuPy-MIT.txt`](../LICENSES/NatuPy-MIT.txt) and [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). `symplect3d` bundles only the `400_bra` Rust port behind the opt-in `adult-motion` feature; `859.93_none` belongs in external scene crates together with the upstream MIT notice.
 - **Neural Deformable Optimizer (NeDO)** — Apache-2.0 (`zhojyu/nedo`, `arXiv:2612.31513v2`). Design inspiration only for interleaved penetration truncation in `cloth::LayeredClothWorld`; no code, weights, or data from NeDO are bundled.
-- **AI workflow disclosure** — The measured Stage 1 and Stage 2 studies summarized in this guide were produced with AI coding and review agents: Stage 1 sculpture, layered cloth, lighting, and visual checks were performed by Claude Opus, with encoding/QA scripts and notices handled by Claude Sonnet subagents; Stage 2 built on the Stage 1 sculpture using separate AI roles for motion/Rust physics/cloth coupling, independent Python numerical parity and close-up/delivery engineering, and independent visual inspection. Human review of the finished videos was still pending when those study reports were recorded.
+- **AI workflow disclosure** — The measured Stage 1 and Stage 2 studies summarized in this guide were produced with AI coding and review agents: Stage 1 sculpture, layered cloth, lighting, and visual checks were performed by Claude Opus, with encoding/QA scripts and notices handled by Claude Sonnet subagents; Stage 2 built on the Stage 1 sculpture using separate AI roles for motion/Rust physics/cloth coupling, independent Python numerical parity and close-up/delivery engineering, and independent visual inspection. Human review of the finished videos was still pending when those study reports were recorded. The water and cloth sounds of Tip 5 were designed, synthesized and measured by Claude Opus 5.6; no person has yet judged them by ear together with the film.
