@@ -856,6 +856,26 @@ fn places_closer_than_f64_can_tell_keep_their_order() {
 }
 
 #[test]
+fn a_face_right_beside_the_ray_is_not_along_it() {
+    // The ray runs along X. A face is in its plane, or so close that an f64 drops the step.
+    let size = 1.0 / (1_u64 << 59) as f32;
+    for (way, axis) in [(Vec3::X, Vec3::Y), (Vec3::NEG_X, Vec3::Z)] {
+        for side in [-1.0, 1.0] {
+            for (step, hits) in [(-size, true), (0.0, false), (size, false)] {
+                let mut parts = Parts::new();
+                let block = parts.cuboid("block", Vec3::splat(2.0)).unwrap();
+                let block = parts.moved("moved", block, axis * side).unwrap();
+                let block = parts.moved("moved", block, axis * (side * step)).unwrap();
+                let ray = Ray::new(way * -3.0, way);
+                let hit = parts.solid(block).unwrap().trace(&ray, 0.0, 9.0).unwrap();
+                let hit = hit.map(|hit| (hit.t, hit.normal));
+                assert_eq!(hit, hits.then_some((2.0, -way)), "{axis} {side} {step}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_ball_and_a_wall_met_at_once_are_a_tie_in_any_direction() {
     // Whole numbers of which the sum of the squares is a square. So the origin, which the ray
     // reaches at a power of two, is a point of the ball, but the root in its formula has more
