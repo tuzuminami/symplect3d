@@ -70,6 +70,8 @@ jobs:
       WGPU_BACKEND: vulkan
       # A GPU test without an adapter fails instead of skipping.
       SYMPLECT3D_REQUIRE_GPU: "1"
+      # The tests in tests/gpu.rs fail instead of going on with integer arithmetic only.
+      SYMPLECT3D_REQUIRE_NATIVE_F32: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,56 +82,72 @@ jobs:
           echo "Tested commit: $(git rev-parse HEAD), pull request head: ${PR_HEAD:-none}"
           rustc -Vv
           cargo -V
+      # The steps after this one need the driver and Rust, so they run only if it succeeded. A
+      # failed installation then stays the only failure.
       - name: Install lavapipe and show the driver
+        id: lavapipe
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 vulkan-tools
           # Only lavapipe, so that no other driver of the package can stand in for it.
-          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json)
-          export VK_DRIVER_FILES="$icd"
-          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          shopt -s nullglob
+          icd=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          if [ "${#icd[@]}" != 1 ]; then
+            echo "expected one lavapipe driver, found ${#icd[@]}: ${icd[*]}"
+            exit 1
+          fi
+          export VK_DRIVER_FILES="${icd[0]}"
           dpkg-query -W mesa-vulkan-drivers libvulkan1
           vulkaninfo --summary | tee vulkaninfo.txt
           grep -E 'driverName *= *llvmpipe' vulkaninfo.txt
-      - name: Test the kernels and renders against the CPU
+          echo "VK_DRIVER_FILES=$VK_DRIVER_FILES" >> "$GITHUB_ENV"
+      # Each following step also runs after another one failed, so one run shows every result.
+      # scripts/check_gpu_ci.py fails a comparison that did not run.
+      - name: Test the kernels against the CPU
+        if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' }}
         run: |
-          cargo test --locked --features wgpu --test gpu --test gpu_render -- --test-threads=1 --nocapture
-      # The following steps also run after a failure, so one run shows every comparison.
-      - name: Test the GPU code of the library and the command line
-        if: ${{ !cancelled() }}
+          cargo test --locked --features wgpu --test gpu -- --test-threads=1 --show-output | tee gpu.txt
+          python3 scripts/check_gpu_ci.py tests gpu gpu.txt
+      - name: Test the renders against the CPU
+        if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' }}
         run: |
-          # Every unit test, as some that need the feature do not name the GPU.
-          cargo test --locked --features wgpu --lib --bins -- --test-threads=1 --nocapture
-          cargo test --locked --features wgpu --test cli -- --test-threads=1 --nocapture gpu
+          cargo test --locked --features wgpu --test gpu_render -- --test-threads=1 --show-output | tee gpu_render.txt
+          python3 scripts/check_gpu_ci.py tests gpu_render gpu_render.txt
+      - name: Test the library and the command line
+        if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' }}
+        run: |
+          # Every test, as some that need the feature do not name the GPU.
+          cargo test --locked --features wgpu --no-fail-fast --lib --bins --test cli --test cli_json -- --test-threads=1 --show-output | tee others.txt
+          python3 scripts/check_gpu_ci.py tests others others.txt
       - name: Refuse to pass without an adapter
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' }}
         run: |
           # No Metal on Linux, so this leaves no adapter.
-          # Four places ask for the adapter on their own. The names in tests/gpu.rs and
-          # tests/gpu_render.rs do not contain "gpu", so those files run without a filter.
+          # The library, the command line and the two test files ask for the adapter on their own.
+          # The names in tests/gpu.rs and tests/gpu_render.rs do not contain "gpu", so those files
+          # run without a filter.
+          status=0
           refuse() {
-            if WGPU_BACKEND=metal cargo test --locked --features wgpu "$@" --test-threads=1 > no-adapter.txt 2>&1; then
-              cat no-adapter.txt
-              echo "the tests of $* passed without an adapter"
-              exit 1
-            fi
-            grep -q "no GPU adapter found" no-adapter.txt || { cat no-adapter.txt; exit 1; }
-            echo "$*: no GPU adapter found"
+            target=$1
+            shift
+            WGPU_BACKEND=metal cargo test --locked --features wgpu "$@" --test-threads=1 > no-adapter.txt || true
+            python3 scripts/check_gpu_ci.py refused "$target" no-adapter.txt || { cat no-adapter.txt; status=1; }
           }
-          refuse --test gpu --
-          refuse --test gpu_render --
-          refuse --lib -- gpu
-          refuse --test cli -- gpu
+          refuse gpu --test gpu --
+          refuse gpu_render --test gpu_render --
+          refuse lib --lib -- gpu
+          refuse cli --test cli -- gpu
+          exit "$status"
       - name: Compare particle states bit for bit
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' }}
         run: |
           cargo run --locked --release --features wgpu --example gpu_particles -- 20000 20 any | tee particles.txt
-          # Both kinds of arithmetic, so a skipped one fails the step.
-          test "$(grep -c 'GPU state with the CPU: equal' particles.txt)" = 2
+          python3 scripts/check_gpu_ci.py particles particles.txt
       - name: Compare a small render of both scenes
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' }}
         run: |
-          cargo run --locked --release --features wgpu -- parity --gpu-allow-software --width 640 --height 360 --samples 1 --runs 1
+          cargo run --locked --release --features wgpu -- parity --gpu-allow-software --width 640 --height 360 --samples 1 --runs 1 --json parity.json
+          python3 scripts/check_gpu_ci.py parity parity.json
 
   platforms:
     name: Rust stable / ${{ matrix.name }}
@@ -176,4 +194,4 @@ jobs:
       - name: Check provenance and third-party notices
         run: python scripts/check_provenance.py --check
       - name: Test
-        run: python -m unittest -v scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_model_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py
+        run: python -m unittest -v scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_model_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py scripts/test_check_gpu_ci.py
