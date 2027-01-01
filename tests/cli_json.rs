@@ -1496,6 +1496,12 @@ fn the_parity_report_of_this_gpu_matches_the_schema() {
     let usable = report["generator"]["git_dirty"] == Bool(false);
     let note = "parity compare will not accept this report";
     assert_eq!(stdout.contains(note), !usable, "{stdout}");
+    // A build from a downloaded archive knows neither its commit nor whether it has changes.
+    let reason = if report["generator"]["git_commit"] == Null {
+        "the second report has no commit"
+    } else {
+        "the second report is from a build that may have uncommitted changes"
+    };
     fs::write(dir.0.join("recorded.json"), RECORDED).unwrap();
     // The recorded report stays at its version, which a later one cannot be compared with.
     let same_version =
@@ -1516,10 +1522,7 @@ fn the_parity_report_of_this_gpu_matches_the_schema() {
             assert!(stderr.contains("not comparable: versions"), "{stderr}");
         }
         if !usable {
-            assert!(
-                stderr.contains("the second report is from a build"),
-                "{stderr}"
-            );
+            assert!(stderr.contains(reason), "{stderr}");
         }
     }
 }
