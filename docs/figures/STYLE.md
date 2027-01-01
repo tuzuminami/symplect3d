@@ -1,6 +1,6 @@
 # Figure style
 
-Every figure in the README and in the guide is one of two things: a photograph-like render, or a **plate**, a drawing computed from the code. All plates are made by one script and share the rules below.
+Every figure in the README and in the guide is one of two things: a photograph-like render, or a **plate**, a drawing computed from the code. All plates are made by one script and share the rules below. The one exception is the sheet of `scripts/sound_sheet.py`, which the guide shows as the tool writes it.
 
 ```bash
 python3 docs/figures/build.py --plates-only   # the plates

@@ -107,6 +107,7 @@ Run these in a clone of the repository ([how to get one](#draw-your-first-pictur
 | See a slug and the trail it leaves | `cargo run --release --example garden_slug -- 1 960 540 4 out/slug` |
 | Try a lens with depth of field, bloom and HDR files | `cargo run --release --example lens_and_light` |
 | See clothes follow a skeleton | `cargo run --release --example dressed_mannequin` |
+| Hear stones fall and roll, in time with the picture | `cargo run --release --example falling_stones -- out/falling_stones` |
 | Learn how long a render takes on your computer | `cargo run --release -- benchmark` |
 
 ## One calculation, two pictures
@@ -257,6 +258,18 @@ On the left, every point of the clothes copies the weights of the nearest point 
 ```bash
 cargo run --release --example dressed_mannequin -- 1280 480 4 out/dressed_mannequin
 ```
+
+### Stones that you can hear
+
+<p><img src="docs/images/examples/falling-stones.jpg" width="100%" alt="A paved limestone ramp that levels out. Four gray angular stones roll at its foot, and the two largest touch."></p>
+
+Six stones fall onto a ramp, roll and hit each other. Each collision of the simulation places its own sound: fast blows are louder, large stones are lower, and the camera decides the side. The sounds are computed too, with no recording as a model, and no person has judged them by ear yet.
+
+```bash
+cargo run --release --example falling_stones -- out/falling_stones 960 540 4
+```
+
+The program writes the pictures, `mix.wav` and `events.json`. The [guide](docs/guide.md#hear-stones-fall) shows how to join them into a film and how to check the times in a figure.
 
 ## The ideas behind the pictures
 

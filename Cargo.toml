@@ -36,6 +36,10 @@ wgpu = { version = "26.0.1", optional = true, default-features = false, features
 ] }
 
 [[example]]
+name = "falling_stones"
+test = true
+
+[[example]]
 name = "gpu_particles"
 required-features = ["wgpu"]
 
