@@ -55,9 +55,9 @@ All numbers in this chapter come from one Mac. The tool versions are those of v0
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
 | `cargo test --locked` | **1251 passed, 0 failed**, 11 ignored · 344 library + 61 command line + 748 integration + 19 examples + 79 documentation · 0 compiler warnings |
 | `cargo test --locked --features adult-motion` | **1259 passed, 0 failed**, 11 ignored |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1294 passed, 0 failed**, 11 ignored · includes the 13 tests of `tests/gpu.rs` and the 6 of `tests/gpu_render.rs` on the Apple M3 Pro through Metal |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1295 passed, 0 failed**, 11 ignored · includes the 13 tests of `tests/gpu.rs` and the 6 of `tests/gpu_render.rs` on the Apple M3 Pro through Metal |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy also with `--features wgpu`, `--features adult-motion` and `--all-features`; rustdoc also with `--features wgpu` and `--all-features` |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **264 passed, 0 failed** |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py scripts/test_check_gpu_ci.py` | **274 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · also `--check-deps` |
 | Wind audio · `sunset_pole_clouds` · 3.00 s | `9.7 ms` (median of 9 runs) · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | Wind audio · `snow_shore_macro` · 3.00 s | `7.9 ms` (median of 9 runs) · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |

@@ -33,7 +33,7 @@ These already hold for the project. A failure blocks the release.
 | U03, L01 | Unwritable destinations | for example `--out` naming a file | exit 1, no success line or new QA report | `release_check.py`, CI |
 | M01 | Tests, including the image bits of `tests/scenes.rs` | `cargo test --locked` | exit 0 | CI on Linux (Rust 1.85.0 and stable) and Windows; on macOS after merges and daily |
 | M02 | Format, lint and rustdoc | `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps`, the last two also with `--features wgpu` | exit 0 | CI on Linux |
-| M01 | Python tests | `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_farm.py scripts/test_pgo.py scripts/test_release_check.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | exit 0 | CI on Linux |
+| M01 | Python tests | `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_farm.py scripts/test_pgo.py scripts/test_release_check.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py scripts/test_check_gpu_ci.py` | exit 0 | CI on Linux |
 
 ## Budgets
 

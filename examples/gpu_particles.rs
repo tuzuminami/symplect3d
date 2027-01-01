@@ -77,13 +77,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     report(&cpu_name, begin, &on_cpu);
 
-    let modes = [(true, "native f32"), (false, "integers only")];
-    for (native, arithmetic) in modes {
+    for native in [true, false] {
         gpu.set_native(native);
         if gpu.native() != native {
             println!("{}: its rounding differs from the CPU", gpu.info());
             continue;
         }
+        // What the GPU does now names the comparison, not what was asked for.
+        let arithmetic = if gpu.native() {
+            "native f32"
+        } else {
+            "integers only"
+        };
         // Compile the kernel outside the timer.
         let mut warmup = ParticleField::with_capacity(1);
         warmup.push(Vec3::ZERO, Vec3::NEG_Y, 0.004);
@@ -98,8 +103,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("the GPU state differs from the CPU state".into());
         }
         println!(
-            "compared {} words of {arithmetic} GPU state with the CPU: equal",
-            state_bits(&on_gpu).count()
+            "compared {} words of {arithmetic} GPU state after {} steps with the CPU: equal",
+            state_bits(&on_gpu).count(),
+            times.len()
         );
     }
     Ok(())

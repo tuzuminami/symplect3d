@@ -2,6 +2,9 @@
 //!
 //! Machines without any adapter skip these tests. Set `SYMPLECT3D_REQUIRE_GPU=1` to
 //! fail instead. Mesa's lavapipe and llvmpipe drivers run them without a GPU.
+//!
+//! On an adapter without native f32 that matches the CPU, the tests check integer
+//! arithmetic only. Set `SYMPLECT3D_REQUIRE_NATIVE_F32=1` to fail there instead.
 #![cfg(feature = "wgpu")]
 // Powers of two are exact here, and the tests compare bits with the same process.
 #![allow(clippy::disallowed_methods)]
@@ -25,6 +28,12 @@ fn each_gpu(check: impl Fn(&Gpu)) {
         let gpu = Gpu::open_where(|info| adapters.next() == Some(index) && info == wanted)
             .unwrap_or_else(|e| panic!("cannot open adapter {index} ({wanted}): {e}"));
         eprintln!("testing {wanted}");
+        let required = std::env::var("SYMPLECT3D_REQUIRE_NATIVE_F32").as_deref() == Ok("1");
+        assert!(
+            !required || gpu.native(),
+            "native f32 is required, but Gpu::open turned it off on {wanted}: no indirect \
+             execution, or its f32 rounding or noise differs from the CPU"
+        );
         check(&gpu);
     }
 }
