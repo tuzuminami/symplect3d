@@ -91,20 +91,6 @@ WGPU_BACKEND=vulkan LP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
 
 软件回退结果仅用于逻辑验证，不可作为 NVIDIA 硬件验证或性能证据。
 
-### CI 使用 lavapipe 检查的内容
-
-[Checks](../.github/workflows/checks.yml) 中的任务 `GPU on lavapipe / Linux` 在每个 Pull Request 和 `main` 上运行，使用 stable 版 Rust 和 Mesa 的 lavapipe，运行环境没有 GPU。内容如下：
-
-- 逐个运行（`--test-threads=1`）`tests/gpu.rs`、`tests/gpu_render.rs` 库和可执行文件的单元测试以及命令行的 GPU 测试。由于设置了 `SYMPLECT3D_REQUIRE_GPU=1`，找不到适配器时测试会失败，而不是跳过。
-- 以 20,000 个粒子、20 步运行 `gpu_particles`，分别用原生运算和整数运算逐位比较 CPU 与 GPU 的状态。
-- 以 640×360、1 个采样对两个内置场景运行 `parity`。
-
-日志中会记录驱动的名称和版本。测试中的粒子与渲染比较以及 `gpu_particles` 会输出 `compared` 行，`parity` 会输出表格。其他测试记录测试名称和结果。
-
-**通过能说明什么：** 在 lavapipe 上，着色器和比较逻辑没有退化。噪声、运算和粒子内核必须返回与 CPU 相同的位，因此哪怕相差一位也会失败。渲染器只需保持在 `parity` 的阈值之内，因此比阈值更小的着色器改动会通过。
-
-**不能说明什么：** 不能说明包括其他厂商在内的真实 GPU 及其驱动的行为。lavapipe 在 CPU 上运行，本身不会融合或重排运算，因此不会检验 `gpu::NATIVE` 针对这类驱动的防护。布料、软体和刚体没有 GPU 代码，因此没有任何检查在 CPU 与 GPU 之间比较它们的物理结果。速度方面也无法说明。
-
 ## 4. 记录验证证据
 
 请遵循 [AGENTS.md](../AGENTS.md) 与 [CONTRIBUTING.md](../CONTRIBUTING.md)：
@@ -112,3 +98,21 @@ WGPU_BACKEND=vulkan LP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
 - 明确区分实测数据、估算值与尚未验证的环境。
 - 记录精确的提交 SHA、Rust 版本、系统与驱动版本、适配器名称、后端（`metal` / `vulkan` / `dx12`）、运行命令、`parity` 指标及逐位一致的状态哈希。
 - 将生成的证据保存在被 Git 忽略的 `out/` 目录中，分享前确认不含本机主目录路径。
+
+## CI 使用 lavapipe 检查的内容
+
+[Checks](../.github/workflows/checks.yml) 中的任务 `GPU on lavapipe / Linux` 在每个 Pull Request 和 `main` 上运行，使用 stable 版 Rust 和 Mesa 的 lavapipe，运行环境没有 GPU。内容如下：
+
+- 逐个运行（`--test-threads=1`）`tests/gpu.rs` 和 `tests/gpu_render.rs`。由于设置了 `SYMPLECT3D_REQUIRE_GPU=1`，找不到适配器时测试会失败，而不是跳过。同时设置了 `SYMPLECT3D_REQUIRE_NATIVE_F32=1`，因此如果某个适配器上 `Gpu::open` 关闭了原生 f32，测试会失败，而不是只用整数运算继续。
+- 在启用 `wgpu` feature 的情况下，运行库和可执行文件的单元测试以及命令行测试（`tests/cli.rs` 和 `tests/cli_json.rs`）。
+- 在没有适配器的情况下再次运行 GPU 测试。`tests/gpu.rs` 和 `tests/gpu_render.rs` 的每个测试，以及需要适配器的那个单元测试和命令行测试，都必须以 `no GPU adapter found` 失败。
+- 以 20,000 个粒子、20 步运行 `gpu_particles`，分别用原生运算和整数运算逐位比较 CPU 与 GPU 的状态。
+- 以 640×360、1 个采样对两个内置场景运行 `parity`。
+
+日志中会记录驱动的名称和版本。测试中的粒子与渲染比较以及 `gpu_particles` 会输出 `compared` 行，`parity` 会输出表格。其他测试记录测试名称和结果。
+
+测试被 `ignore` 时整体仍会成功，`gpu_particles` 只做了两项比较中的一项时也会成功。因此由 [`scripts/check_gpu_ci.py`](../scripts/check_gpu_ci.py) 读取输出。在两个 GPU 测试文件中出现被忽略或被过滤掉的测试、测试或比较的数量少于预期、缺少任意一项 120,000 个字的粒子比较，或任一场景没有通过结果时，任务会失败。有意删除某个测试或比较时，请修改脚本中的数量。
+
+**通过能说明什么：** 在 lavapipe 上，着色器和比较逻辑没有退化。噪声、运算和粒子内核必须返回与 CPU 相同的位，因此结果哪怕只相差一位也会失败。渲染器只需保持在 `parity` 的阈值之内，因此比阈值更小的着色器改动会通过。
+
+**不能说明什么：** 不能说明包括其他厂商在内的真实 GPU 及其驱动的行为。lavapipe 在 CPU 上运行，本身不会融合或重排运算，因此不会检验 `gpu::NATIVE` 针对这类驱动的防护。布料、软体和刚体没有 GPU 代码，因此没有任何检查在 CPU 与 GPU 之间比较它们的物理结果。速度方面也无法说明。

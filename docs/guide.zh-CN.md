@@ -57,7 +57,7 @@
 | `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**，11 ignored |
 | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1261 passed, 0 failed**，11 ignored · 包含在 Apple M3 Pro 上通过 Metal 运行的 `tests/gpu.rs` 中 13 项和 `tests/gpu_render.rs` 中 6 项测试 |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy 在 `--features wgpu`、`--features adult-motion` 和 `--all-features` 下同样通过，rustdoc 在 `--features wgpu` 和 `--all-features` 下同样通过 |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **264 passed, 0 failed** |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py scripts/test_check_gpu_ci.py` | **272 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` 同样通过 |
 | 风声 · `sunset_pole_clouds` · 3.00 秒 | `9.7 ms`（9 次的中位数） · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | 风声 · `snow_shore_macro` · 3.00 秒 | `7.9 ms`（9 次的中位数） · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |
