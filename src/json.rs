@@ -3,6 +3,7 @@
 use std::fmt;
 
 /// A JSON value as text.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Json(String);
 
 impl fmt::Display for Json {

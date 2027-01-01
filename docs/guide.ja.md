@@ -45,7 +45,7 @@
 
 ### macOS での実測 · 2027-01-01 JST
 
-この章の数値は、すべて 1 台の Mac で得たものです。テスト件数とツールのバージョンは v0.6.0 のものです。音声の時間は v0.4.0 のコードで、スモークレンダリングの所要時間は v0.3.0 と v0.2.0 で測定した値で、どちらも測り直していません。音声の時間を計測したときの load average は約 4 でした。
+この章の数値は、すべて 1 台の Mac で得たものです。ツールのバージョンは v0.6.0 のものです。テスト件数には、それ以降の変更も含みます。音声の時間は v0.4.0 のコードで、スモークレンダリングの所要時間は v0.3.0 と v0.2.0 で測定した値で、どちらも測り直していません。音声の時間を計測したときの load average は約 4 でした。
 
 | 項目 | この Mac での実測値 |
 | --- | --- |
@@ -53,9 +53,9 @@
 | CPU / GPU / RAM | Apple M3 Pro · 高性能 5 コア + 高効率 6 コア · 14 コア GPU · 18 GB RAM |
 | Rust / Cargo | `1.101.0` · Clippy、rustdoc、テストは `1.85.0` でも成功 |
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
-| `cargo test --locked` | **1221 passed, 0 failed**、11 ignored · ライブラリ 344 + コマンドライン 38 + 統合 741 + サンプル 19 + ドキュメント 79 · コンパイラ警告 0 |
-| `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**、11 ignored |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1262 passed, 0 failed**、11 ignored · Apple M3 Pro（Metal）で実行する `tests/gpu.rs` の 13 件と `tests/gpu_render.rs` の 6 件を含む |
+| `cargo test --locked` | **1251 passed, 0 failed**、11 ignored · ライブラリ 344 + コマンドライン 61 + 統合 748 + サンプル 19 + ドキュメント 79 · コンパイラ警告 0 |
+| `cargo test --locked --features adult-motion` | **1259 passed, 0 failed**、11 ignored |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1295 passed, 0 failed**、11 ignored · Apple M3 Pro（Metal）で実行する `tests/gpu.rs` の 13 件と `tests/gpu_render.rs` の 6 件を含む |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy は `--features wgpu`、`--features adult-motion`、`--all-features` でも、rustdoc は `--features wgpu` と `--all-features` でも同じ |
 | `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py scripts/test_check_gpu_ci.py` | **274 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` も同じ |
@@ -619,12 +619,15 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 | `benchmark` | `--width`, `--height`, `--runs`, `--threads`, `--estimate`, `--json` | このコンピューターでの描画時間と、予定しているフレームの見積もり |
 | `autotune` | `--width`, `--height`, `--runs`, `--json` | スレッド数の目安。設定は変えない |
 | `parity` | `--scene`, `--width`, `--height`, `--frame`, `--samples`, `--runs`, `--threads`, `--json`, `--gpu-allow-software` | 同じフレームの CPU と GPU の所要時間と、画像の差。feature `wgpu` が必要 |
+| `parity report` | `--json`, `--threads`, `--gpu-allow-software` | 共有用の JSON ファイル。GPU の粒子の状態が各ステップで CPU とビット単位で一致するかと、画像の差を記録する。feature `wgpu` が必要 |
+| `parity compare` | `<a.json>`、`<b.json>` | 2 つのファイルの粒子の状態が最初に違うステップ。どのビルドでも使える |
 
 - `--scene` は `sunset_pole_clouds`（`pole`、既定）と `snow_shore_macro`（`shore`）に対応します。`--pass` は `beauty`、`clay`、`both`（既定）、`split`、`timeline` から選びます。
 - 幅、高さ、フレーム数、fps、サンプル数には正の整数を指定します。上限は各辺 32,768 px、1 フレーム 67,108,864 画素、1 画素 16,777,216 サンプルです。フレーム番号は 0 始まりで、`u32` の範囲内に収めます。
 - `--region X,Y,W,H` は、フレームのうちその部分だけを描きます。画素は全体を描いたときと同じビットになり、レポートと `geometry_hash` はその領域のものです。
 - `--shutter` には、180（半フレーム）のように 360 を割り切る角度を指定します。画素の各サンプルが別々の瞬間を写します。サンプル数が 1 だと、ぶれは出ません。動く形は、多くてもサンプル数と同じ枚数の鮮明な像になり、カメラは静止したままで、すべての瞬間をまとめて準備します。
 - `--gpu` は GPU で描きます。feature `wgpu` が必要です。すべての `--pass` と、`--region`、`--shutter`、`--qa-json` に対応し、サンプル数は 4,096 までです。動きのファイルは引き続き CPU で計算します。この feature がないビルドでは、`--gpu` と `parity` は終了コード `2` で終わり、ビルド方法を表示します。`--proof` とは併用できず、指定すると終了コード `2` で終わります。証明は CPU が出力するバイト列を記録するためです。
+- `parity report` は、異なる GPU のファイルを比べられるように、いつも同じ小さな処理を行います。粒子の状態はビット単位の一致が必要ですが、画像は `parity` のしきい値に収まれば合格です。布、軟体、剛体は CPU だけで動くため、対象外です。`parity compare` は、状態がファイルどうしで、または CPU と違えば終了コード `1` で終わります。比較できない場合も `1` です。これに当たるのは、版や設定が違う場合、ソースが不明な場合、commit が違って CPU の状態も違う場合です。詳しくは[お使いの GPU の結果を共有する](gpu-verification.ja.md#5-お使いの-gpu-の結果を共有する)を参照してください。
 - `--motion <path.flo>` は、各画素の次フレームまでの動きを Middlebury 形式の `.flo` ファイルに書き出し、`_mask.png`（0 不明、64 画面外、128 隠れる、255 見える）と `_ids.png`（面 ID）を添えます。複数フレームでは各ファイル名にフレーム番号が付きます。水面と空には、`--motion-background` を指定しないかぎり動きがありません。
 - `--motion` に追加できるオプションは 3 つです。`--motion` だけで書き出すファイルは変わりません。ただし `--motion-background` は、不明だった画素を埋めます。`--motion-background` は空、雲、水面に動きを与えます。これは近似です。雲は平均の奥行きにある 1 点として動き、水面はさざ波とともに流れながら波で上下します。`--motion-backward` は前のフレームへの動きを `_back.flo` と `_back_mask.png` に追加します。フレーム 0 ではすべて不明です。`--motion-masks` は `_validity.png`（後ろ向きの動きがあれば `_back_validity.png` も）を追加します。255 は安全にワープできる、192 はいずれかのフレームで物体の縁にある、128 は隠れる、64 は画面外、0 は不明です。ワープした絵を比べるときは、255 の画素だけを使います。
 - `--profile` は `legacy`（既定、v0.3.0 の音）か `balanced` です。legacy の音はエネルギーの大半が 200 Hz 未満にあり、小さなスピーカーでは再生できません。`balanced` は低いうなりを弱め、風の強まりや波に合わせて変化する流れの音と高い擦過音を加えます。30 秒の音声で 200 Hz 未満のエネルギーの割合は、風が 81% から 31% に、波が 88% から 16% に下がります。`asmr-snow` と `asmr-surf` は近くで聞く静かな場所の音で、`--scene` とは併用できません。200 Hz 未満のエネルギーの割合は 0.3% 未満です。録音ではなく、モデルによる合成音です。
@@ -1369,6 +1372,7 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 | `src/hdr.rs` | 線形画像、合成用バッファー、16 ビット PNG、Radiance HDR、OpenEXR |
 | `src/post.rs` | トーンカーブの前の露出とブルーム（Beauty のみ） |
 | `src/machine.rs` | コマンドライン専用（非公開）: `info`、`benchmark`、`autotune`、`parity` |
+| `src/parity_report.rs`, `src/parity_report/` | コマンドライン専用（非公開）: `parity report`、`parity compare` |
 | `src/output.rs` | PNG、レポート、WAV を、書き込み完了後に指定の名前へ変更する非公開モジュール |
 | `src/scenes/` | すぐ動かせる組み込みシーン（`sunset_pole_clouds`、`snow_shore_macro`） |
 | `examples/cloth_drape.rs` | 4 種類の布を球に落とし、所要時間と状態のハッシュを表示して OBJ メッシュを書き出す例 |

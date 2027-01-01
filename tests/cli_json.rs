@@ -553,10 +553,39 @@ fn errors_can_be_json() {
         &["info", "--unknown"],
         &["list-scenes", "--json"],
         &["sfx", "inspect", "名前", "--json"],
+        &["parity", "名前"],
+        &["parity", "compare", "a.json"],
+        &["parity", "compare", "a.json", "b.json", "c.json"],
+        &["parity", "compare", "a.json", "b.json", "--json", "c.json"],
+        &["parity", "compare", "--json", "a.json", "b.json"],
+        &[
+            "parity",
+            "compare",
+            "a.json",
+            "b.json",
+            "--gpu-allow-software",
+        ],
+        &["parity", "report", "名前"],
+        &["parity", "report", "--runs", "2"],
         &["名前"],
     ] {
         let (code, message) = fail(&dir, args, 2);
         assert_eq!(code, "invalid_arguments", "{message}");
+    }
+    // Wherever an option is, it is the mistake, not the number of files that it leaves.
+    for args in [
+        "--json a.json b.json",
+        "a.json --json b.json",
+        "a.json b.json --json",
+        "--gpu-allow-software a.json b.json",
+        "a.json b.json --gpu-allow-software",
+    ] {
+        let args: Vec<_> = ["parity", "compare"]
+            .into_iter()
+            .chain(args.split(' '))
+            .collect();
+        let (_, message) = fail(&dir, &args, 2);
+        assert_eq!(message, "parity compare takes no options", "{args:?}");
     }
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
 
@@ -723,8 +752,7 @@ fn arguments_that_are_not_utf8_also_fail_with_json() {
     );
 }
 
-/// The rules of JSON Schema that `docs/sound-catalog.schema.json` uses. Returns what is wrong
-/// with a value. A field that the schema does not describe is wrong here, although readers
+/// The rules of JSON Schema that the schemas in `docs` use. Returns what is wrong with a value. A field that the schema does not describe is wrong here, although readers
 /// should ignore one.
 fn problems(value: &Value, rule: &Value, schema: &Value, at: &str, found: &mut Vec<String>) {
     let Object(rules) = rule else {
@@ -772,6 +800,23 @@ fn problems(value: &Value, rule: &Value, schema: &Value, at: &str, found: &mut V
             ("minLength", Text(text)) if (text.len() as f64) < rule.number() => {
                 fail("too short".into());
             }
+            ("pattern", Text(text)) if rule.text() == "\\S" => {
+                if text.trim().is_empty() {
+                    fail("blank".into());
+                }
+            }
+            ("pattern", Text(text)) => {
+                let digits = match rule.text() {
+                    "^[0-9a-f]{16}$" => {
+                        text.len() == 16 && !text.contains(|c: char| c.is_ascii_uppercase())
+                    }
+                    "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$" => matches!(text.len(), 40 | 64),
+                    other => panic!("this test does not know the pattern {other:?}"),
+                };
+                if !digits || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    fail("not a hash".into());
+                }
+            }
             ("minItems", List(items)) if (items.len() as f64) < rule.number() => {
                 fail("too few items".into());
             }
@@ -799,7 +844,7 @@ fn problems(value: &Value, rule: &Value, schema: &Value, at: &str, found: &mut V
             ("properties" | "items", _) => {}
             (
                 "const" | "enum" | "minimum" | "exclusiveMinimum" | "maximum" | "minLength"
-                | "minItems" | "required",
+                | "minItems" | "pattern" | "required",
                 _,
             ) => {}
             (other, _) => panic!("this test does not know the rule {other:?}"),
@@ -1121,4 +1166,363 @@ fn the_settings_of_a_sound_reach_its_json_and_its_file() {
     // Nothing but the one file.
     assert_eq!(fs::read_dir(dir.0.join("out")).unwrap().count(), 1);
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+/// The report of one adapter, which the documentation links to. It was written by
+/// `parity report`, so these tests need no GPU.
+const RECORDED: &str = include_str!("../docs/parity-reports/apple-m3-pro-metal.json");
+
+/// What is wrong with a file of `parity report`.
+fn parity_problems(report: &Value) -> Vec<String> {
+    let schema = parse(include_str!("../docs/parity-report.schema.json")).unwrap();
+    let mut found = Vec::new();
+    problems(report, &schema, &schema, "", &mut found);
+    found
+}
+
+#[test]
+fn the_recorded_parity_report_matches_its_schema() {
+    let good = parse(RECORDED).unwrap();
+    assert_eq!(parity_problems(&good), [] as [String; 0]);
+    let hashes = good["particles"]["cpu"]["step_hashes"].items();
+    assert_eq!(hashes.len(), 20);
+
+    // An adapter that rounds unlike the CPU, and a build that knows nothing about itself.
+    let mut other = good.clone();
+    for (path, name) in [
+        ("particles", "gpu_native"),
+        ("generator", "git_commit"),
+        ("generator", "git_dirty"),
+        ("", "os_version"),
+        ("images/scenes/0/beauty", "psnr_db"),
+        ("images/scenes/1", "beauty"),
+        ("images/scenes/1", "clay"),
+    ] {
+        field(&mut other, path).insert(name.into(), Null).unwrap();
+    }
+    assert_eq!(parity_problems(&other), [] as [String; 0]);
+}
+
+#[test]
+fn the_schema_of_parity_reports_finds_wrong_documents() {
+    let good = parse(RECORDED).unwrap();
+    let text = |s: &str| Some(Text(s.into()));
+    for (path, name, value) in [
+        ("", "schema", text("symplect3d.render_proof")),
+        ("", "schema_version", Some(Number(2.0))),
+        ("", "pass", None),
+        // Fields that would tell who made the report.
+        ("", "host", text("name")),
+        ("generator", "user", text("name")),
+        ("adapter", "path", text("name")),
+        ("generator", "git_commit", Some(Number(1.0))),
+        ("generator", "git_commit", text("unknown")),
+        ("generator", "version", text("   ")),
+        ("particles", "workload", text("   ")),
+        ("adapter", "software", Some(Null)),
+        ("particles", "comparison", text("threshold")),
+        ("particles", "initial_hash", text("3357987308E37974")),
+        ("particles/cpu", "step_hashes", Some(List(vec![]))),
+        ("particles/cpu", "one_launch_hash", text("bc81b0a0")),
+        ("particles/gpu_native", "equal", None),
+        (
+            "particles/gpu_exact",
+            "first_different_step",
+            Some(Number(0.0)),
+        ),
+        ("images", "comparison", text("bit_exact")),
+        ("images", "scenes", Some(List(vec![]))),
+        ("images/scenes/1/clay", "ssim", Some(Number(1.5))),
+        ("images/scenes/1/clay", "ssim", Some(Number(-1.5))),
+        ("images/scenes/1/clay", "ssim", Some(Null)),
+        ("images/scenes/1/clay", "psnr_db", Some(Number(-1.0))),
+        ("images/scenes/1/clay", "outlier_pct", Some(Number(-1.0))),
+        ("images/scenes/1/clay", "outlier_pct", Some(Null)),
+        ("images/scenes/1", "clay", text("equal")),
+        ("images/limits", "min_ssim", Some(Number(1.5))),
+        ("images/limits", "min_psnr_db", Some(Number(-1.0))),
+        ("images/scenes/1", "depth_mismatch_px", Some(Number(0.5))),
+    ] {
+        let mut bad = good.clone();
+        let fields = field(&mut bad, path);
+        match value {
+            Some(value) => fields.insert(name.into(), value),
+            None => fields.remove(name),
+        };
+        assert!(!parity_problems(&bad).is_empty(), "{path}/{name}");
+    }
+}
+
+/// The fifth and the last state of the recorded simulation.
+const STATE_5: &str = "c1f15df969f0ea44";
+const STATE_20: &str = "bc81b0a03c94d436";
+
+#[test]
+fn compare_finds_the_first_step_that_differs() {
+    let dir = Scratch::new();
+    let write = |name: &str, text: &str| fs::write(dir.0.join(name), text).unwrap();
+    let compare = ["parity", "compare", "a.json", "b.json"];
+    write("a.json", RECORDED);
+    // The system and the adapter may differ.
+    let other = RECORDED
+        .replace("Apple M3 Pro", "Another GPU")
+        .replace("\"metal\"", "\"vulkan\"")
+        .replace("\"macos\"", "\"linux\"");
+    write("b.json", &other);
+    let output = dir.run(&compare, 0);
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Another GPU (vulkan, hardware)"), "{text}");
+    for name in ["CPU   ", "NATIVE", "EXACT "] {
+        let line = format!("  {name}    the same in all 20 steps\n");
+        assert!(text.contains(&line), "{text}");
+    }
+    assert!(
+        text.ends_with("SAME particle states (CPU, NATIVE, EXACT)\n"),
+        "{text}"
+    );
+
+    // One bit of a hash, on the CPU and the GPU alike, so that the file itself stays valid.
+    assert_eq!(other.matches(STATE_5).count(), 3);
+    write("b.json", &other.replace(STATE_5, "c1f15df969f0ea45"));
+    let (code, message) = fail(&dir, &compare, 1);
+    assert_eq!(code, "parity_differs");
+    assert_eq!(message, "the particle states differ from step 5 (CPU)");
+
+    // Only on the GPU with its own floats, which the file has to say itself.
+    let (before, after) = other.split_once("\"gpu_native\"").unwrap();
+    let (native, after) = after.split_once("\"gpu_exact\"").unwrap();
+    let native = native
+        .replace(STATE_5, "c1f15df969f0ea45")
+        .replace("\"equal\": true", "\"equal\": false")
+        .replace("step\": null", "step\": 5");
+    // The passes of the particles and of the whole report.
+    let (exact, end) = after.split_once("\"pass\": true").unwrap();
+    let (images, end) = end.rsplit_once("\"pass\": true").unwrap();
+    write(
+        "b.json",
+        &format!(
+            "{before}\"gpu_native\"{native}\"gpu_exact\"{exact}\"pass\": false{images}\"pass\": false{end}"
+        ),
+    );
+    let (code, message) = fail(&dir, &compare, 1);
+    assert_eq!(code, "parity_differs", "{message}");
+    assert_eq!(message, "the particle states differ from step 5 (NATIVE)");
+}
+
+#[test]
+fn compare_does_not_judge_reports_of_different_conditions() {
+    let dir = Scratch::new();
+    let write = |name: &str, text: &str| fs::write(dir.0.join(name), text).unwrap();
+    let compare = ["parity", "compare", "a.json", "b.json"];
+    write("a.json", RECORDED);
+    let recorded = parse(RECORDED).unwrap();
+    let commit = recorded["generator"]["git_commit"].text();
+    let version = format!("\"version\": {:?}", recorded["generator"]["version"].text());
+    for (from, to, why) in [
+        (version.as_str(), "\"version\": \"0.0.1\"", "versions "),
+        // The states on the CPU differ below, so the code does.
+        (
+            commit,
+            "0123456789012345678901234567890123456789",
+            "commits ",
+        ),
+        (
+            "\"particles\": 20000",
+            "\"particles\": 10000",
+            "particle counts 20000 and 10000",
+        ),
+        ("\"samples\": 1", "\"samples\": 4", "pictures 640x360 1 spp"),
+        (
+            "\"git_dirty\": false",
+            "\"git_dirty\": true",
+            "the second report is from a build",
+        ),
+        (
+            "\"git_dirty\": false",
+            "\"git_dirty\": null",
+            "the second report is from a build",
+        ),
+    ] {
+        // Different states do not matter either.
+        let other = RECORDED.replace(STATE_5, STATE_20);
+        assert!(other.contains(from), "{from}");
+        write("b.json", &other.replace(from, to));
+        let (code, message) = fail(&dir, &compare, 1);
+        assert_eq!(code, "not_comparable", "{message}");
+        let start = format!("the reports are not comparable: {why}");
+        assert!(message.starts_with(&start), "{message}");
+        let output = dir.run(&compare, 1);
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            !text.contains("SAME") && !text.contains("the same"),
+            "{text}"
+        );
+        assert!(!text.contains("    differ "), "{text}");
+    }
+}
+
+/// A change of other code keeps the states on the CPU. So the recorded report stays useful
+/// for later commits of its version.
+#[test]
+fn compare_takes_other_commits_with_the_same_states_on_the_cpu() {
+    let dir = Scratch::new();
+    let recorded = parse(RECORDED).unwrap();
+    let commit = recorded["generator"]["git_commit"].text();
+    let other = RECORDED.replace(commit, "0123456789012345678901234567890123456789");
+    fs::write(dir.0.join("a.json"), RECORDED).unwrap();
+    fs::write(dir.0.join("b.json"), other).unwrap();
+    let output = dir.run(&["parity", "compare", "a.json", "b.json"], 0);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("note  the commits differ, but"), "{text}");
+    assert!(text.contains("\nSAME particle states"), "{text}");
+}
+
+/// Otherwise a file could tell the result of its own comparison.
+#[cfg(unix)]
+#[test]
+fn names_of_files_cannot_add_lines_to_the_output() {
+    let dir = Scratch::new();
+    let forged = "SAME particle states (CPU, NATIVE, EXACT)";
+    for (mark, shown) in [
+        ("\n", "\\n"),
+        ("\r", "\\r"),
+        ("\u{1b}[2K", "\\u{1b}[2K"),
+        ("\u{202e}", "\\u{202e}"),
+        ("\u{2028}", "\\u{2028}"),
+        ("\u{2029}", "\\u{2029}"),
+    ] {
+        let name = format!("b{mark}{forged}{mark}");
+        let path = dir.0.join(&name);
+        let compare = ["parity", "compare", "a.json", &name];
+        let shown = format!("b{shown}{forged}{shown}");
+        fs::write(dir.0.join("a.json"), RECORDED).unwrap();
+
+        // Missing, no regular file, no report, and a report with other states.
+        let mut outputs = vec![dir.run(&compare, 1)];
+        fs::create_dir(&path).unwrap();
+        outputs.push(dir.run(&compare, 1));
+        fs::remove_dir(&path).unwrap();
+        for text in ["{}".into(), RECORDED.replace(STATE_5, STATE_20)] {
+            fs::write(&path, text).unwrap();
+            outputs.push(dir.run(&compare, 1));
+        }
+        for output in outputs {
+            let text = [output.stdout, output.stderr].concat();
+            let text = String::from_utf8(text).unwrap();
+            assert!(text.contains(&shown), "{text}");
+            assert!(!text.contains(&name), "{text:?}");
+            assert!(!text.lines().any(|line| line.starts_with("SAME")), "{text}");
+        }
+    }
+}
+
+#[test]
+fn compare_refuses_files_that_are_no_reports() {
+    let dir = Scratch::new();
+    let write = |name: &str, text: &str| fs::write(dir.0.join(name), text).unwrap();
+    let compare = ["parity", "compare", "a.json", "b.json"];
+    write("a.json", RECORDED);
+    let (code, message) = fail(&dir, &compare, 1);
+    assert_eq!(code, "io_error");
+    assert!(message.starts_with("cannot read b.json: "), "{message}");
+    for (text, why) in [
+        (String::new(), ""),
+        ("{}".into(), "schema"),
+        (
+            RECORDED.replace("parity_report\"", "render_proof\""),
+            "schema must be \"symplect3d.parity_report\"",
+        ),
+        (
+            RECORDED.replace("\"schema_version\": 1", "\"schema_version\": 2"),
+            "this release reads schema_version 1, not 2",
+        ),
+        (
+            RECORDED.replacen(STATE_5, STATE_20, 1),
+            "the result of gpu_native does not match its hashes",
+        ),
+        (
+            RECORDED.replace("Apple M3 Pro", "\\u001b[2JApple"),
+            "a text has a control character",
+        ),
+        // No picture is like that.
+        (
+            RECORDED.replace("0.00043", "-1"),
+            "outlier_pct is out of range",
+        ),
+        (
+            RECORDED.replace("\"max_channel_diff\": 51", "\"max_channel_diff\": 0"),
+            "the numbers of beauty contradict each other",
+        ),
+        (" ".repeat(2 << 20), ""),
+    ] {
+        write("b.json", &text);
+        let (code, message) = fail(&dir, &compare, 1);
+        assert_eq!(code, "invalid_report", "{message}");
+        let start = "invalid parity report: ";
+        assert!(
+            message.starts_with(start) && message.contains("b.json"),
+            "{message}"
+        );
+        assert!(message.contains(why), "{message}");
+    }
+}
+
+/// The recorded report only shows the schema of one adapter.
+#[cfg(feature = "wgpu")]
+#[test]
+fn the_parity_report_of_this_gpu_matches_the_schema() {
+    if symplect3d::gpu::Gpu::list().is_empty() {
+        let required = std::env::var("SYMPLECT3D_REQUIRE_GPU").as_deref() == Ok("1");
+        assert!(!required, "no GPU adapter found");
+        eprintln!("skipped: no GPU adapter");
+        return;
+    }
+    let dir = Scratch::new();
+    let path = dir.0.join("private").join("report.json");
+    let args = ["parity", "report", "--gpu-allow-software", "--json"];
+    let output = dir.command(&args).arg(&path).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let report = dir.read("private/report.json");
+    assert_eq!(parity_problems(&report), [] as [String; 0]);
+    assert_eq!(report["pass"], Bool(true));
+    assert_eq!(
+        report["particles"]["cpu"]["one_launch_hash"],
+        Text(STATE_20.into())
+    );
+    // The command says at once if `parity compare` is not going to take the report.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let usable = report["generator"]["git_dirty"] == Bool(false);
+    let note = "parity compare will not accept this report";
+    assert_eq!(stdout.contains(note), !usable, "{stdout}");
+    // A build from a downloaded archive knows neither its commit nor whether it has changes.
+    let reason = if report["generator"]["git_commit"] == Null {
+        "the second report has no commit"
+    } else {
+        "the second report is from a build that may have uncommitted changes"
+    };
+    fs::write(dir.0.join("recorded.json"), RECORDED).unwrap();
+    // The recorded report stays at its version, which a later one cannot be compared with.
+    let same_version =
+        report["generator"]["version"] == parse(RECORDED).unwrap()["generator"]["version"];
+    for (first, comparable) in [
+        ("private/report.json", true),
+        ("recorded.json", same_version),
+    ] {
+        let compare = ["parity", "compare", first, "private/report.json"];
+        let output = dir.command(&compare).output().unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            output.status.success(),
+            usable && comparable,
+            "{first}: {stderr}"
+        );
+        if !comparable {
+            assert!(stderr.contains("not comparable: versions"), "{stderr}");
+        }
+        if !usable {
+            assert!(stderr.contains(reason), "{stderr}");
+        }
+    }
 }

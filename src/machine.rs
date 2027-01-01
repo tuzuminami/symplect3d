@@ -98,6 +98,22 @@ impl Hardware {
     }
 }
 
+/// The version of macOS, whose graphics driver is part of it. `None` on other systems, where
+/// the driver has a version of its own.
+#[cfg(feature = "wgpu")]
+pub fn os_version() -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let output = Command::new("/usr/sbin/sysctl")
+        .arg("kern.osproductversion")
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let version = field(&text, "kern.osproductversion")?;
+    (!version.is_empty()).then(|| version.into())
+}
+
 /// The value in the first line of the form `name: value`.
 fn field<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let mut fields = text.lines().filter_map(|line| line.split_once(':'));
@@ -316,7 +332,7 @@ fn repeat(rounds: u32, mut round: impl FnMut() -> io::Result<()>) -> io::Result<
     Ok(())
 }
 
-fn print_header(what: fmt::Arguments) -> io::Result<()> {
+pub fn print_header(what: fmt::Arguments) -> io::Result<()> {
     let model = Hardware::get().model.as_deref();
     print_line(format_args!(
         "symplect3d v{} on {} ({} {}), {what}",
@@ -492,6 +508,28 @@ fn compare_runs(
     })
 }
 
+/// The values that decide whether the pictures of a scene are close enough, and the result.
+#[cfg(feature = "wgpu")]
+pub fn measured(parity: &ParityReport) -> [(&'static str, Json); 5] {
+    let image = |diff: Option<ImageDiff>| {
+        diff.map(|diff| {
+            Json::object([
+                ("psnr_db", Json::number(diff.psnr_db, 2)),
+                ("ssim", Json::number(diff.ssim, 6)),
+                ("max_channel_diff", u32::from(diff.max_channel_diff).into()),
+                ("outlier_pct", Json::number(diff.outlier_pct, 5)),
+            ])
+        })
+    };
+    [
+        ("beauty", image(parity.beauty).into()),
+        ("clay", image(parity.clay).into()),
+        ("surface_mismatch_px", parity.surface_mismatch_px.into()),
+        ("depth_mismatch_px", parity.depth_mismatch_px.into()),
+        ("pass", parity.pass.into()),
+    ]
+}
+
 /// Renders the scenes on the CPU and on the GPU, times both and compares the pictures. Also
 /// says whether all of them, in every run, are close enough.
 #[cfg(feature = "wgpu")]
@@ -541,29 +579,15 @@ pub fn parity(
             "  Hits    {} px show another surface, {} px another depth | pass={}",
             parity.surface_mismatch_px, parity.depth_mismatch_px, parity.pass
         ))?;
-        let image = |diff: Option<ImageDiff>| {
-            diff.map(|diff| {
-                Json::object([
-                    ("psnr_db", Json::number(diff.psnr_db, 2)),
-                    ("ssim", Json::number(diff.ssim, 6)),
-                    ("max_channel_diff", u32::from(diff.max_channel_diff).into()),
-                    ("outlier_pct", Json::number(diff.outlier_pct, 5)),
-                ])
-            })
-        };
-        rows.push(Json::object([
+        let head = [
             ("scene", id.name().into()),
             ("cpu", Json::object(cpu.fields())),
             ("gpu", Json::object(other.fields())),
             ("gpu_first_ms", Json::number(first_ms, 3)),
             ("gpu_repeatable", repeatable.into()),
             ("speedup", Json::number(speedup, 3)),
-            ("beauty", image(parity.beauty).into()),
-            ("clay", image(parity.clay).into()),
-            ("surface_mismatch_px", parity.surface_mismatch_px.into()),
-            ("depth_mismatch_px", parity.depth_mismatch_px.into()),
-            ("pass", parity.pass.into()),
-        ]));
+        ];
+        rows.push(Json::object(head.into_iter().chain(measured(&parity))));
     }
     let info = gpu.info();
     let adapter = Json::object([

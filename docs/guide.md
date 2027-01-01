@@ -45,7 +45,7 @@ Rust and Cargo **1.85+** (Edition 2021) build the library and CLI. Optional tool
 
 ### Measured on macOS · 2027-01-01 JST
 
-All numbers in this chapter come from one Mac. The test counts and tool versions are those of v0.6.0. The audio timings were measured with the code of v0.4.0 and the smoke-render timings for v0.3.0 and v0.2.0, and neither was measured again. The load average was about 4 when the audio was timed.
+All numbers in this chapter come from one Mac. The tool versions are those of v0.6.0. The test counts also include the changes made since then. The audio timings were measured with the code of v0.4.0 and the smoke-render timings for v0.3.0 and v0.2.0, and neither was measured again. The load average was about 4 when the audio was timed.
 
 | Item | Measured on this Mac |
 | --- | --- |
@@ -53,9 +53,9 @@ All numbers in this chapter come from one Mac. The test counts and tool versions
 | CPU / GPU / RAM | Apple M3 Pro · 5 performance + 6 efficiency cores · 14-core GPU · 18 GB RAM |
 | Rust / Cargo | `1.101.0` · Clippy, rustdoc and the tests also pass on `1.85.0` |
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
-| `cargo test --locked` | **1221 passed, 0 failed**, 11 ignored · 344 library + 38 command line + 741 integration + 19 examples + 79 documentation · 0 compiler warnings |
-| `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**, 11 ignored |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1262 passed, 0 failed**, 11 ignored · includes the 13 tests of `tests/gpu.rs` and the 6 of `tests/gpu_render.rs` on the Apple M3 Pro through Metal |
+| `cargo test --locked` | **1251 passed, 0 failed**, 11 ignored · 344 library + 61 command line + 748 integration + 19 examples + 79 documentation · 0 compiler warnings |
+| `cargo test --locked --features adult-motion` | **1259 passed, 0 failed**, 11 ignored |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1295 passed, 0 failed**, 11 ignored · includes the 13 tests of `tests/gpu.rs` and the 6 of `tests/gpu_render.rs` on the Apple M3 Pro through Metal |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy also with `--features wgpu`, `--features adult-motion` and `--all-features`; rustdoc also with `--features wgpu` and `--all-features` |
 | `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py scripts/test_check_gpu_ci.py` | **274 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · also `--check-deps` |
@@ -619,12 +619,15 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 | `benchmark` | `--width`, `--height`, `--runs`, `--threads`, `--estimate`, `--json` | Render times on this computer and an estimate for a planned frame |
 | `autotune` | `--width`, `--height`, `--runs`, `--json` | A recommended number of threads; no setting is changed |
 | `parity` | `--scene`, `--width`, `--height`, `--frame`, `--samples`, `--runs`, `--threads`, `--json`, `--gpu-allow-software` | Times of the CPU and the GPU for the same frame, and the distance between their pictures. Needs the feature `wgpu` |
+| `parity report` | `--json`, `--threads`, `--gpu-allow-software` | A JSON file to share: whether a GPU gives the particle states of the CPU, bit for bit at every step, and the distance of its pictures. Needs the feature `wgpu` |
+| `parity compare` | `<a.json>`, `<b.json>` | The first step at which the particle states of two such files differ. Works in every build |
 
 - `--scene` accepts `sunset_pole_clouds` (`pole`, default) and `snow_shore_macro` (`shore`). `--pass` accepts `beauty`, `clay`, `both` (default), `split` and `timeline`.
 - Dimensions, frame count, fps and samples must be positive integers. Limits are 32,768 per side, 67,108,864 pixels per frame and 16,777,216 samples per pixel. Frame indices start at 0 and must fit `u32`.
 - `--region X,Y,W,H` renders only that part of the frame. Its pixels have the bits that they have in the whole frame, and the report and `geometry_hash` describe the region.
 - `--shutter` takes degrees that divide 360, such as 180 for half a frame. Every sample of a pixel then sees its own moment. With 1 sample there is no blur. A moving shape appears as up to as many sharp copies as there are samples, the camera stands still, and all moments are prepared at once.
 - `--gpu` draws on the GPU and needs the feature `wgpu`. It works with every `--pass`, `--region`, `--shutter` and `--qa-json`, with up to 4,096 samples. Motion files still come from the CPU. Without the feature, `--gpu` and `parity` exit with `2` and name the build command. It cannot be combined with `--proof`, which also exits with `2`: a proof records the bytes of the CPU.
+- `parity report` always does the same small piece of work, so that files from different GPUs are comparable. The particle states have to be equal bit for bit, while the pictures only have to be within the limits of `parity`. Cloth, soft bodies and rigid bodies run only on the CPU and are not part of it. `parity compare` exits with `1` if the states differ between the files or from the CPU, and also if the files are not comparable: with other versions or settings, with unknown sources, or with other commits whose states on the CPU differ. See [Share the result of your GPU](gpu-verification.md#5-share-the-result-of-your-gpu).
 - `--motion <path.flo>` writes the motion of each pixel to the next frame as a Middlebury `.flo` file, with `_mask.png` (0 unknown, 64 outside, 128 hidden, 255 visible) and `_ids.png` (surface IDs). With several frames, each name gains its frame number. Water and sky have no motion unless `--motion-background` is given.
 - Three options add to `--motion` and leave its files as they are, except that `--motion-background` fills in pixels that were unknown. `--motion-background` gives motion to the sky, the clouds and the water. It is an approximation: a cloud moves as one point at its mean depth, and water drifts with its ripples while the waves lift it. `--motion-backward` adds `_back.flo` and `_back_mask.png`, the motion to the previous frame, all unknown for frame 0. `--motion-masks` adds `_validity.png`, and with the backward motion `_back_validity.png`: 255 safe to warp, 192 at an edge of an object in either frame, 128 occluded, 64 outside, 0 unknown. To compare a warped picture, keep only the pixels with 255.
 - `--profile` is `legacy` (default), the sound of v0.3.0, or `balanced`. The legacy sound has most of its energy below 200 Hz, which small speakers cannot play. `balanced` rolls the rumble off and adds a rush and a hiss that follow the gusts and the waves. In 30 s clips, the share of the energy below 200 Hz falls from 81% to 31% for the wind and from 88% to 16% for the surf. `asmr-snow` and `asmr-surf` are close, quiet places that take no `--scene`. They keep the share below 200 Hz under 0.3%. They are models and not recordings.
@@ -1369,6 +1372,7 @@ Rows use columns. Read a row to see what a module depends on. The figure shows t
 | `src/hdr.rs` | Linear images, buffers for compositing, 16-bit PNG, Radiance HDR and OpenEXR |
 | `src/post.rs` | Exposure and bloom before the tone curve, for Beauty only |
 | `src/machine.rs` | Private to the command line: `info`, `benchmark`, `autotune` and `parity` |
+| `src/parity_report.rs`, `src/parity_report/` | Private to the command line: `parity report` and `parity compare` |
 | `src/output.rs` | Private writer that renames each PNG, report and WAV into place when it is complete |
 | `src/scenes/` | Runnable example scenes (`sunset_pole_clouds`, `snow_shore_macro`) |
 | `examples/cloth_drape.rs` | Drops four fabrics onto a ball, prints timings and state hashes, and writes OBJ meshes |
