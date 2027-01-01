@@ -451,6 +451,11 @@ fn particles_match_the_cpu_bit_for_bit_after_many_steps() {
                     .unwrap();
             }
             assert!(bits(&actual) == bits(&expected), "{}", gpu.info());
+            eprintln!(
+                "compared {} words of particle state with the CPU on {}: equal",
+                bits(&actual).len(),
+                gpu.info()
+            );
             assert_eq!(actual.radii, start.radii);
         }
     });

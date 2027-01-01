@@ -135,17 +135,17 @@ The six other files record what a script cannot verify. Each has `schema_version
 | `rev01.json` | `independent_review`, `human_approval`, `mutation_evidence` | `input_set_sha256`, `pr_head`, `tested_merge`, `jobs` |
 | `man01.json` | `gpu_tests` (C02), `visual_review` (Q02), `cargo_audit` (S01), `secret_scan` (S04) | |
 
-`jobs` maps each of `Rust 1.85.0 / Linux`, `Rust stable / Linux`, `Rust stable / Windows`, `Python scripts / Linux` and `Rust stable / macOS` to `{"result": "pass", "commit": "<40 hex>", "run_id": 1}`. `commit` is the candidate, or `tested_merge` for the jobs of Checks. `pr_head` is the candidate or the branch that it merged.
+`jobs` maps each of `Rust 1.85.0 / Linux`, `Rust stable / Linux`, `Rust stable / Windows`, `Python scripts / Linux`, `GPU on lavapipe / Linux` and `Rust stable / macOS` to `{"result": "pass", "commit": "<40 hex>", "run_id": 1}`. `commit` is the candidate, or `tested_merge` for the jobs of Checks. `pr_head` is the candidate or the branch that it merged.
 
 The gate compares the evidence with the checkout, rehashes the artifact and package files, reads every QA report and runs `check_provenance.py --check`. It cannot verify the attested items, the CI results, `tested_merge` or that a binary was built as `build.json` says. Check those against their sources.
 
 ## Manual checks
 
-CI does not run these. Add each command, tool version and result under "Manual checks" in the release notes, next to the contents of `record.md`, or write "not run" and why.
+CI does not run these on a real GPU or for the release. Add each command, tool version and result under "Manual checks" in the release notes, next to the contents of `record.md`, or write "not run" and why.
 
 | ID | Check | Command | Expected |
 | --- | --- | --- | --- |
-| C02 | GPU kernels match the CPU bit for bit, and GPU renders match it within the limits of `ParityReport` (CI only compiles them) | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | exit 0 |
+| C02 | GPU kernels match the CPU bit for bit, and GPU renders match it within the limits of `ParityReport` on a real GPU (CI runs them on lavapipe only) | `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | exit 0 |
 | Q02 | Independent image check with OpenCV, and look at the images | the smoke renders in [CONTRIBUTING.md](../CONTRIBUTING.md#smoke-renders) | `"pass": true` |
 | S01 | Known vulnerabilities in dependencies | `cargo audit` | exit 0, or each finding explained |
 | C04 | Public API against the previous release | `cargo semver-checks --baseline-rev vX.Y.Z` | exit 0 for a patch release |

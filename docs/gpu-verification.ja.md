@@ -91,6 +91,20 @@ WGPU_BACKEND=vulkan LP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
 
 ソフトウェアフォールバックでの結果は、ハードウェア NVIDIA 検証や性能測定の根拠としては扱いません。
 
+### CI が lavapipe で確認する内容
+
+[Checks](../.github/workflows/checks.yml) のジョブ `GPU on lavapipe / Linux` は、プルリクエストと `main` のたびに、stable の Rust と Mesa の lavapipe を使って GPU のない環境で実行します。内容は次のとおりです。
+
+- `tests/gpu.rs`、`tests/gpu_render.rs`、ライブラリとバイナリの単体テスト、コマンドラインの GPU テストを 1 件ずつ実行します（`--test-threads=1`）。`SYMPLECT3D_REQUIRE_GPU=1` を設定しているため、アダプタがない場合はスキップせず失敗します。
+- `gpu_particles` を 20,000 粒子、20 ステップで実行します。CPU と GPU の状態を、ネイティブ演算と整数演算の両方でビット単位で比較します。
+- 両方の組み込みシーンを 640×360、1 サンプルで `parity` にかけます。
+
+ログには、ドライバの名前と版が残ります。テストの粒子と描画の比較、および `gpu_particles` は `compared` の行を、`parity` は表を出力します。そのほかのテストはテスト名と結果が残ります。
+
+**成功で分かること：** lavapipe 上で、シェーダーと比較処理に退行がないことです。ノイズ、演算、粒子のカーネルは CPU と同じビットを返す必要があるため、1 ビットの違いでも失敗します。レンダラーは `parity` のしきい値に収まればよいため、それより小さいシェーダーの変化は通ります。
+
+**分からないこと：** 他社製を含む実機の GPU とドライバの挙動は分かりません。lavapipe は CPU 上で動作し、自ら演算を融合したり並べ替えたりしないため、そのようなドライバに対する `gpu::NATIVE` の対策は試されません。布、軟体、剛体には GPU のコードがないため、その物理を CPU と GPU で比較する検査はありません。速度についても分かりません。
+
 ## 4. 検証結果の記録
 
 [AGENTS.md](../AGENTS.md) および [CONTRIBUTING.md](../CONTRIBUTING.md) に従います。

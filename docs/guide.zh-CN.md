@@ -66,7 +66,7 @@
 
 ### Linux 与 Windows
 
-本版本没有在 Linux 上重新测量。GitHub Actions 会在每个 Pull Request 上运行 [`.github/workflows`](../.github/workflows) 中的检查：在 Linux x86-64 上使用 Rust 1.85.0 和 stable 进行格式、测试、文档和 Clippy 检查，在 Windows 上运行测试，并在 Linux 上运行 Python 测试。macOS 上的测试在合并到 `main` 后以及每天运行一次。这些运行环境没有 GPU。Linux ARM64 和 Intel Mac 尚未测试。
+本版本没有在 Linux 上重新测量。GitHub Actions 会在每个 Pull Request 上运行 [`.github/workflows`](../.github/workflows) 中的检查：在 Linux x86-64 上使用 Rust 1.85.0 和 stable 进行格式、测试、文档和 Clippy 检查，在 Windows 上运行测试，并在 Linux 上运行 Python 测试。macOS 上的测试在合并到 `main` 后以及每天运行一次。这些运行环境没有 GPU。其中一个 Linux 任务使用在 CPU 上计算的 Mesa lavapipe 运行 GPU 内核和渲染（[能说明什么、不能说明什么](gpu-verification.zh-CN.md#ci-使用-lavapipe-检查的内容)）。Linux ARM64 和 Intel Mac 尚未测试。
 
 在任一平台运行 `cargo test --lib portable`，即可检查正弦、指数和幂函数返回的比特是否与参考值相同。
 
@@ -569,7 +569,7 @@ cargo build --release --features wgpu
 | 1920×1080, 4 | 214.2 / 98.6 | 656.8 / 165.3 |
 | 3840×2160, 4 | 841.0 / 385.3 | 2651.8 / 638.3 |
 
-在 640×360、1 次采样下，GPU 渲染日落场景反而更慢。测量时还有其他程序在运行。进程的第一帧还要编译着色器。在这八组比较中，PSNR 不低于 70.6 dB，SSIM 不低于 0.99998，相差 2 个色阶以上的像素不超过 0.0005%，显示另一个表面的像素不超过 2 个。通道的最大差值为 165。Vulkan、DirectX 12、OpenGL ES 以及其他厂商的 GPU 上的渲染尚未验证。
+在 640×360、1 次采样下，GPU 渲染日落场景反而更慢。测量时还有其他程序在运行。进程的第一帧还要编译着色器。在这八组比较中，PSNR 不低于 70.6 dB，SSIM 不低于 0.99998，相差 2 个色阶以上的像素不超过 0.0005%，显示另一个表面的像素不超过 2 个。通道的最大差值为 165。在真实 GPU 上，Vulkan、DirectX 12、OpenGL ES 以及其他厂商的渲染尚未验证。
 
 ### 合成自然环境音并编码预览视频
 

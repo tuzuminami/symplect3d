@@ -97,6 +97,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !state_bits(&on_cpu).eq(state_bits(&on_gpu)) {
             return Err("the GPU state differs from the CPU state".into());
         }
+        println!(
+            "compared {} words of {arithmetic} GPU state with the CPU: equal",
+            state_bits(&on_gpu).count()
+        );
     }
     Ok(())
 }
