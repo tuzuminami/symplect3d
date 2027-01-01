@@ -472,6 +472,25 @@ class SessionTest(Folder):
         self.assertEqual(len(session.submission["images"]), 5)
         self.assertIn("has ended", session.call("check")[0])
 
+    def test_a_submission_holds_no_linked_files(self):
+        session = self.session()
+        secret = self.root / "secret.txt"
+        secret.write_text("not for the record")
+        real = session.engine.evidence
+
+        def planted(text, request, limit):
+            outcome = real(text, request, limit)
+            (outcome.out / "planted").symlink_to(secret)
+            (outcome.out / "images/more.png").symlink_to(secret)
+            return outcome
+        session.engine.evidence = planted
+        self.assertIn("Accepted", self.use(session, GOOD, "submit")[0])
+        folder = session.keep / "submission"
+        names = {str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file()}
+        manifest = json.loads((folder / "manifest.json").read_text())
+        self.assertEqual(names, {"manifest.json", "scene.py", *(o["mesh"] for o in manifest["objects"]),
+                                 *(i["path"] for i in manifest["images"])})
+
     def test_clock_counts_agent_and_engine_only(self):
         now = [0.0]
         session = self.session()
@@ -900,7 +919,7 @@ class JudgeTest(Folder):
             if slot["slot"] in skip:
                 continue
             result = (by_task or {}).get((slot["task"], slot["arm"]), plain[slot["arm"]])[slot["repeat"] - 1]
-            rows = ["api_error"] * (slot["slot"] in retried) + [result]
+            rows = ["api_error"] * (slot["slot"] in retried) + (result if isinstance(result, list) else [result])
             for number, value in enumerate(rows, 1):
                 record = bench.base_record(campaign, slot, number, None)
                 record["metrics"] = bench.empty_metrics("made up")
@@ -1014,9 +1033,20 @@ class JudgeTest(Folder):
     def test_retries_cannot_rescue_a_result(self):
         slots = {f"{n}-symplect3d-1" for n in self.names}
         report = self.report(retried=slots)
-        self.assertEqual((report["as_recorded"]["win"], report["retries_count_as_failures"]["win"]), (True, False))
+        self.assertEqual((report["as_recorded"]["win"], report["repeats_count_against_symplect3d"]["win"]), (True, False))
         self.assertEqual(report["verdict"], "no_win")
-        self.assertEqual(self.report(retried={f"{n}-blender-1" for n in self.names})["verdict"], "win")
+        # Who drops a good run of the baseline and keeps a worse one gains nothing either.
+        report = self.report(retried={f"{n}-blender-1" for n in self.names})
+        self.assertEqual((report["as_recorded"]["win"], report["verdict"]), (True, "no_win"))
+        self.assertEqual(self.report(retried={"one-blender-1"})["verdict"], "win")
+
+    def test_a_baseline_without_a_result_is_no_failure(self):
+        out = ["api_error"] * 3
+        for arm, count in (("theirs", 2), ("theirs", 3), ("ours", 3)):
+            good = [(50, 500, 2)] if arm == "ours" else [(100, 1000, 5)]
+            report = self.report(**{arm: [out] * count + good * (3 - count)})
+            self.assertEqual(report["as_recorded"]["tasks_won"], [], (arm, count))
+            self.assertEqual(report["verdict"], "no_win")
 
     def test_not_judged(self):
         self.assertIn("open", self.report(skip={"one-symplect3d-2"})["reasons"][0])
@@ -1025,6 +1055,14 @@ class JudgeTest(Folder):
         report = self.report()
         self.assertEqual(report["verdict"], "not_judged")
         self.assertIn("no task matches a published commitment to a hidden task", report["reasons"])
+
+    def test_no_hidden_task_can_be_left_out(self):
+        sealed = json.loads((self.data / "hidden.json").read_text())
+        sealed["sealed"].append({"label": "the other one", "sha256": "1" * 64})
+        (self.data / "hidden.json").write_text(json.dumps(sealed))
+        report = self.report()
+        self.assertEqual((report["verdict"], report["reasons"]),
+                         ("not_judged", ["the committed hidden task the other one is missing"]))
 
     def test_ratings_must_fit_the_packet(self):
         self.report()
@@ -1063,7 +1101,7 @@ class JudgeTest(Folder):
         path.write_bytes(self.files["three"])
         made = judge.seal(path)
         self.assertEqual(set(made), {"label", "sha256"})
-        self.assertIn(made["sha256"], bench.sealed_hashes())
+        self.assertIn(made["sha256"], bench.sealed_tasks())
         with redirect_stdout(io.StringIO()):
             self.assertEqual(judge.main(["verify", str(path)]), 0)
             path.write_bytes(self.files["three"] + b" ")

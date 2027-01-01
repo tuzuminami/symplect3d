@@ -23,6 +23,7 @@ from mathutils import Matrix, Vector
 import numpy as np
 
 GEOMETRY = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
+NOT_DRAWN = {"EMPTY", "CAMERA", "LIGHT", "LIGHT_PROBE", "ARMATURE", "LATTICE", "SPEAKER"}
 
 
 def object_name(name):
@@ -59,8 +60,8 @@ def clear_handlers():
             getattr(bpy.app.handlers, name).clear()
 
 
-def require_visible():
-    """What is handed over must also be what the final pictures show."""
+def same_in_every_picture():
+    """Refuse or switch off what only some of the pictures would show."""
     def walk(layer):
         yield layer
         for child in layer.children:
@@ -68,14 +69,25 @@ def require_visible():
     for layer in walk(bpy.context.view_layer.layer_collection):
         if not layer.exclude and (layer.holdout or layer.indirect_only):
             raise ValueError(f"collection {layer.name!r} is a holdout or indirect only, so pictures lack it")
-    for obj in bpy.context.scene.objects:
-        if obj.type in GEOMETRY and not obj.hide_render and not (
-                obj.visible_camera and not obj.is_holdout and not obj.is_shadow_catcher):
-            raise ValueError(f"object {obj.name!r} is hidden from the camera. Delete it or set hide_render")
+    render = bpy.context.scene.render
+    render.use_freestyle = render.use_motion_blur = False
     for material in bpy.data.materials:
         if material.displacement_method != "BUMP":
             material.displacement_method = "BUMP"  # Only Cycles would move the surface.
             print(f"material {material.name!r}: displacement is drawn as bump")
+
+
+def require_surface(item):
+    """What a picture shows must be handed over as a mesh, and the other way round."""
+    obj = item.object
+    if obj.type not in GEOMETRY:
+        raise ValueError(f"object {obj.name!r} is drawn as {obj.type}, which is no closed surface. "
+                         "Convert it to a mesh")
+    if any(p.settings.type == "HAIR" and p.settings.render_type == "PATH" for p in obj.original.particle_systems):
+        raise ValueError(f"object {obj.name!r} draws hair, which is no closed surface. Convert it to a mesh")
+    for source in (obj.original, item.parent.original if item.parent else obj.original):
+        if not source.visible_camera or source.is_holdout or source.is_shadow_catcher:
+            raise ValueError(f"object {source.name!r} is hidden from the camera. Delete it or set hide_render")
 
 
 def corner_mesh(obj, matrix):
@@ -154,8 +166,9 @@ def write_objects(out, depsgraph):
     for item in depsgraph.object_instances:
         obj = item.object
         source = obj.original
-        if obj.type not in GEOMETRY or source.hide_render or not item.show_self:
+        if obj.type in NOT_DRAWN or source.hide_render or not item.show_self:
             continue
+        require_surface(item)
         name = object_name(obj.name)
         if item.is_instance:
             name += "_" + "_".join(str(i) for i in item.persistent_id if i != 0x7fffffff)
@@ -292,7 +305,7 @@ def evidence(scene, request_path, out):
             bpy.context.view_layer.update()
             printed = io.StringIO()
             with contextlib.redirect_stdout(printed):
-                require_visible()
+                same_in_every_picture()
             log += printed.getvalue()
             manifest = {"schema_version": 1, "units": "m", "up": "z",
                         "engine": {"name": "blender", "version": bpy.app.version_string},

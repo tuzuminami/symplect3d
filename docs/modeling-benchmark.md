@@ -70,7 +70,7 @@ The silhouette and Clay pictures that the owner rates are drawn by the harness f
 - The agent has the tools Read, Write and Edit in an empty folder, and `check`, `preview` and `submit`. It cannot run commands. It gets the results of the scripted checks in both arms, so the Blender arm does not have to write its own.
 - Personal instructions, memories, skills, plugins, other tools and this repository are not loaded. Each run has its own folder and cannot read another one. A random first line keeps the prompt cache of one run from helping the next.
 - The engine runs without network, without the home folder and with an empty home of its own.
-- Blender gets its full Python API, modifiers and nodes. The adapter hands over the shape as the final render sees it: with the render settings of the modifiers, and with curves and text as meshes. Objects that are hidden from the camera are refused, handlers do not run, and displacement in a material is drawn as bump, so the pictures and the checked meshes show the same shape. Its process stays open between requests, which is its faster way. Previews use EEVEE and final pictures use Cycles on the CPU with denoising.
+- Blender gets its full Python API, modifiers and nodes. The adapter hands over the shape as the final render sees it: with the render settings of the modifiers, and with curves and text as meshes. Objects that are hidden from the camera are refused, and so is what is drawn without being a surface, such as hair, point clouds, volume objects and grease pencil. Handlers do not run, motion blur and Freestyle are off, and displacement in a material is drawn as bump, so the pictures and the checked meshes show the same shape. Its process stays open between requests, which is its faster way. Previews use EEVEE and final pictures use Cycles on the CPU with denoising.
 - The runs of both arms alternate, and the arm that starts changes from repeat to repeat.
 
 ## What is recorded
@@ -108,7 +108,7 @@ User name, host name, home path and mail addresses are removed from the records.
 4. Tokens must be beaten both as fresh and as processed tokens, so neither way of counting can be chosen afterwards.
 5. symplect3d **wins a task** if it beats the baseline in time, tokens and revisions, and the median rating of its final pictures is not lower.
 6. It **wins the benchmark** if it wins more than half of all tasks, among them at least one hidden task, and its mean rating over all tasks is not lower at any of the four stages.
-7. The judgement is made twice, once as recorded and once with every repeated symplect3d run counted as failed. It is a win only if both are.
+7. The judgement is made twice, once as recorded and once with every repeated run counted against symplect3d: its own as failed, those of the baseline as the best possible (no time, no tokens, no revisions, full rating). So nobody gains from dropping a run of either arm. It is a win only if both are. A baseline run that never got a result, because every attempt failed from outside, counts as the best possible in both.
 8. Otherwise the verdict is `no_win`, and the report shows which metric of which task was lost. Practice tasks, open runs, a missing commitment or ledger heads that were not published give `not_judged`.
 
 Time of rendering alone is never a win.
@@ -133,7 +133,7 @@ python3 scripts/model_judge.py seal hidden-task.json    # prints the label and t
 python3 scripts/model_judge.py verify hidden-task.json  # later: does it match the commitment?
 ```
 
-Add the output to `sealed` in `benchmarks/modeling/hidden.json` before the work on #189 to #191 is finished, and update its hash in `compliance/sources.json`. The list is empty now, so no campaign can be judged yet.
+Add the output to `sealed` in `benchmarks/modeling/hidden.json` before the work on #189 to #191 is finished, and update its hash in `compliance/sources.json`. A campaign must hold every task in this list, so a committed one cannot be left out. The list is empty now, so no campaign can be judged yet.
 
 ## Contract of the symplect3d arm
 

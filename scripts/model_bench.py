@@ -506,9 +506,7 @@ class Session:
             entry["result"] = "final_render_failed"
             return [f"Not accepted. The final pictures failed ({outcome.status}).\n{problem}"]
         folder = self.keep / "submission"
-        shutil.copytree(outcome.out, folder)
-        for path in folder.glob("images/*.png"):
-            path.write_bytes(plain_png(path))
+        copy_evidence(outcome.out, folder)
         (folder / self.scene.name).write_text(text, encoding="utf-8")
         self.submission = {
             "scene": self.scene.name, "scene_sha256": sha256(text.encode()), "checks": results + images,
@@ -523,6 +521,19 @@ class Session:
 def plain_png(path):
     """The picture without what an engine writes beside it, such as the date of the render."""
     return geometry.png_bytes(geometry.read_png(path))
+
+
+def copy_evidence(source, folder):
+    """Copy only what the manifest names. The engine ran the script of an agent, which may have
+    left links to files that the harness can read and the agent cannot."""
+    manifest = geometry.load_json(geometry.inside(source, "manifest.json"))
+    names = [item["mesh"] for item in manifest["objects"]] + [item["path"] for item in manifest["images"]]
+    for name in ["manifest.json", *names]:
+        path = geometry.inside(source, name)
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(path.read_bytes())
+    for item in manifest["images"]:
+        (folder / item["path"]).write_bytes(plain_png(folder / item["path"]))
 
 
 def mesh_hashes(folder):
@@ -906,18 +917,21 @@ def slots_for(tasks, arms, repeats):
             for arm in (arms if (repeat + index) % 2 else arms[::-1])]
 
 
-def sealed_hashes():
-    return {item["sha256"] for item in geometry.load_json(DATA / "hidden.json")["sealed"]}
+def sealed_tasks():
+    """Labels of the committed hidden tasks by hash."""
+    return {item["sha256"]: item["label"] for item in geometry.load_json(DATA / "hidden.json")["sealed"]}
 
 
 def plan_problems(tasks, rules):
     """Why a campaign with these tasks could not be judged. `tasks` maps names to file hashes."""
     specs = [(path, geometry.load_json(path)) for path in sorted((DATA / "tasks").glob("*.json"))]
     public = {spec["id"]: file_hash(path) for path, spec in specs if spec["purpose"] == "benchmark"}
-    sealed = sealed_hashes()
+    sealed = sealed_tasks()
     hidden = {name for name, digest in tasks.items() if digest in sealed}
     found = [f"the public task {name} is missing or changed" for name in public if tasks.get(name) != public[name]]
     found += [f"{name} is neither public nor committed" for name in tasks.keys() - public.keys() - hidden]
+    found += [f"the committed hidden task {label} is missing" for digest, label in sealed.items()
+              if digest not in tasks.values()]
     if len(hidden) < rules["min_hidden_tasks"]:
         found.append("no task matches a published commitment to a hidden task")
     return found, hidden

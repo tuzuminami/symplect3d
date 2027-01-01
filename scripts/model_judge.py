@@ -219,15 +219,24 @@ def beats(name, ours, theirs, rules):
 
 
 def judge_tasks(campaign, opened, strict):
-    """Result per task. With `strict`, a symplect3d run that needed a retry counts as failed."""
+    """Result per task.
+
+    With `strict`, every repeated run counts against symplect3d: one of its own as failed, one of
+    the baseline as the best possible, because the attempt that was dropped may have been that
+    good. A baseline run that never got a result counts so in any case.
+    """
     rules, results = campaign.rules, {}
     for name in dict.fromkeys(slot["task"] for slot in campaign.plan["slots"]):
         values, ratings = {OURS: [], BASELINE: []}, {OURS: [], BASELINE: []}
         for slot in campaign.plan["slots"]:
             if slot["task"] != name:
                 continue
-            failed = strict and slot["arm"] == OURS and len(campaign.attempts(slot["slot"])) > 1
-            rating = None if failed else opened.get(slot["slot"])
+            repeated = strict and len(campaign.attempts(slot["slot"])) > 1
+            if slot["arm"] == BASELINE and (repeated or campaign.state(slot["slot"]) == "exhausted"):
+                values[BASELINE].append(dict.fromkeys(METRICS, 0))
+                ratings[BASELINE].append(dict.fromkeys(STAGES, rules["rating"]["max"]))
+                continue
+            rating = None if repeated else opened.get(slot["slot"])
             values[slot["arm"]].append(reached(campaign.record(slot["slot"]), rating))
             ratings[slot["arm"]].append({stage: rating[stage]["rating"] if rating else
                                          rules["rating"]["missing"] for stage in STAGES})
@@ -300,7 +309,7 @@ def judge(campaign, ratings, key_path, published):
     scale = campaign.rules["rating"]
     opened = open_ratings(campaign, ratings, key_path, scale["min"], scale["max"])
     passes = {}
-    for name, strict in (("as_recorded", False), ("retries_count_as_failures", True)):
+    for name, strict in (("as_recorded", False), ("repeats_count_against_symplect3d", True)):
         tasks = judge_tasks(campaign, opened, strict)
         passes[name] = {**overall(tasks, hidden), "by_task": tasks}
     win = all(result["win"] for result in passes.values())
@@ -350,7 +359,7 @@ def main(argv=None):
         elif args.command == "seal":
             print(json.dumps(seal(args.task)))
         else:
-            known = bench.sealed_hashes()
+            known = bench.sealed_tasks()
             states = {path: commitment(path.read_bytes()) in known for path in args.tasks}
             for path, ok in states.items():
                 print(f"{path.name}: {'matches a commitment' if ok else 'NO COMMITMENT'}")

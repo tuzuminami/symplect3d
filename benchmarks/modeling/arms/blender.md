@@ -10,5 +10,7 @@ use Cycles with denoising, so materials should work in both. What the script pri
 returned to you. Blender's `name.001` is read as `name_001`.
 
 Meshes are taken with the render settings of the modifiers, not with those of the viewport.
-Objects that are hidden from the camera are refused, and handlers do not run during a render.
+Objects that are hidden from the camera are refused, and so is everything that is drawn without
+being a surface: hair, point clouds, volume objects and grease pencil. Convert such things to
+meshes. Handlers, motion blur and Freestyle are off during a render.
 Displacement in a material is drawn as bump, so put real relief into the mesh.
