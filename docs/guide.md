@@ -10,7 +10,7 @@ The details behind the [introduction](../README.md): measured environments, ever
 
 - [1. Overview & Philosophy](#1-overview--philosophy)
 - [2. Prerequisites & Verified Environments](#2-prerequisites--verified-environments)
-  <br>[Measured on macOS · 2027-01-01 JST](#measured-on-macos--2027-01-01-jst) · [Linux and Windows](#linux-and-windows) · [Smoke renders · 640×360](#smoke-renders--640360)
+  <br>[Measured on macOS · 2027-01-02 JST](#measured-on-macos--2027-01-02-jst) · [Linux and Windows](#linux-and-windows) · [Smoke renders · 640×360](#smoke-renders--640360)
 - [3. Installation & Quick Start](#3-installation--quick-start)
   <br>[Build and inspect the scenes](#build-and-inspect-the-scenes) · [Draw one picture in seven stages](#draw-one-picture-in-seven-stages) · [Render both scenes and export QA JSON](#render-both-scenes-and-export-qa-json) · [Check both pairs with OpenCV](#check-both-pairs-with-opencv) · [Benchmark and check reproducibility](#benchmark-and-check-reproducibility) · [Preview a one-frame cut](#preview-a-one-frame-cut) · [Simulate cloth](#simulate-cloth) · [Bake a collision and draw any step](#bake-a-collision-and-draw-any-step) · [Swing threads in the wind](#swing-threads-in-the-wind) · [Shade skin](#shade-skin) · [Add secondary motion to adult avatars](#add-secondary-motion-to-adult-avatars) · [Pour liquids down skin](#pour-liquids-down-skin) · [Blow leaves through a typhoon](#blow-leaves-through-a-typhoon) · [Simulate a shishi-odoshi and hear the knocks](#simulate-a-shishi-odoshi-and-hear-the-knocks) · [Draw water to the horizon](#draw-water-to-the-horizon) · [Look into clear water](#look-into-clear-water) · [Break a wave into a rock pool](#break-a-wave-into-a-rock-pool) · [Lay a cloud on the ground](#lay-a-cloud-on-the-ground) · [Send a powder cloud down a slope](#send-a-powder-cloud-down-a-slope) · [Roll rocks down a slope](#roll-rocks-down-a-slope) · [Blur what moves](#blur-what-moves) · [Haze the horizon](#haze-the-horizon) · [Place tens of thousands of rocks](#place-tens-of-thousands-of-rocks) · [Draw a draped sheet smoothly](#draw-a-draped-sheet-smoothly) · [Dress a mannequin](#dress-a-mannequin) · [Slide lather down a wall](#slide-lather-down-a-wall) · [Follow the motion between two frames](#follow-the-motion-between-two-frames) · [Simulate water balloons](#simulate-water-balloons) · [Let a slug crawl](#let-a-slug-crawl) · [Let liquid drip and pull threads](#let-liquid-drip-and-pull-threads) · [Twist a rope](#twist-a-rope) · [Let autumn leaves fall](#let-autumn-leaves-fall) · [Look through a lens](#look-through-a-lens) · [Render from saved states](#render-from-saved-states) · [Run a kernel on the GPU](#run-a-kernel-on-the-gpu) · [Synthesize natural ambience and encode a preview](#synthesize-natural-ambience-and-encode-a-preview) · [CLI reference](#cli-reference) · [Rust library usage](#rust-library-usage) · [Regions, layers and saved states](#regions-layers-and-saved-states)
 - [4. The Math and Where It Lives in the Code](#4-the-math-and-where-it-lives-in-the-code)
@@ -43,9 +43,9 @@ The whole path of a frame:
 
 Rust and Cargo **1.85+** (Edition 2021) build the library and CLI. Optional tools include Python **3.10+** with OpenCV and NumPy for diagnostics, plus FFmpeg with libx264 and libx265, and FFprobe, for video.
 
-### Measured on macOS · 2027-01-01 JST
+### Measured on macOS · 2027-01-02 JST
 
-All numbers in this chapter come from one Mac. The tool versions are those of v0.6.0. The test counts also include the changes made since then. The audio timings were measured with the code of v0.4.0 and the smoke-render timings for v0.3.0 and v0.2.0, and neither was measured again. The load average was about 4 when the audio was timed.
+All numbers in this chapter come from one Mac. The test counts and tool versions are those of v0.6.1. The audio timings were measured with the code of v0.4.0 and the smoke-render timings for v0.3.0 and v0.2.0, and neither was measured again. The load average was about 4 when the audio was timed.
 
 | Item | Measured on this Mac |
 | --- | --- |
