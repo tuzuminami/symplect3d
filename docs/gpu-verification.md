@@ -129,13 +129,13 @@ You need Git, Rust 1.85 or newer and a current graphics driver. CUDA is not need
 
 | Part | Comparison | Passes if |
 | --- | --- | --- |
-| `particles` | **Bit for bit.** 20,000 particles take 20 steps on the CPU and, with `gpu::NATIVE` and `gpu::EXACT`, on the GPU. The file has a hash of all positions and velocities after every step | Every hash is that of the CPU. Otherwise `first_different_step` names the first step that differs |
+| `particles` | **Bit for bit.** 20,000 particles take 20 steps on the CPU and, with `gpu::NATIVE` and `gpu::EXACT`, on the GPU. The file has a hash of all positions and velocities after every step | Every hash is that of the CPU. Otherwise `first_different_step` names the first step that differs. It is `null` if only the 20 steps in a single launch differ (`one_launch_hash`) |
 | `images` | **By thresholds, not bit for bit.** Both built-in scenes at 640×360 with 1 sample, measured as by `parity` | PSNR is at least 50 dB and SSIM at least 0.99, and at most 0.1% of the pixels differ by over 2 code values. Pixels with another surface or depth are also at most 0.1% |
 | Cloth, soft bodies and rigid bodies | **Not compared.** Their physics runs only on the CPU | — |
 
-A pass of the images does not mean equal bytes, and it says nothing about the particles. The file also names the version and commit of symplect3d, the operating system, the adapter, the driver and the API. `null` stands for an unknown value. [`parity-report.schema.json`](parity-report.schema.json) describes every field.
+A pass of the images does not mean equal bytes, and it says nothing about the particles. The file also names the version and commit of symplect3d, the operating system, the adapter, the driver and the API. Elsewhere, `null` mostly stands for an unknown value. [`parity-report.schema.json`](parity-report.schema.json) describes every field.
 
-The report has no field for the name of a user or computer, or for a path. The name of the adapter and the driver are the words of your graphics driver, so read the file before you share it.
+The report has no field for the name of a user or computer, or for a path. The names of the adapter and the driver are the words of your graphics driver. Should they hold the name of your user, computer or home directory, `[removed]` takes its place. This only finds the names that the system tells the program, so read the file before you share it.
 
 ### Steps for each vendor
 
@@ -162,7 +162,7 @@ Nobody has reported a result for AMD, Intel or DirectX 12 yet, so these steps ar
 4. Check `adapter` in the file: `name` and `api` have to be those that you wanted to test, and `software` has to be `false`.
 5. Post the file with the [GPU parity report form](https://github.com/tuzuminami/symplect3d/issues/new?template=gpu-parity-report.yml), also if something differs.
 
-If no GPU passes the check of its arithmetic at the start, the command ends with `does not reproduce the CPU results` and writes no file. Post that message with the same form. GPUs that fail this check before another one passes are listed in `failed_adapters`.
+If no GPU passes the check of its arithmetic at the start, the command ends with `does not reproduce the CPU results` and writes no file. Post that message with the same form. GPUs that do not open or fail this check before another one passes are listed in `failed_adapters`.
 
 ### Compare two reports
 
@@ -170,14 +170,14 @@ If no GPU passes the check of its arithmetic at the start, the command ends with
 cargo run --release --locked -- parity compare a.json b.json
 ```
 
-This works in every build and needs no GPU. It compares the particle states of the CPU, of `gpu::NATIVE` and of `gpu::EXACT` in both files and names the first step that differs. Adapter, driver and operating system may differ. Everything else has to be the same: the version, the commit, the simulation and the settings of the pictures. Otherwise the command says that the reports are not comparable, and it does not judge them. The pictures of two reports are never compared with each other.
+This works in every build and needs no GPU. It compares the particle states of the CPU, of `gpu::NATIVE` and of `gpu::EXACT` in both files and names the first step that differs. Adapter, driver and operating system may differ. Everything else has to be the same: the version, the commit, the simulation with its initial state, and the settings and limits of the pictures. Otherwise the command says that the reports are not comparable, and it does not judge them. An adapter that is not known to round like the CPU has no states of `gpu::NATIVE`. The command then compares the others, and the last line names what it covers. The pictures of two reports are never compared with each other.
 
 | Result | Exit code | Code with `--errors json` |
 | --- | --- | --- |
 | The same particle states | 0 | — |
 | Different particle states | 1 | `parity_differs` |
 | Different or unknown conditions | 1 | `not_comparable` |
-| A file that is no valid report | 1 | `invalid_report` |
+| A file that is no valid report or contradicts itself | 1 | `invalid_report` |
 
 ### Results so far
 

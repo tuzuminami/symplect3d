@@ -129,13 +129,13 @@ cargo run --release --locked --features wgpu -- parity report
 
 | 部分 | 比较方式 | 通过条件 |
 | --- | --- | --- |
-| `particles` | **逐位比较。** 20,000 个粒子分别在 CPU 和 GPU（`gpu::NATIVE` 与 `gpu::EXACT`）上推进 20 步。文件记录每一步之后全部位置和速度的哈希 | 所有哈希都与 CPU 相同。否则 `first_different_step` 给出首个不同的步 |
+| `particles` | **逐位比较。** 20,000 个粒子分别在 CPU 和 GPU（`gpu::NATIVE` 与 `gpu::EXACT`）上推进 20 步。文件记录每一步之后全部位置和速度的哈希 | 所有哈希都与 CPU 相同。否则 `first_different_step` 给出首个不同的步。如果只有一次启动连续推进 20 步的结果（`one_launch_hash`）不同，则为 `null` |
 | `images` | **按阈值比较，并非逐位比较。** 两个内置场景以 640×360、1 个采样绘制，测量方法与 `parity` 相同 | PSNR 不低于 50 dB，SSIM 不低于 0.99，相差 2 个色阶以上的像素不超过 0.1%。表面或深度不同的像素也不超过 0.1% |
 | 布料、软体、刚体 | **不在比较范围内。** 它们的物理计算只在 CPU 上运行 | — |
 
-画面通过并不表示字节相同，也不能说明粒子状态一致。文件还包含 symplect3d 的版本和提交、操作系统、适配器、驱动与 API。`null` 表示未知的值。各字段的说明见 [`parity-report.schema.json`](parity-report.schema.json)。
+画面通过并不表示字节相同，也不能说明粒子状态一致。文件还包含 symplect3d 的版本和提交、操作系统、适配器、驱动与 API。在其他字段中，`null` 主要表示未知的值。各字段的说明见 [`parity-report.schema.json`](parity-report.schema.json)。
 
-报告中没有用于用户名、计算机名或路径的字段。适配器和驱动的名称直接取自显卡驱动返回的文字，因此分享之前请先查看文件内容。
+报告中没有用于用户名、计算机名或路径的字段。适配器和驱动的名称取自显卡驱动返回的文字。如果其中含有用户名、计算机名或主目录，会替换为 `[removed]`。能替换的只有程序从系统取得的名称，因此分享之前请先查看文件内容。
 
 ### 各厂商的步骤
 
@@ -162,7 +162,7 @@ cargo run --release --locked --features wgpu -- parity report
 4. 查看文件中的 `adapter`：`name` 和 `api` 应为您要测试的 GPU 和 API，`software` 应为 `false`。
 5. 通过 [GPU parity report 表单](https://github.com/tuzuminami/symplect3d/issues/new?template=gpu-parity-report.yml)提交文件内容。结果不一致时也请提交。可以用中文填写。
 
-如果没有 GPU 通过启动时的运算检查，命令会显示 `does not reproduce the CPU results` 并结束，不写出文件。此时请用同一表单提交显示的内容。在另一块 GPU 通过之前未通过检查的 GPU 会列在 `failed_adapters` 中。
+如果没有 GPU 通过启动时的运算检查，命令会显示 `does not reproduce the CPU results` 并结束，不写出文件。此时请用同一表单提交显示的内容。在另一块 GPU 通过之前无法打开或未通过检查的 GPU 会列在 `failed_adapters` 中。
 
 ### 比较两份报告
 
@@ -170,14 +170,14 @@ cargo run --release --locked --features wgpu -- parity report
 cargo run --release --locked -- parity compare a.json b.json
 ```
 
-该命令在任何构建中都可使用，不需要 GPU。它比较两份文件中 CPU、`gpu::NATIVE` 和 `gpu::EXACT` 的粒子状态，并指出首个不同的步。适配器、驱动和操作系统可以不同，而版本、提交、模拟内容和画面设置必须相同。条件不同时，命令会说明两份报告无法比较，并且不作一致与否的判断。两份报告的画面之间不作比较。
+该命令在任何构建中都可使用，不需要 GPU。它比较两份文件中 CPU、`gpu::NATIVE` 和 `gpu::EXACT` 的粒子状态，并指出首个不同的步。适配器、驱动和操作系统可以不同，而版本、提交、模拟内容及其初始状态、画面的设置和阈值必须相同。条件不同时，命令会说明两份报告无法比较，并且不作一致与否的判断。如果无法确认适配器的舍入方式与 CPU 相同，报告中就没有 `gpu::NATIVE` 的状态。此时命令比较其余部分，并在最后一行说明比较的范围。两份报告的画面之间不作比较。
 
 | 结果 | 退出码 | `--errors json` 的代码 |
 | --- | --- | --- |
 | 粒子状态相同 | 0 | — |
 | 粒子状态不同 | 1 | `parity_differs` |
 | 条件不同或未知 | 1 | `not_comparable` |
-| 文件不是有效的报告 | 1 | `invalid_report` |
+| 文件不是有效的报告，或内容自相矛盾 | 1 | `invalid_report` |
 
 ### 目前的结果
 

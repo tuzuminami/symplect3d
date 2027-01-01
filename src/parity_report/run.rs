@@ -7,10 +7,10 @@ use symplect3d::field::{ParticleField, WindField};
 use symplect3d::glam::Vec3;
 use symplect3d::math::hash3;
 
-use super::{Particles, Trace};
+use super::{plain, Particles, Trace};
 #[cfg(feature = "wgpu")]
 use {
-    super::{plain, Adapter, Images, Report, Scene},
+    super::{Adapter, Images, Limits, Report, Scene},
     crate::json::Json,
     crate::machine::{measured, os_version, print_header},
     crate::proof::Generator,
@@ -63,6 +63,52 @@ fn hash(field: &ParticleField) -> u64 {
         })
 }
 
+/// Names of the user, the computer and the home directory, as far as the system tells them.
+#[cfg(feature = "wgpu")]
+fn private_names() -> Vec<String> {
+    let variables = [
+        "HOME",
+        "USERPROFILE",
+        "USER",
+        "LOGNAME",
+        "USERNAME",
+        "HOSTNAME",
+        "COMPUTERNAME",
+    ];
+    variables
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        // Linux. The variable of a shell does not reach its programs.
+        .chain(std::fs::read_to_string("/proc/sys/kernel/hostname"))
+        .collect()
+}
+
+/// A text of the graphics driver without control characters. Words that are one of the
+/// `private` names, in any case, become `[removed]`.
+fn shareable(text: &str, private: &[String]) -> String {
+    const REMOVED: &str = "[removed]";
+    let in_word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let mut text = plain(text);
+    for name in private.iter().map(|name| name.trim().to_ascii_lowercase()) {
+        if !name.contains(char::is_alphanumeric) {
+            continue;
+        }
+        let mut from = 0;
+        while let Some(found) = text[from..].to_ascii_lowercase().find(&name) {
+            let start = from + found;
+            let end = start + name.len();
+            let (before, after) = (&text[..start], &text[end..]);
+            if in_word(before.chars().next_back()) || in_word(after.chars().next()) {
+                from = end;
+            } else {
+                text.replace_range(start..end, REMOVED);
+                from = start + REMOVED.len();
+            }
+        }
+    }
+    text
+}
+
 /// Advances the particles by one step for each of the times.
 type Advance<'a> = dyn FnMut(&mut ParticleField, &[f32]) -> io::Result<()> + 'a;
 
@@ -109,9 +155,11 @@ fn particles(start: &ParticleField, native: Option<Trace>, exact: Trace) -> io::
 pub fn report(mut gpu: Gpu, failed: &[GpuInfo]) -> io::Result<(Json, Result<(), String>)> {
     print_header(format_args!("particles and pictures on the CPU and a GPU"))?;
     let info = gpu.info().clone();
-    let text = |text: &str| Some(plain(text)).filter(|text| !text.is_empty());
+    let private = private_names();
+    let shareable = |text: &str| shareable(text, &private);
+    let text = |text: &str| Some(shareable(text)).filter(|text| !text.is_empty());
     let adapter = Adapter {
-        name: plain(&info.name),
+        name: shareable(&info.name),
         api: info.api.into(),
         software: info.software,
         driver: text(gpu.driver()),
@@ -121,7 +169,10 @@ pub fn report(mut gpu: Gpu, failed: &[GpuInfo]) -> io::Result<(Json, Result<(), 
         generator: Generator::current(),
         os_version: os_version(),
         adapter,
-        failed_adapters: failed.iter().map(|info| plain(&info.to_string())).collect(),
+        failed_adapters: failed
+            .iter()
+            .map(|info| shareable(&info.to_string()))
+            .collect(),
         particles: particles_on(&mut gpu)?,
         images: images_on(&gpu)?,
     };
@@ -138,7 +189,7 @@ fn particles_on(gpu: &mut Gpu) -> io::Result<Particles> {
     let start = start(COUNT);
     let mut on_gpu = |native| {
         gpu.set_native(native);
-        // It stays off on an adapter that rounds unlike the CPU.
+        // It stays off unless the adapter was found to round like the CPU.
         let usable = gpu.native() == native;
         usable.then(|| trace(&start, &mut step(gpu))).transpose()
     };
@@ -172,6 +223,7 @@ fn images_on(gpu: &Gpu) -> io::Result<Images> {
         });
     }
     Ok(Images {
+        limits: Limits::current(),
         width: cfg.width,
         height: cfg.height,
         frame: cfg.frame,
@@ -242,6 +294,25 @@ pub(super) mod tests {
             assert_eq!(native.difference(), Some((expected, "NATIVE")));
             let exact = simulate(None, &mut faulty(step));
             assert_eq!(exact.difference(), Some((expected, "EXACT")));
+        }
+    }
+
+    #[test]
+    fn texts_of_a_driver_lose_private_names() {
+        let private = ["/srv/alice", "Alice", "box-7\n", "", "/"].map(String::from);
+        for (text, expected) in [
+            (
+                "build /srv/alice/driver by ALICE",
+                "build [removed]/driver by [removed]",
+            ),
+            ("GPU on box-7, box-7", "GPU on [removed], [removed]"),
+            // Parts of other words stay.
+            (
+                "Malice 1.0-0alice0 (a/b) \u{1b}é",
+                "Malice 1.0-0alice0 (a/b) é",
+            ),
+        ] {
+            assert_eq!(shareable(text, &private), expected);
         }
     }
 

@@ -1,6 +1,25 @@
 use super::run::tests::{faulty, simulate};
 use super::*;
 
+fn measured() -> Vec<(&'static str, Json)> {
+    let image = |psnr_db| {
+        Json::object([
+            ("psnr_db", psnr_db),
+            ("ssim", Json::number(0.99, 6)),
+            ("max_channel_diff", 255u32.into()),
+            ("outlier_pct", Json::number(0.1, 5)),
+        ])
+    };
+    // At the limits, where a picture still passes. 230 of 230400 pixels are 0.0998 %.
+    vec![
+        ("beauty", image(Json::number(50.0, 2))),
+        ("clay", image(Json::number(f64::INFINITY, 2))),
+        ("surface_mismatch_px", 200u32.into()),
+        ("depth_mismatch_px", 30u32.into()),
+        ("pass", true.into()),
+    ]
+}
+
 /// A report without a GPU: the CPU takes its place.
 fn sample() -> Report {
     Report {
@@ -23,6 +42,7 @@ fn sample() -> Report {
         failed_adapters: vec!["Other GPU (vulkan, hardware)".into()],
         particles: simulate(Some(&mut faulty(0)), &mut faulty(0)),
         images: Images {
+            limits: Limits::current(),
             width: 640,
             height: 360,
             frame: 0,
@@ -30,7 +50,7 @@ fn sample() -> Report {
             scenes: vec![Scene {
                 name: "snow_shore_macro".into(),
                 pass: true,
-                measured: vec![("pass", true.into())],
+                measured: measured(),
             }],
         },
     }
@@ -84,25 +104,26 @@ fn compare_names_the_first_different_step() {
     let e = judge_quietly([&good, &bad]).unwrap_err();
     assert!(e.to_string().ends_with("in one launch (EXACT)"), "{e}");
 
-    let mut bad = sample();
-    bad.particles.initial ^= 1;
-    let e = judge_quietly([&good, &bad]).unwrap_err();
-    assert!(
-        e.to_string().ends_with("before the first step (CPU)"),
-        "{e}"
-    );
-
-    // A missing NATIVE is no difference.
+    // A missing NATIVE is no difference, but the result does not claim to cover it.
     let mut exact_only = sample();
     exact_only.particles.native = None;
-    judge_quietly([&good, &exact_only]).unwrap();
+    for (other, scope) in [(&good, "CPU, NATIVE, EXACT"), (&exact_only, "CPU, EXACT")] {
+        let printed = std::cell::RefCell::new(String::new());
+        judge([&good, other], |line| {
+            *printed.borrow_mut() = line.to_string();
+            Ok(())
+        })
+        .unwrap();
+        let expected = format!("SAME particle states ({scope})");
+        assert_eq!(printed.into_inner(), expected);
+    }
 }
 
 #[test]
 fn reports_under_other_conditions_get_no_verdict() {
     let good = sample();
     type Change = fn(&mut Report);
-    let changes: [(Change, &str); 13] = [
+    let changes: [(Change, &str); 18] = [
         (|r| r.generator.version = "0.6.1".into(), "versions"),
         (|r| r.generator.git_commit = Some("f".repeat(40)), "commits"),
         (|r| r.generator.git_commit = None, "has no commit"),
@@ -116,6 +137,17 @@ fn reports_under_other_conditions_get_no_verdict() {
         (
             |r| r.particles.state_hash = "crc32".into(),
             "hash functions",
+        ),
+        (|r| r.particles.initial ^= 1, "initial states"),
+        (|r| r.images.limits.min_psnr_db = 40.0, "pictures"),
+        (|r| r.images.limits.min_ssim = 0.9, "pictures"),
+        (|r| r.images.limits.max_outlier_pct = 1.0, "pictures"),
+        (
+            |r| {
+                let scene = &r.images.scenes[0];
+                r.images.scenes = vec![scene.clone(), scene.clone()];
+            },
+            "pictures",
         ),
         (|r| r.images.width = 1, "pictures"),
         (|r| r.images.height = 1, "pictures"),
@@ -201,6 +233,28 @@ fn a_report_with_wrong_contents_is_refused() {
         ),
         ("\"pass\": true", "\"pass\": false", "a pass field"),
         ("\"arch\": \"x86_64\",", "", "lacks \"arch\""),
+        ("0123456789abcdef0123", "", "full commit or null"),
+        (
+            "0123456789abcdef0123",
+            "unknown!!!!!!!!!!!!!",
+            "full commit",
+        ),
+        ("bit_exact", "threshold", "must be compared"),
+        ("\"threshold\"", "\"bit_exact\"", "must be compared"),
+        ("\"particles\": 250", "\"particles\": 0", "be positive"),
+        ("\"width\": 640", "\"width\": 0", "be positive"),
+        ("\"height\": 360", "\"height\": 0", "be positive"),
+        ("\"samples\": 1", "\"samples\": 0", "be positive"),
+        ("\"not_covered\"", "\"other\"", "lacks \"not_covered\""),
+        ("\"min_ssim\": 0.99", "\"min_ssim\": null", "be a number"),
+        // The values of a picture that says it passes.
+        ("\"psnr_db\": 50.00", "\"psnr_db\": 49.99", "beyond"),
+        ("\"ssim\": 0.990000", "\"ssim\": 0.989999", "beyond"),
+        ("\"ssim\": 0.990000", "\"ssim\": null", "beyond"),
+        ("0.10000", "0.10001", "beyond its limits"),
+        ("_mismatch_px\": 30", "_mismatch_px\": 31", "beyond"),
+        ("_mismatch_px\": 200", "_mismatch_px\": 230400", "beyond"),
+        ("\"beauty\"", "\"other\"", "lacks \"beauty\""),
         ("x86_64", "x\\u001b[2J", "control character"),
         ("Other GPU", "\u{202e}", "control character"),
         ("{", "[{", "not valid JSON"),
@@ -209,6 +263,10 @@ fn a_report_with_wrong_contents_is_refused() {
         let why = Report::from_text(&text.replacen(from, to, 1)).unwrap_err();
         assert!(why.contains(error), "{from} -> {to}: {why}");
     }
+    let mut nothing = sample();
+    nothing.images.scenes.clear();
+    let why = Report::from_text(&nothing.to_json().to_string()).unwrap_err();
+    assert!(why.contains("scenes must not be empty"), "{why}");
     // Later releases may add fields.
     let added = text.replace("\"steps\": 20", "\"steps\": 20, \"later\": [{}]");
     let added = added.replacen('{', "{\"later\": 1,", 1);

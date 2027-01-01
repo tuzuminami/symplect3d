@@ -1044,26 +1044,41 @@ fn the_gpu_writes_a_parity_report_without_private_names() {
     let dir = Scratch::new();
     let home = dir.0.join(PRIVATE);
     fs::create_dir(&home).unwrap();
-    let variables = ["USER", "LOGNAME", "USERNAME", "HOSTNAME", "COMPUTERNAME"];
+    let variables = ["USER", "LOGNAME", "USERNAME", "HOSTNAME"];
+    // No driver tells a private name, so the computer gets the name of the adapter.
+    let adapter = symplect3d::gpu::Gpu::open_where(|_| true).unwrap();
+    let adapter = adapter.info().name.clone();
     let output = dir
         .command(&["parity", "report", "--gpu-allow-software", "--json"])
         .arg(home.join("report.json"))
         .current_dir(&home)
         .envs(variables.map(|name| (name, PRIVATE)))
+        .env("COMPUTERNAME", &adapter)
         .envs(["HOME", "USERPROFILE"].map(|name| (name, &home)))
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     let text = String::from_utf8(dir.read(&format!("{PRIVATE}/report.json"))).unwrap();
-    for private in [PRIVATE, dir.0.file_name().unwrap().to_str().unwrap()] {
+    let directory = dir.0.file_name().unwrap().to_str().unwrap();
+    for private in [PRIVATE, directory, adapter.as_str()] {
         assert!(!text.contains(private), "{text}");
     }
+    assert!(text.contains("\"name\": \"[removed]"), "{text}");
     let recorded = include_str!("../docs/parity-reports/apple-m3-pro-metal.json");
     assert_eq!(names(&text), names(recorded), "{text}");
     // The bits of the recorded adapter.
     let last = "\"one_launch_hash\": \"bc81b0a03c94d436\"";
     assert!(text.matches(last).count() >= 2, "{text}");
+    // `compare` reads what `report` writes. It may refuse to judge a build with changes.
+    let path = format!("{PRIVATE}/report.json");
+    let output = dir
+        .command(&["parity", "compare", &path, &path])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let refused = stderr.contains("the reports are not comparable: ");
+    assert!(output.status.success() || refused, "{stderr}");
     println!("compared parity report: particles and pictures pass");
 }
 

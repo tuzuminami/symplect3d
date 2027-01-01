@@ -48,7 +48,7 @@
             "string",
             "null"
           ],
-          "minLength": 1
+          "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
         },
         "git_dirty": {
           "description": "Whether the sources had uncommitted changes.",
@@ -81,7 +81,7 @@
       "minLength": 1
     },
     "adapter": {
-      "description": "The graphics adapter, as its driver describes it.",
+      "description": "The graphics adapter, as its driver describes it. In these texts and in failed_adapters, [removed] stands for the name of the user, the computer or the home directory.",
       "type": "object",
       "required": [
         "name",
@@ -122,7 +122,7 @@
       }
     },
     "failed_adapters": {
-      "description": "Adapters that came first, but did not pass the check of their arithmetic at the start and were skipped.",
+      "description": "Adapters that came first, but were skipped because they did not open or did not pass the check of their arithmetic at the start.",
       "type": "array",
       "items": {
         "type": "string",
@@ -149,8 +149,9 @@
           "const": "bit_exact"
         },
         "workload": {
-          "description": "Name of the simulation.",
-          "const": "snow_in_gusty_wind"
+          "description": "Name of the simulation. So far only snow_in_gusty_wind.",
+          "type": "string",
+          "minLength": 1
         },
         "particles": {
           "type": "integer",
@@ -161,8 +162,9 @@
           "minimum": 1
         },
         "state_hash": {
-          "description": "The hash function of a state: FNV-1a with 64 bits over the little-endian bytes of the 32-bit floats, first x, y and z of all positions, then of all velocities. Equal hashes mean equal bits up to an accidental collision.",
-          "const": "fnv1a64_f32_le"
+          "description": "The hash function of a state. So far only fnv1a64_f32_le: FNV-1a with 64 bits over the little-endian bytes of the 32-bit floats, first x, y and z of all positions, then of all velocities. Equal hashes mean equal bits up to an accidental collision.",
+          "type": "string",
+          "minLength": 1
         },
         "initial_hash": {
           "$ref": "#/$defs/hash"
@@ -184,7 +186,7 @@
           }
         },
         "gpu_native": {
-          "description": "With the 32-bit floats of the adapter. null if the adapter rounds unlike the CPU, so that symplect3d never uses them there.",
+          "description": "With the 32-bit floats of the adapter. null if symplect3d does not use them there, because the adapter is not known to round like the CPU.",
           "oneOf": [
             {
               "type": "null"

@@ -71,8 +71,6 @@ fn invalid_report(message: String) -> io::Error {
 /// Where two traces part, in the order of time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Difference {
-    /// Before the first step. Only between two reports.
-    Start,
     /// After this step, counted from 1, and not before.
     Step(u32),
     /// Only if the GPU takes all steps in one launch.
@@ -82,7 +80,6 @@ enum Difference {
 impl fmt::Display for Difference {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::Start => write!(f, "before the first step"),
             Self::Step(step) => write!(f, "from step {step}"),
             Self::OneLaunch => write!(f, "only after all steps in one launch"),
         }
@@ -178,8 +175,8 @@ struct Particles {
     state_hash: String,
     initial: u64,
     cpu: Trace,
-    /// `None` if the rounding of the adapter differs from the CPU, so that kernels never use
-    /// its `f32` arithmetic.
+    /// `None` unless the adapter was found to round like the CPU. Kernels do not use its `f32`
+    /// arithmetic otherwise.
     native: Option<Trace>,
     exact: Trace,
 }
@@ -204,6 +201,7 @@ impl Particles {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Images {
+    limits: Limits,
     width: u32,
     height: u32,
     frame: u32,
@@ -217,6 +215,70 @@ impl Images {
     }
 }
 
+/// What a picture has to reach, see [ParityReport](symplect3d::qa::ParityReport).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Limits {
+    min_psnr_db: f64,
+    min_ssim: f64,
+    max_outlier_pct: f64,
+}
+
+impl Limits {
+    #[cfg(any(feature = "wgpu", test))]
+    fn current() -> Self {
+        use symplect3d::qa::ParityReport;
+
+        Self {
+            min_psnr_db: ParityReport::MIN_PSNR_DB,
+            min_ssim: ParityReport::MIN_SSIM,
+            max_outlier_pct: ParityReport::MAX_OUTLIER_PCT,
+        }
+    }
+
+    fn read(mut fields: Fields) -> Result<Self, String> {
+        Ok(Self {
+            min_psnr_db: to_decimal(fields.take("min_psnr_db")?, "min_psnr_db")?,
+            min_ssim: to_decimal(fields.take("min_ssim")?, "min_ssim")?,
+            max_outlier_pct: to_decimal(fields.take("max_outlier_pct")?, "max_outlier_pct")?,
+        })
+    }
+
+    /// Whether the written distance of a picture is within these limits. Rounding cannot take a
+    /// value that passed over its limit.
+    fn admit(&self, mut image: Fields) -> Result<bool, String> {
+        image.number::<u8>("max_channel_diff")?;
+        // `null` means infinite here, and not a number below.
+        let psnr_db = image.optional("psnr_db", to_decimal)?;
+        let ssim = image.optional("ssim", to_decimal)?;
+        let outliers = image.optional("outlier_pct", to_decimal)?;
+        Ok(psnr_db.is_none_or(|x| x >= self.min_psnr_db)
+            && ssim.is_some_and(|x| x >= self.min_ssim)
+            && outliers.is_some_and(|x| x <= self.max_outlier_pct))
+    }
+}
+
+impl fmt::Display for Limits {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let Self {
+            min_psnr_db,
+            min_ssim,
+            max_outlier_pct,
+        } = self;
+        write!(
+            f,
+            "{min_psnr_db} dB, SSIM {min_ssim}, {max_outlier_pct} % outliers"
+        )
+    }
+}
+
+fn to_decimal(value: Value, name: &str) -> Result<f64, String> {
+    match value {
+        Value::Number(word) => word.parse().ok().filter(|x: &f64| x.is_finite()),
+        _ => None,
+    }
+    .ok_or_else(|| format!("{name} must be a number"))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Scene {
     name: String,
@@ -224,6 +286,30 @@ struct Scene {
     /// The result and the values behind it. Empty in a report from a file, because nothing
     /// here compares the pictures of two reports.
     measured: Vec<(&'static str, Json)>,
+}
+
+impl Scene {
+    /// Refuses a pass that the measured values rule out. The reverse is possible, because both
+    /// renders also have to pass a check of their own.
+    fn read(value: Value, limits: &Limits, pixels: u64) -> Result<Self, String> {
+        let mut fields = Fields::new(value, "a scene")?;
+        let name = fields.text("scene")?;
+        let pass = fields.bool("pass")?;
+        let beauty = limits.admit(fields.object("beauty")?)?;
+        let clay = limits.admit(fields.object("clay")?)?;
+        let surfaces = fields.number::<u32>("surface_mismatch_px")?;
+        let depths = fields.number::<u32>("depth_mismatch_px")?;
+        let wrong = f64::from(surfaces) + f64::from(depths);
+        let few = wrong <= pixels as f64 * (limits.max_outlier_pct / 100.0);
+        if pass && !(beauty && clay && few) {
+            return Err(format!("{name:?} passes beyond its limits"));
+        }
+        Ok(Self {
+            name,
+            pass,
+            measured: Vec::new(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -240,8 +326,8 @@ pub struct Report {
     generator: Generator,
     os_version: Option<String>,
     adapter: Adapter,
-    /// Adapters that this program tried before `adapter` and that did not pass the check of
-    /// [Gpu::open](symplect3d::gpu::Gpu::open).
+    /// Adapters that this program tried before `adapter`. They did not open, or did not pass
+    /// the check of [Gpu::open](symplect3d::gpu::Gpu::open).
     failed_adapters: Vec<String>,
     particles: Particles,
     images: Images,
@@ -254,8 +340,6 @@ impl Report {
 
     #[cfg(any(feature = "wgpu", test))]
     pub fn to_json(&self) -> Json {
-        use symplect3d::qa::ParityReport;
-
         let text = |value: &Option<String>| Json::from(value.as_deref());
         let (a, p, i) = (&self.adapter, &self.particles, &self.images);
         let adapter = Json::object([
@@ -284,12 +368,9 @@ impl Report {
             ("pass", p.difference().is_none().into()),
         ]);
         let limits = Json::object([
-            ("min_psnr_db", Json::number(ParityReport::MIN_PSNR_DB, 1)),
-            ("min_ssim", Json::number(ParityReport::MIN_SSIM, 2)),
-            (
-                "max_outlier_pct",
-                Json::number(ParityReport::MAX_OUTLIER_PCT, 1),
-            ),
+            ("min_psnr_db", Json::number(i.limits.min_psnr_db, 1)),
+            ("min_ssim", Json::number(i.limits.min_ssim, 2)),
+            ("max_outlier_pct", Json::number(i.limits.max_outlier_pct, 1)),
         ]);
         let scenes = i.scenes.iter().map(|scene| {
             let name = [("scene", scene.name.as_str().into())];
@@ -345,6 +426,9 @@ impl Report {
             return Err(format!("unsupported schema_version {version}"));
         }
         let generator = Generator::read(&mut top.object("generator")?)?;
+        if !generator.git_commit.as_deref().is_none_or(is_commit) {
+            return Err("git_commit must be a full commit or null".into());
+        }
         let mut a = top.object("adapter")?;
         let adapter = Adapter {
             name: a.text("name")?,
@@ -355,13 +439,16 @@ impl Report {
         };
 
         let mut p = top.object("particles")?;
-        let steps = p.number("steps")?;
+        if p.text("comparison")? != "bit_exact" {
+            return Err("particles must be compared \"bit_exact\"".into());
+        }
+        let steps = positive(&mut p, "steps")?;
         let cpu = Trace::read(p.object("cpu")?, steps, None)?;
         let native = p.optional("gpu_native", |value, _| Fields::new(value, "gpu_native"))?;
         let native = native.map(|trace| Trace::read(trace, steps, Some(&cpu)));
         let particles = Particles {
             workload: p.text("workload")?,
-            count: p.number("particles")?,
+            count: positive(&mut p, "particles")?,
             steps,
             state_hash: p.text("state_hash")?,
             initial: to_hash(p.take("initial_hash")?, "initial_hash")?,
@@ -371,20 +458,24 @@ impl Report {
         };
 
         let mut i = top.object("images")?;
+        if i.text("comparison")? != "threshold" {
+            return Err("images must be compared by \"threshold\"".into());
+        }
+        let limits = Limits::read(i.object("limits")?)?;
+        let [width, height] = [positive(&mut i, "width")?, positive(&mut i, "height")?];
+        let pixels = u64::from(width) * u64::from(height);
         let images = Images {
-            width: i.number("width")?,
-            height: i.number("height")?,
+            limits,
+            width,
+            height,
             frame: i.number("frame")?,
-            samples: i.number("samples")?,
-            scenes: i.list("scenes", |value| {
-                let mut scene = Fields::new(value, "a scene")?;
-                Ok(Scene {
-                    name: scene.text("scene")?,
-                    pass: scene.bool("pass")?,
-                    measured: Vec::new(),
-                })
-            })?,
+            samples: positive(&mut i, "samples")?,
+            scenes: i.list("scenes", |value| Scene::read(value, &limits, pixels))?,
         };
+        if images.scenes.is_empty() {
+            return Err("scenes must not be empty".into());
+        }
+        top.list("not_covered", |value| Fields::to_text(value, "not_covered"))?;
         let report = Self {
             generator,
             os_version: top.optional("os_version", Fields::to_text)?,
@@ -442,12 +533,12 @@ impl Report {
         print_line(format_args!("  System    {} {} ({system})", g.os, g.arch))?;
         for name in &self.failed_adapters {
             print_line(format_args!(
-                "  Skipped   {name}: failed the check at the start"
+                "  Skipped   {name}: did not open or pass the check at the start"
             ))?;
         }
         for (name, trace) in p.on_gpu() {
             let result = match trace.map(|trace| trace.difference(&p.cpu)) {
-                None => "not used, because the adapter rounds unlike the CPU".into(),
+                None => "not used, the adapter is not known to round like the CPU".into(),
                 Some(None) => format!("the bits of the CPU in all {} steps", p.steps),
                 Some(Some(difference)) => format!("differs from the CPU {difference}"),
             };
@@ -466,6 +557,18 @@ impl Report {
         }
         Ok(())
     }
+}
+
+fn positive(fields: &mut Fields, name: &str) -> Result<u32, String> {
+    match fields.number(name)? {
+        0 => Err(format!("{name} must be positive")),
+        number => Ok(number),
+    }
+}
+
+/// A full hash of Git, with SHA-1 or SHA-256.
+fn is_commit(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The text without characters that change how a terminal shows it.
@@ -493,6 +596,8 @@ fn obstacles([a, b]: [&Report; 2]) -> Vec<String> {
     same("particle counts", &p.count, &q.count);
     same("step counts", &p.steps, &q.steps);
     same("hash functions", &p.state_hash, &q.state_hash);
+    let [start, other] = [p, q].map(|particles| format!("{:016x}", particles.initial));
+    same("initial states", &start, &other);
     let picture = |images: &Images| {
         let names: Vec<_> = images.scenes.iter().map(|s| s.name.as_str()).collect();
         let Images {
@@ -500,10 +605,10 @@ fn obstacles([a, b]: [&Report; 2]) -> Vec<String> {
             height,
             frame,
             samples,
+            limits,
             ..
         } = images;
-        let scenes = names.join("+");
-        format!("{width}x{height} {samples} spp frame {frame} of {scenes}")
+        format!("{width}x{height} {samples} spp frame {frame} of {names:?} within {limits}")
     };
     same("pictures", &picture(&a.images), &picture(&b.images));
     for (name, report) in [("first", a), ("second", b)] {
@@ -569,6 +674,7 @@ fn judge(
             .map(|((name, a), (_, b))| (name, a, b)),
     );
     let mut first: Option<(Difference, &str)> = None;
+    let mut compared = Vec::new();
     for (name, one, other) in traces {
         let (Some(one), Some(other)) = (one, other) else {
             print_line(format_args!(
@@ -576,12 +682,8 @@ fn judge(
             ))?;
             continue;
         };
-        let difference = if a.initial == b.initial {
-            one.difference(other)
-        } else {
-            Some(Difference::Start)
-        };
-        match difference {
+        compared.push(name);
+        match one.difference(other) {
             Some(difference) => {
                 print_line(format_args!("  {name:<6}    differ {difference}"))?;
                 // The CPU comes first and wins a tie, because the GPU is held against it.
@@ -605,7 +707,11 @@ fn judge(
     if !reports.iter().all(|report| report.pass()) {
         print_line(format_args!("note  a report above did not pass on its own"))?;
     }
-    print_line(format_args!("SAME particle states"))
+    // One report may lack NATIVE, so the result says what it covers.
+    print_line(format_args!(
+        "SAME particle states ({})",
+        compared.join(", ")
+    ))
 }
 
 #[cfg(test)]

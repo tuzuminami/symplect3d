@@ -785,9 +785,14 @@ fn problems(value: &Value, rule: &Value, schema: &Value, at: &str, found: &mut V
                 fail("too short".into());
             }
             ("pattern", Text(text)) => {
-                assert_eq!(rule.text(), "^[0-9a-f]{16}$", "this test knows one pattern");
-                let digit = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
-                if text.len() != 16 || !text.bytes().all(digit) {
+                let digits = match rule.text() {
+                    "^[0-9a-f]{16}$" => {
+                        text.len() == 16 && !text.contains(|c: char| c.is_ascii_uppercase())
+                    }
+                    "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$" => matches!(text.len(), 40 | 64),
+                    other => panic!("this test does not know the pattern {other:?}"),
+                };
+                if !digits || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
                     fail("not a hash".into());
                 }
             }
@@ -1188,6 +1193,7 @@ fn the_schema_of_parity_reports_finds_wrong_documents() {
         ("generator", "user", text("name")),
         ("adapter", "path", text("name")),
         ("generator", "git_commit", Some(Number(1.0))),
+        ("generator", "git_commit", text("unknown")),
         ("adapter", "software", Some(Null)),
         ("particles", "comparison", text("threshold")),
         ("particles", "initial_hash", text("3357987308E37974")),
@@ -1238,7 +1244,10 @@ fn compare_finds_the_first_step_that_differs() {
         let line = format!("  {name}    the same in all 20 steps\n");
         assert!(text.contains(&line), "{text}");
     }
-    assert!(text.ends_with("SAME particle states\n"), "{text}");
+    assert!(
+        text.ends_with("SAME particle states (CPU, NATIVE, EXACT)\n"),
+        "{text}"
+    );
 
     // One bit of a hash, on the CPU and the GPU alike, so that the file itself stays valid.
     assert_eq!(other.matches(STATE_5).count(), 3);
@@ -1361,8 +1370,7 @@ fn compare_refuses_files_that_are_no_reports() {
     }
 }
 
-/// The variables with names of the user and of the computer hold [PRIVATE] here, as does the
-/// path of the directory. `dir.read` looks for it.
+/// The recorded report only shows the schema of one adapter.
 #[cfg(feature = "wgpu")]
 #[test]
 fn the_parity_report_of_this_gpu_matches_the_schema() {
