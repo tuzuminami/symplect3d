@@ -33,7 +33,7 @@ mkdir -p out && mkdir out/first-pair &&
   --qa-json out/first-pair/qa.json --errors json
 ```
 
-- v0.6.0 accepts `sunset_pole_clouds` (`pole`) and `snow_shore_macro` (`shore`).
+- v0.6.1 accepts `sunset_pole_clouds` (`pole`) and `snow_shore_macro` (`shore`).
   For custom geometry, use a Rust example or implement `render::Scene`.
   Stop on unsupported input. There is no `--scene hands` or `--mesh`.
 - Check the exit status before reading files. Exit 2 means invalid arguments,

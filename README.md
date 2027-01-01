@@ -45,7 +45,7 @@ cargo build --release
 To use it as a library, run this in your own project. symplect3d is not published on crates.io, so Cargo takes it from the Git tag.
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.1
 ```
 
 The default build has four direct dependencies, `crc32fast`, `glam`, `png` and `rayon`, and leaves `wgpu` and `adult-motion` off. symplect3d bundles no 3D mesh files, image textures or motion files. Its own code is MIT, and so are the parts ported from Arm Optimized Routines ([notice](LICENSES/Arm-MIT.txt)). The dependencies, direct and indirect, declare MIT, Apache-2.0, Zlib or 0BSD terms, listed in [LICENSES/dependencies.txt](LICENSES/dependencies.txt).
@@ -76,7 +76,7 @@ cargo build --release --features adult-motion   # secondary motion
 Secondary motion in your own project:
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0 --features adult-motion
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.1 --features adult-motion
 ```
 
 This adds `symplect3d::soft_tissue`, for explicitly confirmed adult avatars only. It is adapted from the `400_bra` case of [NatuPy](https://github.com/mino-minomushi/NatuPy) by `mino-minomushi`, MIT, Copyright (c) 2026 るー (`@ru__ru__ru__ru`); the full notice is in [LICENSES/NatuPy-MIT.txt](LICENSES/NatuPy-MIT.txt). No third-party validation CSV is bundled. The coefficient file `src/soft_tissue/400_bra.bin` is part of the source you download either way, but only this feature compiles it in.
@@ -377,7 +377,13 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 
 `out/pole/` now holds a Beauty and a Clay image. Use `--scene shore` for a snowy beach. The [guide](docs/guide.md#3-installation--quick-start) continues from here with films, sound and checks.
 
-### New in version 0.6.0
+### New in version 0.6.1
+
+- **Share whether your GPU agrees with the CPU.** `parity report` writes a JSON file with a hash of the particle states of the CPU and of the GPU after every step and the distance of their pictures. `parity compare` finds the first step at which two such files differ. The [GPU verification guide](docs/gpu-verification.md) explains both. AMD and Intel GPUs and DirectX 12 are still unverified.
+- **GPU code in CI.** Every pull request runs the GPU tests and comparisons on Mesa's lavapipe, which computes on the processor. This finds regressions of the shaders, not differences of real GPUs.
+- **From CPU to GPU.** [Tips](docs/cpu-to-gpu-tips.md) for moving a scene of your own to a GPU renderer, with the times and failures of one film.
+
+Version 0.6.0 added:
 
 - **Skeletons.** `skinning::Skeleton` and `SkinWeights` pose a mesh with linear blend skinning, and `SkinWeights::transfer` gives a garment the weights of the body it covers, for your own scenes.
 - **Garments that follow the body.** `cloth::SkinnedClothWorld` moves layered garments with the skeleton, and the `dressed_mannequin` example draws a dressed mannequin with raised arms and with the legs apart.
@@ -385,7 +391,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 - **Sound at the times of events.** `audio::SoundTimeline` mixes sounds for a listener at the times of collisions (`rigid::impacts`) and steps (`Gait::strikes`). The `falling_stones` example and `scripts/sound_sheet.py` show it.
 - **Loudness.** `audio::measure_loudness` measures loudness and true peak after ITU-R BS.1770, and a WAV file can now keep the level of the signal.
 
-The project owner listened to audition audio of the new sounds and judged it favorably as a whole. Neither the single sounds nor a mix has been judged. The images of the built-in scenes and the sound of `audio` have the same bytes as those of 0.5.0. On the Mac used for this release, 1221 Rust tests pass in the default build (11 ignored) and 264 Python tests pass ([measurements](docs/guide.md#measured-on-macos--2027-01-01-jst)). The [changelog](CHANGELOG.md) lists every change with its limits.
+The project owner listened to audition audio of the sounds new in 0.6.0 and judged it favorably as a whole. Neither the single sounds nor a mix has been judged. In 0.6.1, the images of the built-in scenes and the sound of `audio` have the same bytes as in 0.6.0. On the Mac used for this release, 1251 Rust tests pass in the default build (11 ignored) and 274 Python tests pass ([measurements](docs/guide.md#measured-on-macos--2027-01-02-jst)). The [changelog](CHANGELOG.md) lists every change with its limits.
 
 ## Works by the owner
 
@@ -422,7 +428,7 @@ Refraction in water, the sea, clouds and smoke, air flow, rocks, meshes of trian
 - **Ported code and data.** The `adult-motion` model is a Rust translation of [NatuPy](https://github.com/mino-minomushi/NatuPy) by mino-minomushi (るー, `@ru__ru__ru__ru`, MIT). Sines, cosines, exponentials and powers follow [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines) (MIT).
 - **Design inspiration, without code, data or assets.** [Intertidal](https://github.com/jeantimex/Intertidal) by Yong Su (MIT) for whitewater, [Physika](https://github.com/voyager-so/physika) by voyager-so (Nullframe, Inc., MIT or Apache-2.0) for baking and replay, [NeDO](https://github.com/zhojyu/nedo) by Jingyu Zhou and co-authors (Apache-2.0) for layered cloth, and the [SFX Kit](https://github.com/wyzowl/sfx-kit) by Wyzowl (CC0 1.0) for the set of sound effects. The transfer of skin weights follows the method of [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode) by Rinat Abdrashitov (MIT), without its code; one test compares with values that it computed.
 - **Community verification.** `@kininarunote34` (きになるノート LAB) verified symplect3d on Linux with a Ryzen 9 5950X (32 threads) and reported on `--motion` and `audio`. `@proxyhikaru` verified it on Windows 11 with a Core i7-13620H, CPU only, and a custom scene. JukaStudio verified v0.3.0 with Rust 1.85.1 on the CPU, on Linux with 4 threads and on Windows with a Ryzen 7 9700X (16 threads), and compared it with Blender 4.5.9 LTS Cycles on the CPU ([#132](https://github.com/tuzuminami/symplect3d/issues/132)).
-- **AI workflow.** Version 0.6.0 was developed under the owner's direction with Codex Astra, Codex Sol, Claude Opus 5.6 and Claude Sonnet 5.6.
+- **AI workflow.** Version 0.6.1 was developed under the owner's direction with Claude Opus 5.6 and Claude Sonnet 5.6. Codex Astra, Gemini 4 Neon and Claude Mythos took part in the reviews.
 
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) has the copyright lines, licenses and pinned revisions.
 
