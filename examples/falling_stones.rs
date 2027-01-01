@@ -14,9 +14,15 @@
 //! are silent, because only collisions make a sound here.
 use std::f32::consts::{PI, TAU};
 use std::fmt::Write as _;
-use std::io::{self, Write as _};
+use std::fs::{self, Metadata, OpenOptions};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::{
+    fs::Permissions,
+    os::unix::fs::{chown, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
+};
 
 use symplect3d::audio::{
     save_wav_at_loudness, EventStatus, ImpactMaterial, Listener, Loudness, LoudnessMeasure,
@@ -536,31 +542,86 @@ fn picture(dir: &Path, pass: &str, frame: u32) -> PathBuf {
     dir.join(format!("{pass}_{frame:04}.png"))
 }
 
-/// Refuses outputs that are symbolic links, write-protected or no files, before any is written.
-fn check_outputs<'a>(outputs: impl IntoIterator<Item = &'a PathBuf>) -> io::Result<()> {
-    for path in outputs {
-        let found = match std::fs::symlink_metadata(path) {
-            Ok(found) => found,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        };
-        if !found.is_file() || found.permissions().readonly() {
-            let message = format!(
-                "the output {} is a link, write-protected or no file",
-                path.display()
-            );
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, message));
+/// The old file at the place of an output, if there is one. Fails if it is a symbolic link, no
+/// file or not writable, and leaves it as it is.
+fn old_output(path: &Path) -> io::Result<Option<Metadata>> {
+    let name = |e: io::Error| {
+        let message = format!("cannot write {}: {e}", path.display());
+        io::Error::new(e.kind(), message)
+    };
+    match fs::symlink_metadata(path) {
+        Ok(old) if old.is_file() => {
+            // Permission bits do not tell what this user may do.
+            OpenOptions::new().write(true).open(path).map_err(name)?;
+            Ok(Some(old))
         }
+        Ok(_) => Err(name(io::Error::new(
+            ErrorKind::AlreadyExists,
+            "it is a link or no file",
+        ))),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(name(e)),
     }
+}
+
+/// Lets `write` fill a new file beside `path`, which takes the name only when it is complete.
+/// So a failure keeps the old file, and a hard link to it keeps its contents.
+fn replace<T>(path: &Path, write: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    if old_output(path)?.is_some() {
+        // The old file may be private.
+        #[cfg(unix)]
+        options.mode(0o600);
+    }
+    let mut id = 0;
+    let temp = loop {
+        let temp = path.with_file_name(format!(".falling-stones-{id}.tmp"));
+        match options.open(&temp) {
+            Ok(_) => break temp,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => id += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    write(&temp)
+        .and_then(|value| {
+            if let Some(old) = old_output(path)? {
+                copy_access(&old, &temp)?;
+            }
+            rename(&temp, path)?;
+            Ok(value)
+        })
+        .inspect_err(|_| drop(fs::remove_file(&temp)))
+}
+
+/// Gives `new` the owner, the group and the permissions of `old`, or fails.
+#[cfg(unix)]
+fn copy_access(old: &Metadata, new: &Path) -> io::Result<()> {
+    let found = fs::metadata(new)?;
+    if (found.uid(), found.gid()) != (old.uid(), old.gid()) {
+        chown(new, Some(old.uid()), Some(old.gid()))?;
+    }
+    fs::set_permissions(new, Permissions::from_mode(old.mode() & 0o777))
+}
+
+/// The old file is writable, and the standard library knows no other permission here.
+#[cfg(not(unix))]
+fn copy_access(_: &Metadata, _: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Frees the name of an output, so that the next write makes a new file. Writing to the old one
-/// would change every hard link to it, and not every platform can tell whether there are any.
-fn free(path: &Path) -> io::Result<&Path> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(path),
+/// On Windows, another process such as a virus scanner can hold a file for a moment.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let mut wait = 1;
+    loop {
+        match fs::rename(from, to) {
+            // Access denied and sharing violation.
+            Err(e) if cfg!(windows) && wait < 512 && matches!(e.raw_os_error(), Some(5 | 32)) => {
+                std::thread::sleep(Duration::from_millis(wait));
+                wait *= 2;
+            }
+            renamed => return renamed,
+        }
     }
 }
 
@@ -581,11 +642,14 @@ fn run(args: &[String]) -> io::Result<()> {
         0 => Vec::new(),
         _ => (0..FRAMES).step_by(every as usize).collect(),
     };
-    std::fs::create_dir_all(&dir)?;
+    fs::create_dir_all(&dir)?;
     let (wav_path, json_path) = (dir.join("mix.wav"), dir.join("events.json"));
-    check_outputs([&wav_path, &json_path])?;
+    // Before the work, and before anything is written.
+    old_output(&wav_path)?;
+    old_output(&json_path)?;
     for &frame in &frames {
-        check_outputs(&["beauty", "clay"].map(|pass| picture(&dir, pass, frame)))?;
+        old_output(&picture(&dir, "beauty", frame))?;
+        old_output(&picture(&dir, "clay", frame))?;
     }
 
     let start = Instant::now();
@@ -601,9 +665,11 @@ fn run(args: &[String]) -> io::Result<()> {
         lufs: -28.0,
         max_true_peak_dbtp: -1.0,
     };
-    let wav = save_wav_at_loudness(&mix.samples, target, free(&wav_path)?)?;
+    let wav = replace(&wav_path, |temp| {
+        save_wav_at_loudness(&mix.samples, target, temp)
+    })?;
     let json = events_json(&collisions, &timeline, &mix, wav.gain_db, &wav.loudness);
-    std::fs::File::create_new(free(&json_path)?)?.write_all(json.as_bytes())?;
+    replace(&json_path, |temp| fs::write(temp, &json))?;
     println!(
         "{} collisions, state {:016x}, simulated in {simulated:.2} s",
         collisions.len(),
@@ -612,7 +678,7 @@ fn run(args: &[String]) -> io::Result<()> {
     println!(
         "mix.wav {:016x}, events.json {:016x}, gain {:.2} dB, {:.2} LUFS, {:.2} dBTP, peak \
          limited {}, mixed in {:.2} s",
-        fnv(std::fs::read(&wav_path)?),
+        fnv(fs::read(&wav_path)?),
         fnv(json.bytes()),
         wav.gain_db,
         wav.loudness.integrated_lufs.unwrap_or(f64::NEG_INFINITY),
@@ -636,7 +702,7 @@ fn run(args: &[String]) -> io::Result<()> {
         };
         let out = try_render_dual(&View(&film), &CpuRayonBackend, cfg)?;
         for (pass, image) in [("beauty", &out.beauty), ("clay", &out.clay)] {
-            image.save_png(free(&picture(&dir, pass, frame))?)?;
+            replace(&picture(&dir, pass, frame), |temp| image.save_png(temp))?;
         }
         geometry.extend(out.geometry_hash.to_le_bytes());
         let report = QaReport::evaluate("falling_stones", frame, &out);
@@ -660,6 +726,8 @@ fn run(args: &[String]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
     use std::sync::OnceLock;
 
     use symplect3d::audio::measure_loudness;
@@ -798,7 +866,7 @@ mod tests {
     fn scratch(name: &str) -> PathBuf {
         let name = format!("symplect3d-stones-{}-{name}", std::process::id());
         let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir(&dir).unwrap();
+        fs::create_dir(&dir).unwrap();
         dir
     }
 
@@ -813,7 +881,6 @@ mod tests {
     /// All outputs and a file elsewhere are one file before the run, on every platform.
     #[test]
     fn hard_links_to_old_outputs_keep_their_contents() {
-        use std::fs;
         let root = scratch("hard");
         let (dir, kept) = (root.join("out"), root.join("kept.wav"));
         fs::create_dir(&dir).unwrap();
@@ -835,30 +902,116 @@ mod tests {
     }
 
     #[test]
-    fn write_protected_outputs_are_refused_before_anything_is_written() {
-        use std::fs;
+    fn outputs_without_write_access_are_refused_before_anything_is_written() {
         let dir = scratch("protected");
-        for name in OUTPUTS {
+        let cases: &[fn(&mut fs::Permissions)] = &[
+            |old| old.set_readonly(true),
+            // The group may write, but not the owner.
+            #[cfg(unix)]
+            |old| old.set_mode(0o464),
+        ];
+        for (name, protect) in OUTPUTS
+            .iter()
+            .flat_map(|n| cases.iter().map(move |c| (n, c)))
+        {
             let path = dir.join(name);
             fs::write(&path, "kept").unwrap();
             let usual = fs::metadata(&path).unwrap().permissions();
             let mut protected = usual.clone();
-            protected.set_readonly(true);
+            protect(&mut protected);
             fs::set_permissions(&path, protected).unwrap();
-            let error = write_to(&dir, FRAMES).unwrap_err();
-            assert!(error.to_string().contains(name), "{error}");
-            assert_eq!(fs::read(&path).unwrap(), b"kept");
-            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+            let protected = fs::metadata(&path).unwrap().permissions();
+            // The system lets root write anyway.
+            if OpenOptions::new().write(true).open(&path).is_err() {
+                let error = write_to(&dir, FRAMES).unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+                assert!(error.to_string().contains(name), "{error}");
+                assert_eq!(fs::read(&path).unwrap(), b"kept");
+                assert_eq!(fs::metadata(&path).unwrap().permissions(), protected);
+                assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+            }
             fs::set_permissions(&path, usual).unwrap();
             fs::remove_file(&path).unwrap();
         }
         fs::remove_dir(&dir).unwrap();
     }
 
+    /// 0600 is narrower and 0666 wider than what a new file gets with the usual umask.
+    #[cfg(unix)]
+    #[test]
+    fn new_outputs_have_the_permissions_of_the_old_ones() {
+        let dir = scratch("modes");
+        for name in OUTPUTS {
+            fs::write(dir.join(name), "old").unwrap();
+        }
+        for mode in [0o600, 0o666] {
+            for name in OUTPUTS {
+                fs::set_permissions(dir.join(name), Permissions::from_mode(mode)).unwrap();
+            }
+            write_to(&dir, FRAMES).unwrap();
+            for name in OUTPUTS {
+                let found = fs::metadata(dir.join(name)).unwrap();
+                assert!(found.len() > 3, "{name}");
+                assert_eq!(found.mode() & 0o777, mode, "{name}");
+            }
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_old_file_and_leaves_no_other() {
+        let dir = scratch("failed");
+        let path = dir.join("mix.wav");
+        fs::write(&path, "old").unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        let error = replace(&path, |temp| -> io::Result<()> {
+            fs::write(temp, "half")?;
+            #[cfg(unix)]
+            assert_eq!(fs::metadata(temp)?.mode() & 0o777, 0o600);
+            assert_eq!(fs::read(&path)?, b"old");
+            Err(io::Error::other("no space"))
+        });
+        assert_eq!(error.unwrap_err().to_string(), "no space");
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Runs itself again with a limit for the size of files, which the sound exceeds.
+    #[cfg(unix)]
+    #[test]
+    fn a_full_disk_keeps_the_old_sound() {
+        const DIR: &str = "FALLING_STONES_TEST_DIR";
+        if let Some(dir) = std::env::var_os(DIR) {
+            let error = write_to(Path::new(&dir), 0).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::FileTooLarge, "{error}");
+            return;
+        }
+        let dir = scratch("full");
+        for name in ["mix.wav", "events.json"] {
+            fs::write(dir.join(name), "old").unwrap();
+        }
+        // Without the trap, the limit would end the process.
+        let run = std::process::Command::new("sh")
+            .args(["-c", r#"trap "" XFSZ; ulimit -f 64; exec "$0" "$@""#])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::a_full_disk_keeps_the_old_sound"])
+            .env(DIR, &dir)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && text.contains("1 passed"), "{text}");
+        for name in ["mix.wav", "events.json"] {
+            assert_eq!(fs::read(dir.join(name)).unwrap(), b"old");
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn symbolic_links_are_refused_before_anything_is_written() {
-        use std::fs;
         let root = scratch("symbolic");
         let dir = root.join("out");
         fs::create_dir(&dir).unwrap();
@@ -868,7 +1021,7 @@ mod tests {
                 if target != "missing" {
                     fs::write(&file, "kept").unwrap();
                 }
-                std::os::unix::fs::symlink(target, &link).unwrap();
+                symlink(target, &link).unwrap();
                 let entries = || fs::read_dir(&dir).unwrap().count();
                 let before = entries();
                 let error = write_to(&dir, FRAMES).unwrap_err();
