@@ -4,7 +4,7 @@
   "generator": {
     "name": "symplect3d",
     "version": "0.6.0",
-    "git_commit": "f793dfe590615abad9fe91f522a5c518a8f414d7",
+    "git_commit": "d3b57fddeb0b3adf34f692738cb2ff2e539fac76",
     "git_dirty": false,
     "arch": "aarch64",
     "os": "macos",
