@@ -422,7 +422,7 @@ ffmpeg -n -framerate 30 -i ./out/falling_stones/beauty_%04d.png -i ./out/falling
 
 六块石头落到石灰岩铺成的斜坡上，滚下来并互相碰撞。每个声音的时刻和位置都来自模拟中的接触：`rigid::impacts` 在 8 秒内找到 83 次碰撞，`Impact::sound` 把每次碰撞变成敲击石头的声音，`audio::SoundTimeline` 再把它们叠加在轻柔的海浪声上，混合成在相机位置听到的声音。碰撞速度决定强度，石头的长度决定大小（`size`），因此石头越大，声音越低。本例中只有碰撞会发声，只滚动而不弹跳的石头没有声音。
 
-参数依次是输出目录、宽、高、每像素采样数和渲染帧的间隔。间隔为 0 时只写出声音和事件列表，编译后不到一秒即可完成；否则还会以 30 fps 的 PNG 序列写出 Beauty 和 Clay。`mix.wav` 为 48 kHz、24 位、−28 LUFS。`events.json` 带有 `schema_version`，为每个事件记录时刻、音频帧、视频帧、声音及其强度、大小和种子、相撞的物体、速度、位置、左右声道的增益和状态。无论使用多少线程，这些文件都逐字节相同。再次运行时，新文件写完整之后才会替换上一次的文件，并沿用其访问权限。因此即使写入失败，旧文件也会保留，指向它的硬链接内容也保持不变。如果输出路径是符号链接，或者您没有写入权限，程序不会写入任何内容，并报错退出。
+参数依次是输出目录、宽、高、每像素采样数和渲染帧的间隔。间隔为 0 时只写出声音和事件列表，编译后不到一秒即可完成；否则还会以 30 fps 的 PNG 序列写出 Beauty 和 Clay；无法渲染的图像尺寸或采样数会在写入任何内容之前被拒绝。`mix.wav` 为 48 kHz、24 位、−28 LUFS。`events.json` 带有 `schema_version`，为每个事件记录时刻、音频帧、视频帧、声音及其强度、大小和种子、相撞的物体、速度、位置、左右声道的增益和状态。无论使用多少线程，这些文件都逐字节相同。再次运行时，新文件写完整之后才会替换上一次的文件，并沿用其访问权限。因此即使写入失败，旧文件也会保留，指向它的硬链接内容也保持不变。如果输出路径是符号链接，或者您没有写入权限，程序不会写入任何内容，并报错退出。
 
 <p><img src="images/examples/falling-stones-sound.webp" width="100%" alt="混音的检查图。从上到下依次是 83 个事件的强度、左右声道的波形、频谱图，以及四个响度较大事件的放大图。每条事件线都与声音的起点重合。"></p>
 
@@ -1283,7 +1283,7 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 ./target/release/symplect3d sfx list --json > ./out/sounds.json
 ```
 
-加上 `--json` 后，输出为一个带有 `schema_version` 的 JSON 文档，各字段的说明见 [`sound-catalog.schema.json`](sound-catalog.schema.json)。`good_for`、`avoid`、`tags`、`layers` 等说明文字是固定的，并未经过人耳核对。`measured` 下的值都取自 `sfx render` 以相同设置写出的文件中的采样：时长、起音、峰值、衰减结束时刻、响度、真峰值和频谱。唯一的例外是事件时刻 `sync_s`，它由合成方式决定：音效一律为 0，环境音为 `null`。`start_s` 是声音本身开始的时刻，对水声来说会晚几毫秒。在库中可使用 `audio::SoundEntry::all`、`Sound::measure`、`Sound::save_wav` 和 `audio::measure_catalog`。仅凭数值无法得知实际听感，选用前请先试听。
+加上 `--json` 后，输出为一个带有 `schema_version` 的 JSON 文档，各字段的说明见 [`sound-catalog.schema.json`](sound-catalog.schema.json)。`sfx render` 的输出还包含 WAV 文件的 `path`。对于 `category` 等由模式列出已知值的字段，以后的版本可能增加新值，读取时请接受未知值。`good_for`、`avoid`、`tags`、`layers` 等说明文字是固定的，并未经过人耳核对。`measured` 下的值都取自 `sfx render` 以相同设置写出的文件中的采样：时长、起音、峰值、衰减结束时刻、响度、真峰值和频谱。唯一的例外是事件时刻 `sync_s`，它由合成方式决定：音效一律为 0，环境音为 `null`。`start_s` 是声音本身开始的时刻，对水声来说会晚几毫秒。在库中可使用 `audio::SoundEntry::all`、`Sound::measure`、`Sound::save_wav` 和 `audio::measure_catalog`。仅凭数值无法得知实际听感，选用前请先试听。
 
 `audio::SoundTimeline` 把音效放在事件发生的时刻，叠加在环境音之上，并混合成立体声。`SoundEvent` 包含时刻、`Sound`、增益，以及可选的世界坐标位置。`SoundBed` 是贯穿全长的环境音。`mix` 会向调用方询问每个事件时刻的 `Listener`，可以用 `Listener::from(&camera)` 从相机得到。超过 `reference_distance` 后，距离每增加一倍，电平下降 6 dB。方向由总功率不变的左右声道电平差表示。混响、声音在空气中传播的延迟以及前后方向的听感差异均不处理。每个声音都从最接近事件时刻的帧开始。`SoundMix::events` 给出每个事件的帧、左右增益和状态：完整、被混音的端点截断、位于范围之外，或因同时发声数会超过 `max_voices` 而被省略。混音可能超过满刻度，因此请用会限制真峰值的 `save_wav_at_loudness` 写出。
 
