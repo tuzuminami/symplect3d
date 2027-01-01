@@ -37,7 +37,7 @@ import numpy as np
 import model_engine as engines
 import model_geometry as geometry
 from bench import describe_machine, load_average, positive
-from model_engine import ROOT, measured, not_measured
+from model_engine import ROOT, file_hash, measured, not_measured
 
 DATA = ROOT / "benchmarks/modeling"
 RECORD_VERSION = 1
@@ -53,10 +53,6 @@ TOKENS = {"input": "input_tokens", "cache_creation": "cache_creation_input_token
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def file_hash(path):
-    return sha256(Path(path).read_bytes())
 
 
 def now():
@@ -80,13 +76,15 @@ def write_json(path, data):
 
 # --- Private data --------------------------------------------------------------------
 
+SECRETS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def private_terms():
-    """Words that identify this computer or its user."""
+    """Words that identify this computer or its user, and the secrets that the agent program gets."""
     host = socket.gethostname()
-    terms = [str(Path.home()), getpass.getuser(), host, host.split(".")[0]]
+    terms = [str(Path.home()), getpass.getuser(), host, host.split(".")[0],
+             *(os.environ.get(name, "") for name in SECRETS)]
     return sorted({t for t in terms if len(t) > 3}, key=len, reverse=True)
 
 
@@ -106,6 +104,19 @@ def redact_all(value, terms):
     return value
 
 
+def redact_files(folder, terms):
+    """Clean what an attempt left that was cut off. Meshes and pictures are no text."""
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if (clean := redact(text, terms)) != text:
+            write_atomic(path, clean)
+
+
 # --- Ledger --------------------------------------------------------------------------
 
 class LedgerError(ValueError):
@@ -116,39 +127,69 @@ class Campaign:
     """A plan that is fixed before the first run, and a ledger that only grows.
 
     Every line of the ledger holds the hash of the line before, and every finished attempt
-    the hash of its record. So no attempt can be dropped or changed without a trace.
+    the hash of its record. An attempt starts once and ends once, in this order, and the next
+    one starts only if the rules allow a repeat. So no attempt can be dropped, changed or
+    given a second result.
     """
 
     def __init__(self, folder):
         self.folder = Path(folder)
         self.ledger = self.folder / "ledger.jsonl"
         self.plan = geometry.load_json(self.folder / "plan.json")
-        self.events = self._read()
+        self.events, self.heads, self.head = [], [], ""
+        self._read()
 
     def _read(self):
-        before, events, self.heads = "", [], []
         data = self.ledger.read_bytes()
         if not data.endswith(b"\n"):
             raise LedgerError("the last line of the ledger is incomplete. The command `run` repairs it")
         for number, line in enumerate(data.splitlines(), 1):
             event = json.loads(line)
-            if event.get("previous") != before:
+            if event.get("previous") != self.head:
                 raise LedgerError(f"ledger line {number} does not follow the line before")
-            before = sha256(line)
-            self.heads.append(before)
-            events.append(event)
-        self.head = before
-        if not events or events[0].get("event") != "planned" or (
-                events[0]["plan_sha256"] != file_hash(self.folder / "plan.json")):
-            raise LedgerError("the plan differs from the one that the ledger started with")
-        for name, digest in self.plan["files"].items():
-            if file_hash(self.folder / name) != digest:
-                raise LedgerError(f"{name} changed after the plan")
-        return events
+            try:
+                self._admit(event)
+            except (LedgerError, KeyError, TypeError) as error:
+                raise LedgerError(f"ledger line {number}: {error}") from None
+            self.events.append(event)
+            self.head = sha256(line)
+            self.heads.append(self.head)
+        if not self.events:
+            raise LedgerError("the ledger is empty")
+
+    def _admit(self, event):
+        """Refuse a line that cannot follow the lines so far."""
+        kind = event.get("event")
+        if (kind == "planned") != (not self.events):
+            raise LedgerError("a ledger starts with its plan, and has only one")
+        if kind == "planned":
+            if event["plan_sha256"] != file_hash(self.folder / "plan.json"):
+                raise LedgerError("the plan differs from the one that the ledger started with")
+            for name, digest in self.plan["files"].items():
+                if file_hash(self.folder / name) != digest:
+                    raise LedgerError(f"{name} changed after the plan")
+            self.rules = geometry.load_json(self.folder / "rules.json")
+        elif kind == "pinned":
+            if event["program"] in self.pins():
+                raise LedgerError(f"{event['program']} is fixed already")
+        elif kind in ("started", "finished"):
+            slot, number = event["slot"], event["attempt"]
+            if slot not in {s["slot"] for s in self.plan["slots"]}:
+                raise LedgerError(f"{slot} is not in the plan")
+            attempts = self.attempts(slot)
+            running = bool(attempts) and "finish" not in attempts[-1]
+            if kind == "finished" and not (running and number == len(attempts)):
+                raise LedgerError(f"{slot}: attempt {number} cannot end, because it is not running")
+            if kind == "started" and (running or number != len(attempts) + 1
+                                      or self.state(slot) not in ("open", "retry")):
+                raise LedgerError(f"{slot}: attempt {number} cannot start here")
+        elif kind not in ("packet", "repaired"):
+            raise LedgerError(f"unknown event {kind!r}")
 
     def append(self, event, **data):
         line = json.dumps({"event": event, "time": now(), **data, "previous": self.head},
                           ensure_ascii=False).encode()
+        self._admit(json.loads(line))
         with self.ledger.open("ab") as stream:
             stream.write(line + b"\n")
             stream.flush()
@@ -172,9 +213,18 @@ class Campaign:
         write_atomic(folder / "ledger.jsonl", json.dumps(first) + "\n")
         return cls(folder)
 
-    @property
-    def rules(self):
-        return geometry.load_json(self.folder / "rules.json")
+    def pins(self):
+        """The engine of every arm and the agent program, as they were when they were first used."""
+        return {e["program"]: e["identity"] for e in self.events if e["event"] == "pinned"}
+
+    def pin(self, program, identity):
+        """Fix a program for the whole campaign, or refuse another one."""
+        known = self.pins().get(program)
+        if known is None:
+            self.append("pinned", program=program, identity=identity)
+        elif known != identity:
+            raise LedgerError(f"this is not the {program} program that the campaign started with. "
+                              "Use that one again, or make a new plan")
 
     def task(self, name):
         return geometry.load_task(self.folder / "tasks" / f"{name}.json")
@@ -215,12 +265,26 @@ class Campaign:
                 path = folder / "record.json"
                 if not path.is_file() or file_hash(path) != finish["record_sha256"]:
                     raise LedgerError(f"{slot}: the record of attempt {number} is missing or changed")
-                if geometry.load_json(path)["artifacts"] != artifacts(folder):
+                record = geometry.load_json(path)
+                if record["artifacts"] != artifacts(folder):
                     raise LedgerError(f"{slot}: files of attempt {number} are missing, changed or new")
+                if (record["slot"], record["attempt"], record["status"]) != (slot, number, finish["status"]):
+                    raise LedgerError(f"{slot}: the record of attempt {number} belongs to another one")
+                if record["status"] == "submitted":
+                    self._same_programs(record)
         stray = {p for p in (self.folder / "runs").glob("*/*") if p.is_dir()} - known
         if stray:
             raise LedgerError(f"attempts without a line in the ledger: "
                               f"{sorted(str(p.relative_to(self.folder)) for p in stray)}")
+
+    def _same_programs(self, record):
+        """A result counts only from the programs and the model that the campaign fixed."""
+        pins, name = self.pins(), record["slot"]
+        if record.get("programs") != {"engine": pins.get(record["arm"]), "agent": pins.get("agent")} or (
+                None in record["programs"].values()):
+            raise LedgerError(f"{name}: the record names other programs than the ledger")
+        if record["agent"]["models"] != [self.rules["model"]]:
+            raise LedgerError(f"{name}: the record names other models than the rules")
 
     def record(self, slot):
         """Record of the last finished attempt."""
@@ -274,7 +338,7 @@ def base_record(campaign, slot, attempt, retry_reason):
 def empty_metrics(reason):
     """Every metric exists in every record. What was not measured says so, and is never 0."""
     names = ["time_to_submission", "active_time", "harness_time", "engine_time", "final_render",
-             "api_time", "revisions", "engine_peak_memory"]
+             "api_time", "revisions", "engine_peak_memory", "engine_warm_up"]
     return {**{name: not_measured(reason) for name in names},
             "tokens": {name: not_measured(reason) for name in [*TOKENS, "fresh", "processed"]},
             "previews": engines.summary([])}
@@ -426,7 +490,8 @@ class Session:
                     self.watch.switch(True)
 
     def _run(self, text, request, quality):
-        """Run the engine. The clock runs for everything but the final render."""
+        """Run the engine. The clock runs for everything but its warm-up and the final render."""
+        self.engine.warm(self.rules["engine_timeout_s"]["preview"])
         if quality != "final":
             self.watch.switch(True)
         outcome = self.engine.evidence(text, request, self.rules["engine_timeout_s"][quality])
@@ -465,12 +530,14 @@ class Session:
         try:
             evidence = geometry.load_evidence(outcome.out)
             results = geometry.check_geometry(self.task, evidence.objects, self.targets)
-            looks = [(f"{view}: your render", geometry.read_png(path))
-                     for (view, _), path in evidence.images.items()]
+            looks = [(f"{view}: your render", image) for (view, _), image in evidence.images.items()]
+            if engines.confirm(outcome, request, evidence) is None:  # The shapes may still be right.
+                looks, entry["result"] = [], outcome.status
+                log = f"The render cannot be used: {outcome.log.splitlines()[-1]}\n{log}"
             whole = geometry.merge(evidence.objects.values())
             drawn = geometry.pictures(whole, self.task["views"], size) if name == "preview" else {}
         except geometry.EvidenceError as error:
-            entry["result"] = "invalid_evidence"
+            outcome.status = entry["result"] = "invalid_output"
             return [f"The scene cannot be checked: {error}\n{log}"]
         finally:
             shutil.rmtree(outcome.out, ignore_errors=True)
@@ -482,64 +549,53 @@ class Session:
         if name == "submit":
             if not geometry.passed(results):
                 return [f"Not accepted.\n{said}"]
-            return self._submit(text, results, entry)
+            return self._submit(text, entry)
         return [said]
 
-    def _submit(self, text, results, entry):
-        """Render the final pictures. The clock stands still, because the time of a final
-        render must not decide the comparison. It is recorded apart."""
+    def _submit(self, text, entry):
+        """Run the scene again for the final pictures, and judge only what this run wrote. A scene
+        can build another shape now than in the run before.
+
+        The clock stands still, because the time of a final render must not decide the
+        comparison. It is recorded apart.
+        """
         size = self.task["size"]["final"]
         request = engines.request_for(self.task, geometry.wanted_images(self.task), "final", size,
                                       self.rules["samples"]["final"])
         outcome = self._run(text, request, "final")
         self.final_render += outcome.seconds
         entry["final_s"] = round(outcome.seconds, 3)
-        problem, images = outcome.log.strip()[-2000:], []
+        problem, results, folder = outcome.log.strip()[-2000:], [], self.keep / "submission"
         if outcome.status == "ok":
             try:
-                evidence = geometry.load_evidence(outcome.out)
-                images = geometry.check_images(self.task, evidence, size, self.rules["mask_min_iou"])
-                problem = condition_text(images)
+                # The copy is judged and kept, so nothing can change in between.
+                geometry.copy_evidence(outcome.out, folder)
+                evidence = geometry.load_evidence(folder)
+                results = (geometry.check_geometry(self.task, evidence.objects, self.targets)
+                           + geometry.check_images(self.task, evidence, size, self.rules["mask_min_iou"]))
+                problem = condition_text(results)
             except geometry.EvidenceError as error:
-                problem, images = str(error), []
-        if not geometry.passed(images):
+                problem, results = str(error), []
+        if not geometry.passed(results):
+            shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(outcome.out, ignore_errors=True)
             entry["result"] = "final_render_failed"
-            return [f"Not accepted. The final pictures failed ({outcome.status}).\n{problem}"]
-        folder = self.keep / "submission"
-        copy_evidence(outcome.out, folder)
+            return [f"Not accepted. The final run failed ({outcome.status}).\n{problem}"]
         (folder / self.scene.name).write_text(text, encoding="utf-8")
+        images, meshes = evidence_hashes(folder)
         self.submission = {
-            "scene": self.scene.name, "scene_sha256": sha256(text.encode()), "checks": results + images,
-            "engine": evidence.engine,
-            "images": [{"view": view, "stage": stage, "path": f"submission/{path.relative_to(outcome.out)}",
-                        "sha256": sha256(plain_png(path))} for (view, stage), path in evidence.images.items()],
-            "meshes_sha256": mesh_hashes(outcome.out)}
+            "scene": self.scene.name, "scene_sha256": sha256(text.encode()), "checks": results,
+            "engine": evidence.engine, "images": images, "meshes_sha256": meshes}
         self.end("submitted", "the scene was accepted")
         return ["Accepted. The work is finished. Stop here."]
 
 
-def plain_png(path):
-    """The picture without what an engine writes beside it, such as the date of the render."""
-    return geometry.png_bytes(geometry.read_png(path))
-
-
-def copy_evidence(source, folder):
-    """Copy only what the manifest names. The engine ran the script of an agent, which may have
-    left links to files that the harness can read and the agent cannot."""
-    manifest = geometry.load_json(geometry.inside(source, "manifest.json"))
-    names = [item["mesh"] for item in manifest["objects"]] + [item["path"] for item in manifest["images"]]
-    for name in ["manifest.json", *names]:
-        path = geometry.inside(source, name)
-        (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_bytes(path.read_bytes())
-    for item in manifest["images"]:
-        (folder / item["path"]).write_bytes(plain_png(folder / item["path"]))
-
-
-def mesh_hashes(folder):
-    """Hash of every mesh by object name."""
+def evidence_hashes(folder):
+    """Hashes of the pictures, and of the meshes by object name, in a copy of the harness."""
     manifest = geometry.load_json(folder / "manifest.json")
-    return {item["name"]: file_hash(folder / item["mesh"]) for item in manifest["objects"]}
+    return ([{"view": item["view"], "stage": item["stage"], "path": f"submission/{item['path']}",
+              "sha256": file_hash(folder / item["path"])} for item in manifest["images"]],
+            {item["name"]: file_hash(folder / item["mesh"]) for item in manifest["objects"]})
 
 
 class ToolServer(threading.Thread):
@@ -622,13 +678,24 @@ class Usage:
 
     def __init__(self):
         self.messages, self.result = {}, None
+        self.models = set()  # Every model that the program named, when it started, worked or counted.
 
     def read(self, event):
-        if event.get("type") == "assistant":
+        if event.get("type") == "system" and event.get("subtype") == "init":
+            self.name(event.get("model"))
+        elif event.get("type") == "assistant":
             message = event["message"]
             self.messages[message["id"]] = message["usage"]
+            self.name(message.get("model"))
         elif event.get("type") == "result":
             self.result = event
+            for model in event.get("modelUsage") or {}:
+                self.name(model)
+
+    def name(self, model):
+        """A suffix such as [1m] is a setting. The program writes some messages itself."""
+        if model and model != "<synthetic>":
+            self.models.add(re.sub(r"\[.*\]$", "", model))
 
     def totals(self):
         """Counts by kind, and whether they are complete.
@@ -685,7 +752,7 @@ def agent_environment(root):
            "MAX_MCP_OUTPUT_TOKENS": "60000", "DISABLE_AUTOUPDATER": "1",
            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1"}
-    for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+    for name in SECRETS:
         if os.environ.get(name):
             settings = root / "settings"
             settings.mkdir()
@@ -696,8 +763,10 @@ def agent_environment(root):
 def run_agent(command, env, work, content, session, usage, transcript, terms, limits):
     """Run the agent program until it ends, a limit is reached or the harness fails."""
     errors = transcript.with_name("agent-errors.txt")
-    with errors.open("wb") as stderr:
-        child = engines.Child(command, env, work, subprocess.PIPE, subprocess.PIPE, stderr)
+    with errors.open("w", encoding="utf-8") as kept:
+        child = engines.Child(command, env, work, subprocess.PIPE, subprocess.PIPE, subprocess.PIPE)
+        listener = threading.Thread(target=keep_errors, args=(child.process.stderr, kept, terms), daemon=True)
+        listener.start()
         asked = None
 
         def watch():
@@ -741,8 +810,16 @@ def run_agent(command, env, work, content, session, usage, transcript, terms, li
         finally:
             child.kill()
             child.process.stdout.close()
-    write_atomic(errors, redact(errors.read_text(encoding="utf-8", errors="replace"), terms))
+            listener.join(10)
     return child.code
+
+
+def keep_errors(stream, kept, terms):
+    """Nothing reaches the disk before it is clean, because the harness can be cut off at any time."""
+    with stream, contextlib.suppress(ValueError):  # The file is closed if a stray process lives on.
+        for line in stream:
+            kept.write(redact(line.decode("utf-8", "replace"), terms))
+            kept.flush()
 
 
 def without_pictures(value):
@@ -770,13 +847,10 @@ def failure(result, code):
     return "api_error" if outside else "agent_error", f"the agent program failed: {text[:300]}"
 
 
-def verdict(session, usage, code, rules, seen):
+def verdict(session, usage, code, rules):
     """Status of an attempt, from what ended it. Returns status and detail."""
-    models = set((usage.result or {}).get("modelUsage", {}))
-    if models and rules["model"] not in {re.sub(r"\[.*\]$", "", m) for m in models}:
-        return "wrong_model", f"the agent program used {sorted(models)}"
-    if seen and seen != rules["model"]:
-        return "wrong_model", f"the agent program started {seen}"
+    if usage.models - {rules["model"]}:
+        return "wrong_model", f"the agent program used {sorted(usage.models)}"
     if session.ended_by:
         status, detail = session.ended_by.status, session.ended_by.detail
         counts, complete = usage.totals()
@@ -811,7 +885,7 @@ def attempt_run(campaign, slot, number, retry_reason, folder, options, terms):
         work = root / "work"
         work.mkdir()
         engine = engines.Engine(slot["arm"], options.engine_mode or rules["engine_mode"], root / "engine",
-                                runs, options.binaries[slot["arm"]])
+                                options.binaries[slot["arm"]], warm_up=warm_up(slot["arm"], rules))
         record["environment"] = environment(campaign, engine)
         session = Session(task, rules, engine, work, folder)
         version = subprocess.run([options.agent, "--version"], capture_output=True, text=True).stdout.strip()
@@ -835,10 +909,10 @@ def attempt_run(campaign, slot, number, retry_reason, folder, options, terms):
                                                 "data": base64.b64encode(picture).decode()}},
                    {"type": "text", "text": prompt}]
         command = agent_command(options.agent, rules, root / "tools.sock")
+        engine.warm(rules["engine_timeout_s"]["preview"])
         code = run_agent(command, env, work, content, session, usage, folder / "transcript.jsonl", terms,
                          task["limits"])
-        seen = first_model(folder / "transcript.jsonl")
-        status, detail = verdict(session, usage, code, rules, seen)
+        status, detail = verdict(session, usage, code, rules)
     except engines.Unavailable:
         raise
     except KeyboardInterrupt:
@@ -857,20 +931,30 @@ def attempt_run(campaign, slot, number, retry_reason, folder, options, terms):
         session.end(status, detail)
         record["metrics"] = session_metrics(session, usage, peak)
         record["calls"], record["submission"] = session.calls, session.submission
+    if "agent" in record:
+        record["agent"]["models"] = sorted(usage.models)
     if usage.result:
-        record["agent"]["models"] = usage.result.get("modelUsage", {})
+        record["agent"]["usage"] = usage.result.get("modelUsage", {})
         record["agent"]["refused_tools"] = len(usage.result.get("permission_denials", []))
     if "environment" in record:
         record["environment"]["load_end"] = load_average()
     return finish_record(record, status, detail, terms)
 
 
-def first_model(transcript):
-    for line in transcript.read_text(encoding="utf-8").splitlines():
-        event = json.loads(line)
-        if event.get("type") == "system" and event.get("subtype") == "init":
-            return re.sub(r"\[.*\]$", "", event.get("model", ""))
-    return None
+def speed_scene(arm):
+    """Scene of this repository for the speed measurement and the warm-up. An arm may not have one yet."""
+    return DATA / f"arms/{arm}_speed_scene{Path(engines.SCENE_FILES[arm]).suffix}"
+
+
+def warm_up(arm, rules):
+    """The scene and the request that every open process of an arm answers first, or None."""
+    if not speed_scene(arm).is_file():
+        return None
+    task = geometry.load_task(DATA / "speed/speed_blocks.json")
+    view = next(v["name"] for v in task["views"] if v.get("render"))
+    return speed_scene(arm).read_text(encoding="utf-8").replace("@EDIT@", "0"), engines.request_for(
+        task, [(view, stage) for stage in geometry.STAGES], "preview", task["size"]["preview"],
+        rules["samples"]["preview"])
 
 
 def session_metrics(session, usage, peak):
@@ -887,6 +971,7 @@ def session_metrics(session, usage, peak):
         engine_time=seconds(session.engine_s), revisions=measured(session.revisions, "revisions"),
         api_time=seconds(api / 1000) if api is not None else not_measured("the agent program gave no value"),
         engine_peak_memory=measured(peak, "bytes") if peak else not_measured("the engine did not run"),
+        engine_warm_up=seconds(session.engine.warm_s) if session.engine.warm_s else not_measured("no warm-up"),
         tokens=usage.metrics(), previews=engines.summary(session.previews))
     return metrics
 
@@ -907,6 +992,10 @@ def campaign_files(tasks, arms):
     for name in ("model_bench.py", "model_engine.py", "model_geometry.py", "model_judge.py"):
         files[name] = (ROOT / "scripts" / name).read_bytes()
     files["blender_evidence.py"] = engines.ADAPTER.read_bytes()
+    files["speed_blocks.json"] = (DATA / "speed/speed_blocks.json").read_bytes()
+    for path in map(speed_scene, arms):
+        if path.is_file():
+            files[path.name] = path.read_bytes()
     return files
 
 
@@ -965,8 +1054,9 @@ def command_plan(args, error):
 
 def check_code(campaign):
     """The code and prompts in use are the ones that the plan copied."""
-    folders = {"rules.json": DATA, "hidden.json": DATA, "blender_evidence.py": DATA / "arms", "blender.md": DATA / "arms",
-               "symplect3d.md": DATA / "arms", "system.md": DATA / "prompts", "task.md": DATA / "prompts"}
+    folders = {"rules.json": DATA, "hidden.json": DATA, "blender_evidence.py": DATA / "arms",
+               "system.md": DATA / "prompts", "task.md": DATA / "prompts", "speed_blocks.json": DATA / "speed",
+               **{name: DATA / "arms" for arm in engines.ARMS for name in (f"{arm}.md", speed_scene(arm).name)}}
     for name, digest in campaign.plan["files"].items():
         if not name.startswith("tasks/") and file_hash(folders.get(name, ROOT / "scripts") / name) != digest:
             raise LedgerError(f"{name} changed after the plan. Use the planned code or make a new plan")
@@ -986,6 +1076,7 @@ def close_unfinished(campaign, terms):
             if (folder / "record.json").is_file():
                 log_finish(campaign, slot, attempt["attempt"], folder)
                 continue
+            redact_files(folder, terms)
             record = base_record(campaign, slot, attempt["attempt"], attempt["retry_reason"])
             record["started"] = attempt["time"]
             record["metrics"] = empty_metrics("the harness was cut off")
@@ -1028,6 +1119,8 @@ def agent_fault(program):
 
 def command_run(args, error, attempt=attempt_run):
     terms = private_terms()
+    if args.agent and shutil.which(args.agent):  # A link could lead to another version tomorrow.
+        args.agent = str(Path(shutil.which(args.agent)).resolve())
     with Campaign.locked(args.folder) as campaign:
         campaign.verify()
         check_code(campaign)
@@ -1050,12 +1143,16 @@ def command_run(args, error, attempt=attempt_run):
             fault = agent_fault(args.agent)
             if fault:
                 raise engines.Unavailable(f"{fault}. No attempt was started")
+            programs = {"engine": engines.identity(slot["arm"], args.binaries[slot["arm"]] or engines.BLENDER),
+                        "agent": engines.identity("agent", args.agent)}
+            campaign.pin(slot["arm"], programs["engine"])
+            campaign.pin("agent", programs["agent"])
             folder = campaign.directory(slot["slot"], number)
             campaign.append("started", slot=slot["slot"], attempt=number, retry_reason=reason)
             folder.mkdir(parents=True)
             print(f"{slot['slot']}: attempt {number}" + (f", again after {reason}" if reason else ""), flush=True)
             record = attempt(campaign, slot, number, reason, folder, args, terms)
-            finish(campaign, slot, number, folder, record)
+            finish(campaign, slot, number, folder, {**record, "programs": programs})
             print(f"{slot['slot']}: {record['status']}, {record['detail']}", flush=True)
             done += 1
             if record["status"] == "interrupted":
@@ -1070,8 +1167,7 @@ def unavailable(arm, args, files):
         return f"the plan has no guide for the {arm} arm"
     with tempfile.TemporaryDirectory() as folder:
         try:
-            engines.Engine(arm, "process", Path(folder).resolve() / "engine", Path(folder).resolve(),
-                           args.binaries[arm])
+            engines.Engine(arm, "process", Path(folder).resolve() / "engine", args.binaries[arm])
         except engines.Unavailable as reason:
             return str(reason)
     return None
@@ -1133,17 +1229,19 @@ def command_replay(args, error):
     number = record["attempt"]
     text = (campaign.directory(args.slot, number) / "submission" / made["scene"]).read_text(encoding="utf-8")
     with private_root() as root:
-        engine = engines.Engine(record["arm"], "process", root / "engine", root, args.binaries[record["arm"]])
+        engine = engines.Engine(record["arm"], "process", root / "engine", args.binaries[record["arm"]])
         request = engines.request_for(task, geometry.wanted_images(task), "final", task["size"]["final"],
                                       rules["samples"]["final"])
         outcome = engine.evidence(text, request, rules["engine_timeout_s"]["final"])
         if outcome.status != "ok":
             print(f"replay: {outcome.status}")
             return 1
-        meshes = mesh_hashes(outcome.out)
-        evidence = geometry.load_evidence(outcome.out)
-        images = {(v, s): sha256(plain_png(p)) for (v, s), p in evidence.images.items()}
-    same = {"scene": sha256(text.encode()) == made["scene_sha256"], "meshes": meshes == made["meshes_sha256"],
+        geometry.copy_evidence(outcome.out, root / "copy")
+        found, meshes = evidence_hashes(root / "copy")
+        program = engines.identity(record["arm"], engine.binary)
+    images = {(i["view"], i["stage"]): i["sha256"] for i in found}
+    same = {"engine": program == record["programs"]["engine"],
+            "scene": sha256(text.encode()) == made["scene_sha256"], "meshes": meshes == made["meshes_sha256"],
             **{f"{i['view']} {i['stage']}": images.get((i["view"], i["stage"])) == i["sha256"]
                for i in made["images"]}}
     for name, equal in same.items():
@@ -1158,13 +1256,14 @@ def speed_rows(engine_for, mode, stage, template, request, runs, timeout):
         for number in range(runs):
             text = template.replace("@EDIT@", f"{0.0001 * (number + 1):.4f}")
             outcome = engine.evidence(text, request, timeout)
+            engines.confirm(outcome, request)
             shutil.rmtree(outcome.out, ignore_errors=True)
             outcomes.append(outcome)
     finally:
         engine.close()
     peak = max((p for p in engine.peaks if p), default=None)
     timed = summary_by_mode(outcomes, mode)
-    return {"mode": mode, "stage": stage, **timed,
+    return {"mode": mode, "stage": stage, "size": request["size"], "samples": request["samples"], **timed,
             "peak_memory": measured(peak, "bytes") if peak else not_measured("the engine did not run")}
 
 
@@ -1192,9 +1291,18 @@ def builtin_rows(binary, size, runs):
                 child.kill()
             outcome = engines.Outcome(engines.STATUS.get(child.code, "crash"), seconds, out, "", number == 0,
                                       engines.peak_bytes(child.usage))
+            try:  # After the clock has stopped. Without both pictures the time says nothing.
+                images = {(name, "final"): geometry.parse_png(geometry.read_inside(out, f"{name}_0000.png"))
+                          for name in ("beauty", "clay")} if outcome.status == "ok" else {}
+                geometry.check_rendered(geometry.Evidence({}, images, {}), {"size": list(size), "images": [
+                    {"view": view, "stage": stage} for view, stage in images]})
+            except geometry.EvidenceError:
+                outcome.status = "invalid_output"
+            shutil.rmtree(out, ignore_errors=True)
             outcomes.append(outcome)
     return {"mode": "process", "stage": "built-in scene sunset_pole_clouds, Beauty and Clay",
-            **engines.summary(outcomes), "peak_memory": measured(max(o.peak_bytes for o in outcomes), "bytes")}
+            "size": list(size), "samples": 1, **engines.summary(outcomes),
+            "peak_memory": measured(max(o.peak_bytes for o in outcomes), "bytes")}
 
 
 def command_speed(args, error):
@@ -1203,14 +1311,15 @@ def command_speed(args, error):
     binary = args.binaries[args.arm] or (engines.BLENDER if args.arm == "blender" else None)
     if binary is None or not Path(binary).is_file():
         error(f"give the {args.arm} program")
-    template = DATA / f"arms/{args.arm}_speed_scene{Path(engines.SCENE_FILES[args.arm]).suffix}"
+    template = speed_scene(args.arm)
     started, rows = load_average(), []
     with private_root() as root:
         made = []
 
         def engine_for(mode):
             made.append(mode)
-            return engines.Engine(args.arm, mode, root / str(len(made)), root, Path(binary).resolve())
+            # The scene is the one of this repository, and a user would have the shaders from before.
+            return engines.Engine(args.arm, mode, root / str(len(made)), Path(binary).resolve(), share_cache=True)
         try:
             if not template.is_file():
                 raise engines.Unavailable(f"there is no speed scene for the {args.arm} arm yet")
@@ -1234,14 +1343,15 @@ def command_speed(args, error):
                                                   rules["samples"]["preview"], meshes=False)
                     rows.append(speed_rows(engine_for, mode, stage, text, request, args.runs, 120))
         except engines.Unavailable as reason:
-            rows += [{"mode": mode, "stage": stage, **engines.summary([]), "reason": str(reason),
+            rows += [{"mode": mode, "stage": stage, "size": size, "samples": rules["samples"]["preview"],
+                      **engines.summary([]), "reason": str(reason),
                       "peak_memory": not_measured(str(reason))} for mode in args.modes for stage in args.stages]
     if args.arm == "symplect3d":
         rows.append(builtin_rows(Path(binary).resolve(), size, args.runs))
     machine = describe_machine()
     report = {"schema_version": 1, "kind": "modeling_speed", "arm": args.arm, "label": args.label,
-              "time": now(), "task_sha256": file_hash(DATA / "speed/speed_blocks.json"), "size": size,
-              "samples": rules["samples"]["preview"], "runs": args.runs, "program_sha256": file_hash(binary),
+              "time": now(), "task_sha256": file_hash(DATA / "speed/speed_blocks.json"),
+              "runs": args.runs, "program": engines.identity(args.arm, binary),
               "program_size": engines.install_size(args.arm, binary), "rows": rows,
               "environment": {k: v for k, v in machine.items() if k != "rustc"} | {
                   "load": [started, load_average()]}}

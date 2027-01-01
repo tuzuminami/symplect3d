@@ -2,6 +2,7 @@
 """Blind rating and judgement of a modeling benchmark campaign.
 
     packet  make a page for the rater without anything that tells the arms apart
+    check   for the rater: is the packet the published one, and sign the ratings with it
     judge   apply the rules that were fixed before the first run
     seal    print the commitment to a hidden task, without its content
     verify  check hidden task files against the published commitments
@@ -26,6 +27,7 @@ import model_geometry as geometry
 
 STAGES = ("silhouette", "clay", "lighting", "final")
 OURS, BASELINE = "symplect3d", "blender"
+PACKET = "packet.json"
 
 
 class Refused(ValueError):
@@ -56,14 +58,15 @@ def stage_pictures(task, folder):
     made = {"silhouette": [drawn[v["name"]]["silhouette"] for v in task["views"]],
             "clay": [drawn[v["name"]]["clay"] for v in task["views"]]}
     for stage in ("lighting", "final"):
-        made[stage] = [geometry.read_png(evidence.images[v["name"], stage])
-                       for v in task["views"] if v.get("render")]
+        made[stage] = [evidence.images[v["name"], stage] for v in task["views"] if v.get("render")]
     return made
 
 
 def make_packet(campaign, folder, shuffle=None):
-    """Write the packet and, beside it, the key. Returns the hash of the key, which the ledger
-    holds as well.
+    """Write the packet and, beside it, the key. Returns the hash of packet.json.
+
+    packet.json holds the hash of every file of the folder. The ledger holds the same hashes and
+    those of the key and of packet.json, so neither side can change what was rated.
 
     Every picture is encoded again, so it carries no metadata. Codes are random and differ
     between stages, so a guess at one stage does not help at the next one.
@@ -103,10 +106,44 @@ def make_packet(campaign, folder, shuffle=None):
         entry["images"] = names
     bench.write_json(key_path, key)
     digest = bench.file_hash(key_path)
-    campaign.append("packet", key_sha256=digest, entries=len(entries))
     tasks = {name: campaign.task(name) for name in {e["task"] for e in entries}}
     bench.write_atomic(folder / "index.html", page(entries, tasks, digest))
-    return digest
+    files = packet_files(folder)
+    bench.write_json(folder / PACKET, {"schema_version": 1, "key_sha256": digest, "files": files})
+    made = bench.file_hash(folder / PACKET)
+    campaign.append("packet", key_sha256=digest, packet_sha256=made, entries=len(entries), files=files)
+    return made
+
+
+def packet_files(folder):
+    """Hash of every file of a packet but packet.json."""
+    found = {}
+    for path in sorted(Path(folder).rglob("*")):
+        name = path.relative_to(folder).as_posix()
+        if path.is_symlink():
+            raise Refused(f"the packet holds a link: {name}")
+        if path.is_file() and path.name != ".DS_Store" and name != PACKET:
+            found[name] = bench.file_hash(path)
+    return found
+
+
+def check_packet(folder, packet_hash):
+    """Refuse a packet whose page, pictures or list of them are not the published ones."""
+    listed = Path(folder) / PACKET
+    if listed.is_symlink() or not listed.is_file() or bench.file_hash(listed) != packet_hash:
+        raise Refused(f"{PACKET} is not the one that was published")
+    expected, found = geometry.load_json(listed)["files"], packet_files(folder)
+    wrong = sorted(name for name in expected.keys() | found.keys() if expected.get(name) != found.get(name))
+    if wrong:
+        raise Refused(f"{len(wrong)} files of the packet are missing, changed or new, for example {wrong[0]}")
+
+
+def sign_ratings(folder, packet_hash, path):
+    """Write into the ratings which packet the rater saw, after checking it."""
+    ratings = geometry.load_json(path)
+    if ratings.get("key_sha256") != geometry.load_json(Path(folder) / PACKET)["key_sha256"]:
+        raise Refused("the ratings belong to another packet")
+    bench.write_json(path, {**ratings, "packet_sha256": packet_hash})
 
 
 def page(entries, tasks, key_hash):
@@ -154,15 +191,24 @@ document.querySelector('button').onclick = () => {{
 """
 
 
-def open_ratings(campaign, ratings, key_path, low, high):
-    """Ratings by slot and stage. Refuses a changed key and missing or unknown entries.
+def open_ratings(campaign, ratings, key_path, folder, low, high):
+    """Ratings by slot and stage. Refuses a changed key or packet, and missing or unknown entries.
 
-    A submission that the packet left out would look like a failed run, so it is refused too.
+    The rater says which packet was rated, the ledger says which one was made, and the folder
+    that came back must still be that one. A submission that the packet left out would look like
+    a failed run, so it is refused too.
     """
     if ratings.get("key_sha256") != bench.file_hash(key_path):
         raise Refused("the key is not the one that the packet was made with")
-    if packet_line(campaign, ratings["key_sha256"]) is None:
+    line = packet_line(campaign, ratings["key_sha256"])
+    if line is None:
         raise Refused("the ledger knows no packet with this key")
+    made = campaign.events[line]
+    if ratings.get("packet_sha256") != made["packet_sha256"]:
+        raise Refused("the rater did not confirm this packet. Run `check` with --ratings")
+    check_packet(folder, made["packet_sha256"])
+    if packet_files(folder) != made["files"]:
+        raise Refused("the files of the packet are not the ones in the ledger")
     key = geometry.load_json(key_path)
     if key["campaign"] != campaign.plan["campaign"] or set(ratings["ratings"]) != set(key["codes"]):
         raise Refused("the ratings do not cover exactly the entries of the packet")
@@ -219,13 +265,14 @@ def beats(name, ours, theirs, rules):
 
 
 def judge_tasks(campaign, opened, strict):
-    """Result per task.
+    """Result per task, and every single rating by arm and stage.
 
     With `strict`, every repeated run counts against symplect3d: one of its own as failed, one of
     the baseline as the best possible, because the attempt that was dropped may have been that
     good. A baseline run that never got a result counts so in any case.
     """
     rules, results = campaign.rules, {}
+    single = {arm: {stage: [] for stage in STAGES} for arm in (OURS, BASELINE)}
     for name in dict.fromkeys(slot["task"] for slot in campaign.plan["slots"]):
         values, ratings = {OURS: [], BASELINE: []}, {OURS: [], BASELINE: []}
         for slot in campaign.plan["slots"]:
@@ -244,17 +291,23 @@ def judge_tasks(campaign, opened, strict):
                    for m in METRICS}
         medians = {arm: {stage: statistics.median(r[stage] for r in rows) for stage in STAGES}
                    for arm, rows in ratings.items()}
+        for arm, rows in ratings.items():
+            for stage in STAGES:
+                single[arm][stage] += [row[stage] for row in rows]
         not_lower = medians[OURS]["final"] >= medians[BASELINE]["final"]
         results[name] = {"metrics": metrics, "ratings": medians, "final_rating_not_lower": not_lower,
                          "won": not_lower and all(m["beats"] for m in metrics.values())}
-    return results
+    return results, single
 
 
-def overall(tasks, hidden):
-    """More than half of the tasks, at least one of them hidden, and no stage rated lower."""
+def overall(tasks, single, hidden):
+    """More than half of the tasks, at least one of them hidden, and no stage rated lower.
+
+    The mean of a stage is over every rating of every run, not over the medians of the tasks.
+    """
     won = [name for name, result in tasks.items() if result["won"]]
-    means = {arm: {stage: statistics.fmean(t["ratings"][arm][stage] for t in tasks.values())
-                   for stage in STAGES} for arm in (OURS, BASELINE)}
+    means = {arm: {stage: statistics.fmean(values) for stage, values in stages.items()}
+             for arm, stages in single.items()}
     lower = [stage for stage in STAGES if means[OURS][stage] < means[BASELINE][stage]]
     return {"tasks_won": won, "tasks": len(tasks), "hidden_tasks_won": [n for n in won if n in hidden],
             "mean_ratings": means, "stages_rated_lower": lower,
@@ -283,12 +336,14 @@ def unpublished(campaign, published, key_hash):
     missing, line = [], packet_line(campaign, key_hash)
     if campaign.heads[0] not in published:
         missing.append("the ledger head of the plan was not published")
-    if line is not None and not set(published) & set(campaign.heads[line:]):
-        missing.append("no ledger head was published after the packet was made")
+    if campaign.head not in published:
+        missing.append("the last ledger head was not published, so lines may have been added since")
+    if line is not None and any(e["event"] in ("started", "finished") for e in campaign.events[line:]):
+        missing.append("the ledger has runs after the packet was made")
     return missing
 
 
-def judge(campaign, ratings, key_path, published):
+def judge(campaign, ratings, key_path, folder, published):
     campaign.verify()
     bench.check_code(campaign)
     tasks = {slot["task"] for slot in campaign.plan["slots"]}
@@ -307,11 +362,11 @@ def judge(campaign, ratings, key_path, published):
     if problems:
         return {**report, "verdict": "not_judged", "reasons": problems}
     scale = campaign.rules["rating"]
-    opened = open_ratings(campaign, ratings, key_path, scale["min"], scale["max"])
+    opened = open_ratings(campaign, ratings, key_path, folder, scale["min"], scale["max"])
     passes = {}
     for name, strict in (("as_recorded", False), ("repeats_count_against_symplect3d", True)):
-        tasks = judge_tasks(campaign, opened, strict)
-        passes[name] = {**overall(tasks, hidden), "by_task": tasks}
+        tasks, single = judge_tasks(campaign, opened, strict)
+        passes[name] = {**overall(tasks, single, hidden), "by_task": tasks}
     win = all(result["win"] for result in passes.values())
     return {**report, "verdict": "win" if win else "no_win", **passes}
 
@@ -333,12 +388,17 @@ def main(argv=None):
     packet = commands.add_parser("packet")
     packet.add_argument("campaign", type=Path)
     packet.add_argument("folder", type=Path, help="new folder for the rater. The key is written beside it")
+    checked = commands.add_parser("check")
+    checked.add_argument("folder", type=Path)
+    checked.add_argument("--packet", required=True, metavar="HASH", help="published hash of packet.json")
+    checked.add_argument("--ratings", type=Path, help="finished ratings. The hash is written into them")
     judged = commands.add_parser("judge")
     judged.add_argument("campaign", type=Path)
     judged.add_argument("--ratings", type=Path, required=True)
     judged.add_argument("--key", type=Path, required=True)
+    judged.add_argument("--packet", type=Path, required=True, help="folder that the rater used")
     judged.add_argument("--published", nargs="+", required=True, metavar="HEAD",
-                        help="every ledger head that was published, from the plan to the packet")
+                        help="every ledger head that was published, from the plan to the last line")
     judged.add_argument("--json", type=Path, required=True)
     commands.add_parser("seal").add_argument("task", type=Path)
     commands.add_parser("verify").add_argument("tasks", type=Path, nargs="+")
@@ -346,13 +406,18 @@ def main(argv=None):
     try:
         if args.command == "packet":
             with bench.Campaign.locked(args.campaign) as campaign:
-                print(f"key sha256 {make_packet(campaign, args.folder)}")
+                print(f"packet sha256 {make_packet(campaign, args.folder)}")
                 print(f"ledger head {campaign.head}")
-            print("Publish the ledger head before the rating starts.")
+            print("Publish both before the rating starts. The rater runs `check` with the packet sha256.")
             print("Give the rater the folder only. Keep the key file apart until the ratings are in.")
+        elif args.command == "check":
+            check_packet(args.folder, args.packet)
+            if args.ratings:
+                sign_ratings(args.folder, args.packet, args.ratings)
+            print("the packet is the published one" + (", and the ratings name it" if args.ratings else ""))
         elif args.command == "judge":
             report = judge(bench.Campaign(args.campaign), geometry.load_json(args.ratings), args.key,
-                           args.published)
+                           args.packet, args.published)
             bench.write_json(args.json, finite(report))
             print(report["verdict"], *report.get("reasons", []), sep="\n")
             return 1 if report["verdict"] == "not_judged" else 0

@@ -9,8 +9,10 @@ images that people compare are drawn here for both arms from those meshes.
 from dataclasses import dataclass
 import json
 import math
+import os
 from pathlib import Path
 import re
+import stat
 
 import cv2
 import numpy as np
@@ -28,6 +30,9 @@ FRAGMENTS = 2_000_000
 # Rays that enter an object without leaving it. Above this share it bounds no volume.
 OPEN_SHARE = 0.02
 AXES = {"x": 0, "y": 1, "z": 2}
+WELD = 1e-6  # Metres. Points of a rim within this distance are one point.
+MAX_FILE_BYTES = 2 << 30
+MIN_SPREAD = 1  # Of 255. A picture that varies less shows nothing.
 
 
 class EvidenceError(ValueError):
@@ -62,37 +67,106 @@ class Mesh:
         a, b, c = (self.vertices[self.faces[:, i]] for i in range(3))
         return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6)
 
-    def open_edges(self):
-        """Edges that are not shared by two opposite triangles, after merging points within 1 µm."""
+    def welded(self):
+        """Triangles over merged points, without those that merging made into a line.
+
+        Equal points are one point. At an open rim, points no farther apart than WELD are too,
+        because the two sides of a seam may have been rounded differently.
+        """
         points, weld = np.unique(self.vertices, axis=0, return_inverse=True)
-        faces = weld.reshape(-1)[self.faces]
-        edges = unpaired_edges(faces)
-        if len(edges):  # Perhaps a seam whose two sides were rounded differently.
-            rim, to = np.unique(edges), np.arange(len(points))
+        faces = unfolded(weld.reshape(-1)[self.faces])
+        if len(rim := np.unique(unpaired_edges(faces))):
+            to = np.arange(len(points))
             to[rim] = rim[join_points(points[rim])]
-            edges = unpaired_edges(to[faces])
-        return len(edges)
+            faces = unfolded(to[faces])
+        return points, faces
+
+    def open_edges(self):
+        """Edges that do not have as many triangles in one direction as in the other."""
+        return len(unpaired_edges(self.welded()[1]))
+
+    def flaw(self):
+        """Why the surface does not bound a volume, or None.
+
+        No triangle may lie on another one, whichever way it faces. The surface is then cut at
+        every edge that more than two triangles share, as two blocks that touch along an edge do.
+        Each piece must be closed for itself and hold a volume. Otherwise a sheet with two
+        sides, or one that hangs on a solid, would count as closed.
+        """
+        points, faces = self.welded()
+        side = Sides(faces)
+        if count := np.count_nonzero(side.surplus()):
+            return f"{count} open edges"
+        opposite = np.concatenate([faces[:, 2], faces[:, 0], faces[:, 1]])
+        if count := (len(opposite) - len(np.unique(side.edge * len(points) + opposite))) // 3:
+            return f"{count} triangles that lie on another triangle"
+        piece = side.pieces()
+        # With edges of its own for every piece, pieces that meet at an edge are looked at apart.
+        apart = np.unique(np.tile(piece, 3) * len(side.edges) + side.edge, return_inverse=True)[1]
+        if count := np.count_nonzero(np.bincount(apart.reshape(-1), side.sign)):
+            return f"{count} edges where more than two triangles meet without closed parts"
+        if not len(faces):
+            return "no volume"
+        a, b, c = (points[faces[:, i]] - points[faces[0, 0]] for i in range(3))
+        normal = np.cross(b - a, c - a)
+        area = np.bincount(piece, np.linalg.norm(normal, axis=1) / 2)
+        volume = np.abs(np.bincount(piece, np.einsum("ij,ij->i", a, normal) / 6))
+        # A plate of this area and volume would be that thick.
+        thin = np.count_nonzero(2 * volume <= WELD * area)
+        return f"{thin} parts without a volume" if thin else None
+
+
+def unfolded(f):
+    """The triangles with three different corners."""
+    return f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
+
+
+class Sides:
+    """The three sides of every triangle: first all 0 to 1, then 1 to 2, then 2 to 0."""
+
+    def __init__(self, f):
+        start, end = f.T.reshape(-1), np.concatenate([f[:, 1], f[:, 2], f[:, 0]])
+        base = int(f.max()) + 1 if len(f) else 1
+        keys, edge = np.unique(np.minimum(start, end) * base + np.maximum(start, end), return_inverse=True)
+        self.edges = np.stack([keys // base, keys % base], axis=1)
+        self.edge, self.sign = edge.reshape(-1), np.where(start < end, 1, -1)
+        self.triangles = len(f)
+
+    def surplus(self):
+        """For every edge the uses in one direction less those in the other."""
+        return np.bincount(self.edge, self.sign, len(self.edges))
+
+    def pieces(self):
+        """Number of the connected piece of every triangle. Only edges of two triangles connect."""
+        order = np.argsort(self.edge, kind="stable")
+        double = np.bincount(self.edge, minlength=len(self.edges))[self.edge[order]] == 2
+        pairs = order[double].reshape(-1, 2) % max(1, self.triangles)
+        root = np.arange(self.triangles)
+        while len(pairs := pairs[root[pairs[:, 0]] != root[pairs[:, 1]]]):
+            ends = np.sort(root[pairs], axis=1)
+            np.minimum.at(root, ends[:, 1], ends[:, 0])
+            while (root[root] != root).any():
+                root = root[root]
+        return np.unique(root, return_inverse=True)[1].reshape(-1)
 
 
 def unpaired_edges(f):
-    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
-    edges = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
-    sign = np.where(edges[:, 0] < edges[:, 1], 1, -1)
-    edges, index = np.unique(np.sort(edges, axis=1), axis=0, return_inverse=True)
-    return edges[np.bincount(index.reshape(-1), weights=sign, minlength=len(edges)) != 0]
+    sides = Sides(f)
+    return sides.edges[sides.surplus() != 0]
 
 
-def join_points(points, near=1e-6):
-    """For every point the index of one that stands for all points near it.
+def join_points(points, near=WELD):
+    """For every point the index of one that stands for it and is no farther away than `near`.
 
     Two near points share a cell in at least one of four shifted grids, because each of the
-    three axes can part them in one grid only.
+    three axes can part them in one grid only. The distance itself decides in the end.
     """
     to = np.arange(len(points))
     for shift in range(4):
         cells = np.floor(points[to].astype(float) / (4 * near) + shift / 4)
         _, first, group = np.unique(cells, axis=0, return_index=True, return_inverse=True)
-        to = to[first[group.reshape(-1)]]
+        other = to[first[group.reshape(-1)]]
+        to = np.where(np.linalg.norm(points - points[other], axis=1) <= near, other, to)
     return to
 
 
@@ -122,9 +196,8 @@ def write_ply(path, mesh):
                            + faces.tobytes())
 
 
-def read_ply(path):
+def parse_ply(data):
     """Read the one PLY layout of the contract. Anything else is refused."""
-    data = Path(path).read_bytes()
     end = data.find(b"end_header\n")
     need(data.startswith(b"ply\n") and 0 < end < 4096, "expected a PLY header")
     lines = [line for line in data[4:end].decode("ascii", "replace").splitlines()
@@ -150,9 +223,9 @@ def read_ply(path):
     return Mesh(points[:, :3], index, points[:, 3:] if width == 6 else None)
 
 
-def read_png(path):
+def parse_png(data):
     """Pixels as RGB8. Alpha and metadata are dropped."""
-    data = np.frombuffer(Path(path).read_bytes(), np.uint8)
+    data = np.frombuffer(data, np.uint8)
     need(data[:8].tobytes() == b"\x89PNG\r\n\x1a\n", "expected a PNG")
     size = [int.from_bytes(data[i:i + 4].tobytes(), "big") for i in (16, 20)]
     need(all(0 < side <= MAX_IMAGE_SIDE for side in size), "invalid PNG size")
@@ -174,40 +247,63 @@ def unique_object(pairs):
     return result
 
 
-def load_json(path):
+def parse_json(data):
     def constant(value):
         raise EvidenceError(f"non-finite number {value}")
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"),
-                          object_pairs_hook=unique_object, parse_constant=constant)
-    except json.JSONDecodeError as error:
+        return json.loads(data.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=constant)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise EvidenceError(f"invalid JSON: {error}") from error
 
 
-def inside(root, name):
-    """A regular file below root, without links or upward steps."""
-    need(isinstance(name, str) and name and "\\" not in name, "invalid evidence path")
+def load_json(path):
+    return parse_json(Path(path).read_bytes())
+
+
+def read_inside(root, name, last=None):
+    """Bytes of a regular file below root, or only the `last` ones.
+
+    An engine runs the script of an agent, which can put a link, a pipe or a changed folder
+    anywhere at or below root, also while this reads. So every step from root on opens one name
+    relative to the folder that is open already, and no step follows a link.
+    """
+    need(isinstance(name, str) and name and "\\" not in name and "\0" not in name, "invalid evidence path")
     parts = name.split("/")
     need(all(part not in ("", ".", "..") for part in parts), f"invalid evidence path {name!r}")
-    path = Path(root)
-    for part in parts:
-        path = path / part
-        need(not path.is_symlink(), f"evidence path {name!r} is a link")
-    need(path.is_file(), f"missing evidence file {name!r}")
-    return path
+    root = Path(root)
+    folder = os.open(root.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in (root.name, *parts[:-1]):
+            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            os.close(folder)
+            folder = inner
+        # Without O_NONBLOCK a pipe would wait for a writer.
+        file = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    except OSError as error:
+        raise EvidenceError(f"evidence file {name!r} is missing or behind a link ({error.strerror})") from None
+    finally:
+        os.close(folder)
+    with open(file, "rb") as stream:
+        state = os.fstat(file)
+        # A second name of a file can be one of a file elsewhere.
+        need(stat.S_ISREG(state.st_mode) and state.st_nlink == 1, f"evidence file {name!r} is no plain file")
+        if last is not None:
+            stream.seek(max(0, state.st_size - last))
+            return stream.read(last)
+        need(state.st_size <= MAX_FILE_BYTES, f"evidence file {name!r} is too large")
+        return stream.read(MAX_FILE_BYTES)
 
 
 @dataclass
 class Evidence:
     objects: dict  # name to Mesh, without the ground
-    images: dict   # (view, stage) to path
+    images: dict   # (view, stage) to RGB8 pixels
     engine: dict
 
 
 def load_evidence(root):
-    """Read and validate manifest.json and every mesh that it names."""
-    root = Path(root)
-    data = load_json(inside(root, "manifest.json"))
+    """Read and validate manifest.json and every mesh and picture that it names."""
+    data = parse_json(read_inside(root, "manifest.json"))
     need(isinstance(data, dict) and data.get("schema_version") == EVIDENCE_VERSION,
          f"expected manifest schema_version {EVIDENCE_VERSION}")
     need(data.get("units") == "m" and data.get("up") == "z", "expected metres with Z up")
@@ -215,15 +311,15 @@ def load_evidence(root):
     need(isinstance(engine, dict) and all(isinstance(engine.get(k), str) for k in ("name", "version")),
          "manifest lacks the engine name and version")
     objects, images = {}, {}
-    need(isinstance(data.get("objects"), list) and isinstance(data.get("images"), list),
-         "manifest lacks objects or images")
+    need(all(isinstance(data.get(k), list) and all(isinstance(item, dict) for item in data[k])
+             for k in ("objects", "images")), "manifest lacks objects or images")
     for item in data["objects"]:
         name = item.get("name")
         need(isinstance(name, str) and NAME.fullmatch(name),
              f"object name {name!r} must match {NAME.pattern}")
         need(name not in objects, f"duplicate object {name!r}")
         try:
-            mesh = read_ply(inside(root, item.get("mesh")))
+            mesh = parse_ply(read_inside(root, item.get("mesh")))
             if part_of(name, (GROUND,)):
                 need(mesh.bounds()[1][2] <= GROUND_TOP,
                      f"the ground must stay below z = {GROUND_TOP}. Use detail_ for anything on it")
@@ -233,9 +329,46 @@ def load_evidence(root):
             raise EvidenceError(f"object {name!r}: {error}") from error
     for item in data["images"]:
         key = (item.get("view"), item.get("stage"))
-        need(key[1] in STAGES and key not in images, f"invalid or repeated image {key}")
-        images[key] = inside(root, item.get("path"))
+        need(isinstance(key[0], str) and key[1] in STAGES and key not in images, f"invalid or repeated image {key}")
+        images[key] = parse_png(read_inside(root, item.get("path")))
     return Evidence(objects, images, {k: engine[k] for k in ("name", "version")})
+
+
+def copy_evidence(source, folder):
+    """Copy what the manifest names, and nothing else, to a new folder that no engine can write.
+    Pictures are encoded again, without what an engine writes beside them, such as the date."""
+    data = read_inside(source, "manifest.json")
+    manifest, folder = parse_json(data), Path(folder)
+    folder.mkdir(parents=True)
+    (folder / "manifest.json").write_bytes(data)
+    try:
+        names = {item["mesh"]: bytes for item in manifest["objects"]}
+        names.update((item["path"], lambda data: png_bytes(parse_png(data))) for item in manifest["images"])
+    except (KeyError, TypeError) as error:
+        raise EvidenceError("manifest lacks objects or images") from error
+    for name, made in names.items():
+        data = made(read_inside(source, name))
+        need(name != "manifest.json", "the manifest names itself")
+        try:
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(data)
+        except (FileExistsError, IsADirectoryError, NotADirectoryError):
+            raise EvidenceError(f"evidence file {name!r} has the name of a folder") from None
+
+
+def spread(image):
+    """How much a picture varies from place to place. One flat colour has 0, whatever colour it is."""
+    return float(image.reshape(-1, image.shape[-1]).std(axis=0).max())
+
+
+def check_rendered(evidence, request):
+    """The engine rendered every requested image in its size, and none of them is empty."""
+    for item in request["images"]:
+        image = evidence.images.get((item["view"], item["stage"]))
+        name = f"image {item['view']} {item['stage']}"
+        need(image is not None, f"{name} is missing")
+        need([image.shape[1], image.shape[0]] == list(request["size"]), f"{name} has another size")
+        need(spread(image) > MIN_SPREAD, f"{name} is one flat colour")
 
 
 # --- Cameras and scan conversion -----------------------------------------------------
@@ -760,8 +893,7 @@ class Checker:
             counts_ok &= low <= count <= high
             self.add(f"count {part['part']}", low <= count <= high, count, [low, high])
         self.add("known names", not self.stray, sorted(self.stray)[:8], [])
-        opened = [f"{name}: {count} open edges" for name, mesh in sorted(self.objects.items())
-                  if (count := mesh.open_edges())]
+        opened = [f"{name}: {flaw}" for name, mesh in sorted(self.objects.items()) if (flaw := mesh.flaw())]
         self.add("closed objects", not opened, opened[:8], [])
         for spec in self.task["checks"]:
             parts = spec.get("parts", [spec["part"]] if "part" in spec else [])
@@ -910,19 +1042,18 @@ def check_images(task, evidence, size, min_iou):
     whole = merge(evidence.objects.values())
     views = {view["name"]: view for view in task["views"]}
     for view, stage in wanted_images(task):
-        name, path = f"image {view} {stage}", evidence.images.get((view, stage))
-        if path is None:
+        name, image = f"image {view} {stage}", evidence.images.get((view, stage))
+        if image is None:
             add(name, False, "missing", "present")
             continue
-        image = read_png(path)
         if image.shape[:2] != (size[1], size[0]):
             add(name, False, [image.shape[1], image.shape[0]], list(size))
         elif stage == "mask":
             value = iou(image.min(axis=2) < 128, silhouette(whole, views[view], size))
             add(name, value >= min_iou, round(value, 5), [min_iou, 1])
         else:
-            spread = round(float(image.std()), 3)
-            add(name, spread > 1, spread, "not one flat colour")
+            value = round(spread(image), 3)
+            add(name, value > MIN_SPREAD, value, "not one flat colour")
     return results
 
 

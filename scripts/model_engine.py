@@ -6,6 +6,7 @@ what an engine prints. See docs/modeling-benchmark.md for the contract.
 """
 
 from dataclasses import dataclass, field
+import hashlib
 import json
 import math
 import os
@@ -19,6 +20,8 @@ import sys
 import threading
 import time
 
+from model_geometry import EvidenceError, load_evidence, check_rendered, read_inside
+
 ROOT = Path(__file__).resolve().parent.parent
 ARMS = ("symplect3d", "blender")
 MODES = ("process", "resident")
@@ -27,6 +30,7 @@ SCENE_FILES = {"blender": "scene.py", "symplect3d": "scene.s3d"}
 BLENDER = Path("/Applications/Blender.app/Contents/MacOS/Blender")
 SANDBOX = Path("/usr/bin/sandbox-exec")
 REQUEST_VERSION = CONTRACT_VERSION = 1
+LOG_BYTES = 16000  # Of the end of a log. An agent sees less.
 STATUS = {0: "ok", 1: "scene_error", 2: "invalid_request"}
 
 
@@ -77,7 +81,7 @@ class Child:
 
 @dataclass
 class Outcome:
-    status: str  # ok, scene_error, invalid_request, crash or timeout
+    status: str  # ok, scene_error, invalid_request, crash, timeout or invalid_output
     seconds: float
     out: Path
     log: str
@@ -85,45 +89,86 @@ class Outcome:
     peak_bytes: int = None
 
 
-def sandbox_profile(home, runs, own, program):
-    """No network, no personal files, no other run, no other program, writes only below own."""
+# What the programs of both arms read of macOS itself, and the services behind Metal.
+SYSTEM_READ = '(subpath "/System") (subpath "/usr/lib") (subpath "/usr/share")'
+SYSTEM_DATA = ('(subpath "/private/var/db/timezone") (subpath "/private/var/db/dyld") (literal "/") '
+               '(literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper")')
+SERVICES = ('(xpc-service-name "com.apple.MTLCompilerService") (global-name "com.apple.CoreServices.coreservicesd") '
+            '(global-name "com.apple.coreservices.launchservicesd")')
+CACHE_NAMES = {"blender": "org.blenderfoundation.blender", "symplect3d": "symplect3d"}
+
+
+def installation(program):
+    """The macOS application around a program, or the program alone."""
+    return next((p for p in Path(program).parents if p.suffix == ".app"), Path(program))
+
+
+def shader_cache(arm):
+    """Folder in which macOS keeps the shaders that the program of an arm compiled, or None."""
+    try:
+        return Path(os.confstr(65538)).resolve() / CACHE_NAMES[arm]  # _CS_DARWIN_USER_CACHE_DIR
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def sandbox_profile(own, box, program, cache=None, share_cache=False):
+    """Everything is refused but what is named here: no network, no other program, no file of
+    the user, of another run or of a shared temporary folder. An engine reads the system, its
+    own installation and `own`, and it writes only below `box`.
+
+    The compiler of the system writes new shaders to `cache`. The engine itself can neither read
+    nor write there, unless the scenes are the ones of this repository (`share_cache`).
+    """
     def quoted(path):
         text = str(path)
         if '"' in text or "\\" in text:
             raise ValueError("unsupported character in a path")
         return f'"{text}"'
-    return "\n".join([
-        "(version 1)", "(allow default)", "(deny network*)",
-        f"(deny file-read* (subpath {quoted(home)}) (subpath {quoted(runs)}) (subpath \"/Volumes\"))",
-        "(deny file-write*)",
-        f"(allow file-read* file-write* (subpath {quoted(own)}))",
-        '(allow file-write* (subpath "/private/var/folders") (subpath "/dev"))',
-        "(deny process-exec*)", f"(allow process-exec* (literal {quoted(program)}))"])
+    bundle, issued = quoted(installation(program)), f"(subpath {quoted(installation(program))})"
+    if cache:
+        issued += f" (subpath {quoted(cache)})"
+    lines = [
+        "(version 1)", "(deny default)", '(import "system.sb")', "(system-graphics)", "(deny network*)",
+        f'(allow file-map-executable (subpath "/System") (subpath "/usr/lib") (subpath {bundle}))',
+        "(allow signal (target self))", "(allow process-info* (target self))", "(allow sysctl-read)",
+        "(deny file-link)", "(deny file-write*)", "(allow file-read-metadata)",
+        f"(allow file-read* {SYSTEM_READ} {SYSTEM_DATA} (subpath {bundle}) (subpath {quoted(own)}))",
+        f'(allow file-write* (subpath {quoted(box)}) (literal "/dev/null") (literal "/dev/dtracehelper"))',
+        f"(deny file-write* (literal {quoted(box)}))",
+        f"(allow file-issue-extension {issued})", f"(allow mach-lookup {SERVICES})"]
+    if cache and share_cache:
+        lines.append(f"(allow file-read* file-write* (subpath {quoted(cache)}))")
+    return "\n".join([*lines, "(deny process-exec*)", f"(allow process-exec* (literal {quoted(program)}))"])
 
 
 @dataclass
 class Engine:
-    """One arm. `own` is its private directory below `runs`, which holds every run."""
+    """One arm. `own` is its private directory: the harness writes it, and the engine reads it.
+    The engine writes only below `own/box`."""
     arm: str
     mode: str
     own: Path
-    runs: Path
     binary: Path = None
     sandboxed: bool = True
+    share_cache: bool = False   # Only for scenes of this repository. See sandbox_profile.
+    warm_up: tuple = None       # Scene text and request that a new open process answers first.
     child: Child = None
     lines: queue.Queue = None
     count: int = 0
-    answered: int = 0  # By the open process.
+    warm_s: float = 0.0
     peaks: list = field(default_factory=list)
 
     def __post_init__(self):
-        self.own.mkdir(parents=True, exist_ok=True)
+        self.own = Path(self.own)
+        self.box = self.own / "box"
+        for folder in ("home", "tmp"):
+            (self.box / folder).mkdir(parents=True, exist_ok=True)
         self.binary = Path(self.binary or BLENDER if self.arm == "blender" else self.binary or "")
         if not (self.binary.is_file() and os.access(self.binary, os.X_OK)):
             raise Unavailable(f"the {self.arm} program is not installed or was not given")
         if self.sandboxed and not SANDBOX.exists():
             raise Unavailable("sandbox-exec is missing, so the engine cannot be confined")
-        self.program = self.binary
+        self.program = self.binary = self.binary.resolve()
         if self.arm == "symplect3d":
             # A copy, because the sandbox hides the checkout.
             self.program = self.own / "symplect3d"
@@ -140,36 +185,53 @@ class Engine:
         if not self.sandboxed:
             return command
         profile = self.own / "profile.sb"
-        profile.write_text(sandbox_profile(Path.home().resolve(), self.runs, self.own, self.program))
+        profile.write_text(sandbox_profile(self.own.resolve(), self.box.resolve(), self.program,
+                                           shader_cache(self.arm), self.share_cache))
         return [SANDBOX, "-f", profile, *command]
 
     def env(self):
-        home = self.own / "home"
-        home.mkdir(exist_ok=True)
-        return {"HOME": str(home), "TMPDIR": str(self.own), "PATH": "/usr/bin:/bin",
+        return {"HOME": str(self.box / "home"), "TMPDIR": str(self.box / "tmp"), "PATH": "/usr/bin:/bin",
                 "LANG": "en_US.UTF-8"}
+
+    def warm(self, timeout):
+        """Start the open process, if there is none, and let it answer a scene of this repository.
+
+        No run may find the shaders that an earlier one compiled, so every process compiles them
+        again. That says nothing about the work of an agent, so the callers leave it out of its time.
+        """
+        if self.mode != "resident" or self.child is not None or self.warm_up is None:
+            return 0.0
+        scene, request = self.warm_up
+        outcome = self.evidence(scene, request, timeout)
+        confirm(outcome, request)
+        shutil.rmtree(outcome.out, ignore_errors=True)
+        if outcome.status != "ok":
+            raise RuntimeError(f"the warm-up scene failed ({outcome.status}): {outcome.log.strip()[-300:]}")
+        self.warm_s += outcome.seconds
+        return outcome.seconds
 
     def evidence(self, scene, request, timeout):
         """Answer one request for a scene text. Every request gets a new directory."""
         self.count += 1
-        folder = self.own / f"{self.count:04d}"
+        folder, out = self.own / f"{self.count:04d}", self.box / f"{self.count:04d}"
         folder.mkdir()
-        path, asked, out = folder / SCENE_FILES[self.arm], folder / "request.json", folder / "out"
+        path, asked = folder / SCENE_FILES[self.arm], folder / "request.json"
         path.write_text(scene, encoding="utf-8")
         asked.write_text(json.dumps(request), encoding="utf-8")
         run = self._resident if self.mode == "resident" else self._process
         status, seconds, first, peak, text = run(path, asked, out, timeout)
-        log = out / "log.txt"
-        if log.is_file() and not log.is_symlink():
-            text = log.read_text(encoding="utf-8", errors="replace")
-        return Outcome(status, seconds, out, text.replace(str(folder), "."), first, peak)
+        try:
+            text = read_inside(out, "log.txt", last=LOG_BYTES).decode("utf-8", "replace")
+        except EvidenceError:
+            pass  # What the process printed is the log then.
+        return Outcome(status, seconds, out, text.replace(str(folder), ".").replace(str(out), "."), first, peak)
 
     def _process(self, scene, request, out, timeout):
         output = scene.parent / "output.txt"
         with output.open("wb") as stream:
             start = time.perf_counter()
             child = Child(self.command("evidence", scene, "--request", request, "--out", out),
-                          self.env(), self.own, stream)
+                          self.env(), self.box, stream)
             try:
                 ended = child.wait(timeout)
             finally:
@@ -186,7 +248,7 @@ class Engine:
         first = self.child is None
         if first:
             self.errors = (self.own / "resident.txt").open("wb")
-            self.child = Child(self.command("serve"), self.env(), self.own, subprocess.PIPE,
+            self.child = Child(self.command("serve"), self.env(), self.box, subprocess.PIPE,
                                subprocess.PIPE, self.errors)
             self.lines = queue.Queue()
             self.pump = threading.Thread(target=pump, args=(self.child.process.stdout, self.lines), daemon=True)
@@ -232,6 +294,20 @@ class Engine:
         peak = peak_bytes(child.usage) if child.usage else None
         self.peaks.append(peak)
         return peak
+
+
+def confirm(outcome, request, evidence=None):
+    """After the clock has stopped: an exit status of 0 counts only with every picture asked for.
+    Returns the evidence, or None."""
+    if outcome.status != "ok":
+        return None
+    try:
+        evidence = evidence or load_evidence(outcome.out)
+        check_rendered(evidence, request)
+        return evidence
+    except EvidenceError as error:
+        outcome.status, outcome.log = "invalid_output", f"{outcome.log}\n{error}"
+        return None
 
 
 def pump(stream, lines):
@@ -302,12 +378,38 @@ def summary(outcomes):
             "failed": len(outcomes) - len(good)}
 
 
+def identity(arm, binary):
+    """Hashes that tell one installation of a program from another: the executable, and every
+    file of a macOS application. Python writes its __pycache__ while the program runs."""
+    binary = Path(binary).resolve()
+    found = {"executable_sha256": file_hash(binary)}
+    bundle = installation(binary)
+    if arm == "blender" and bundle != binary:
+        whole = hashlib.sha256()
+        for path in sorted(bundle.rglob("*")):
+            name = path.relative_to(bundle).as_posix()
+            if path.is_symlink():
+                whole.update(f"{name}\0link\0{os.readlink(path)}\n".encode())
+            elif path.is_file() and "__pycache__" not in path.parts:
+                whole.update(f"{name}\0{file_hash(path)}\n".encode())
+        found["installation_sha256"] = whole.hexdigest()
+    return found
+
+
+def file_hash(path):
+    with open(path, "rb") as stream:
+        made = hashlib.sha256()
+        while block := stream.read(1 << 20):
+            made.update(block)
+    return made.hexdigest()
+
+
 def install_size(arm, binary):
     """Size of the executable, and of everything that an installation needs to run."""
     binary = Path(binary).resolve()
     whole = binary.stat().st_size
-    bundle = next((p for p in binary.parents if p.suffix == ".app"), None)
-    if arm == "blender" and bundle:
+    bundle = installation(binary)
+    if arm == "blender" and bundle != binary:
         whole = sum(p.lstat().st_size for p in bundle.rglob("*") if p.is_file() and not p.is_symlink())
     elif arm == "blender":
         return {"executable": measured(binary.stat().st_size, "bytes"),

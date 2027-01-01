@@ -55,6 +55,7 @@ def evidence(scene, request, out):
     text, asked = Path(scene).read_text(), json.loads(Path(request).read_text())
     if "CRASH" in text: os._exit(7)
     if "SLEEP" in text: time.sleep(60)
+    if "BLANK" in text: return 0
     try: boxes = json.loads(text)
     except ValueError as error:
         (out / "log.txt").write_text(f"scene line 1: {{error}}"); return 1
@@ -97,6 +98,7 @@ def ask(method, **params):
     tools.stdin.flush()
     return json.loads(tools.stdout.readline())["result"]
 def say(**event): print(json.dumps(event), flush=True)
+print("cannot open", os.path.expanduser("~/settings"), file=sys.stderr)
 say(type="system", subtype="init", model={model!r}, cwd=os.getcwd(), note="/Users" + "/somebody someone@example.org")
 ask("initialize"); ask("tools/list")
 for scene, tool in {steps!r}:
@@ -108,7 +110,9 @@ for scene, tool in {steps!r}:
 if {fail!r} == "HANG": time.sleep(60)
 if {fail!r}: say(type="result", subtype="error", is_error=True, result={fail!r}); sys.exit(1)
 say(type="result", subtype="success", is_error=False, duration_api_ms=1500, modelUsage={{{model!r}: {{
-    "inputTokens": 10, "cacheCreationInputTokens": 200, "cacheReadInputTokens": 3000, "outputTokens": 40}}}})
+    "inputTokens": 10, "cacheCreationInputTokens": 200, "cacheReadInputTokens": 3000, "outputTokens": 40}},
+    **{{name: dict.fromkeys(("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens"), 1)
+       for name in {more!r}}}}})
 """
 
 
@@ -214,9 +218,37 @@ class CheckTest(unittest.TestCase):
         corners = cube.vertices[cube.faces].reshape(-1, 3)
         faces = np.arange(len(corners)).reshape(-1, 3)
         noise = np.random.default_rng(1).uniform(-1, 1, corners.shape)
-        self.assertEqual(geometry.Mesh(corners + 4e-7 * noise, faces).open_edges(), 0)
+        self.assertEqual(geometry.Mesh(corners + 2.5e-7 * noise, faces).open_edges(), 0)
         self.assertGreater(geometry.Mesh(corners + 2e-5 * noise, faces).open_edges(), 0)
-        self.assertGreater(geometry.Mesh(corners + 4e-7 * noise, faces[1:]).open_edges(), 0)
+        self.assertGreater(geometry.Mesh(corners + 2.5e-7 * noise, faces[1:]).open_edges(), 0)
+
+    def test_points_apart_are_not_one_point(self):
+        """Two corners in one cell of a 4 µm grid can be 3 µm apart."""
+        cube = box([0, 0, 0], [1, 1, 1])
+        for gap, closed in ((0.9e-6, True), (2.94e-6, False)):
+            corners = cube.vertices[cube.faces].reshape(-1, 3)
+            corners[:3] += gap / math.sqrt(3)
+            mesh = geometry.Mesh(corners, np.arange(len(corners)).reshape(-1, 3))
+            self.assertEqual(self.failed_closed({"a": mesh}), not closed, gap)
+
+    def failed_closed(self, objects):
+        task = {"parts": [{"part": "a", "count": [0, 9]}], "checks": [], "views": [VIEW]}
+        return [r["check"] for r in geometry.check_geometry(task, objects, {}) if r["status"] != "pass"] == ["closed objects"]
+
+    def test_a_sheet_is_no_solid(self):
+        cube, points = box([0, 0, 0], [1, 1, 1]), np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+        turned = geometry.Mesh(cube.vertices, cube.faces[:, ::-1])
+        sheets = {"two triangles": geometry.Mesh(points[:3], np.array([[0, 1, 2], [0, 2, 1]])),
+                  "other diagonal": geometry.Mesh(points, np.array([[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]])),
+                  "a wall twice": geometry.Mesh(cube.vertices, np.vstack([cube.faces, cube.faces[:1], cube.faces[:1, ::-1]]))}
+        for name, mesh in sheets.items():
+            self.assertTrue(self.failed_closed({"a": mesh}), name)
+            self.assertTrue(self.failed_closed({"a": geometry.merge([cube, geometry.Mesh(mesh.vertices + 3, mesh.faces)])}), name)
+        solids = {"inside out": turned, "two that share an edge": geometry.merge([cube, box([1, 1, 0], [2, 2, 1])]),
+                  "a thin label": box([0, 0, 0], [1, 1, 1e-4]),
+                  "hollow": geometry.merge([cube, geometry.Mesh(0.2 + 0.6 * turned.vertices, turned.faces)])}
+        for name, mesh in solids.items():
+            self.assertFalse(self.failed_closed({"a": mesh}), name)
 
     def test_cutout(self):
         spec = {"type": "solid", "parts": ["a"], "min": [0.4, 0, 0], "max": [0.6, 1, 1], "fill": [0, 0.05]}
@@ -351,7 +383,7 @@ class EvidenceTest(Folder):
     def evidence(self, change=None):
         task, size = block_task(), [120, 90]
         folder = tempfile.mkdtemp(dir=self.root)
-        engine = engines.Engine("symplect3d", "process", Path(folder) / "own", self.root, self.fake, False)
+        engine = engines.Engine("symplect3d", "process", Path(folder) / "own", self.fake, False)
         request = engines.request_for(task, geometry.wanted_images(task), "final", size, 1)
         out = engine.evidence(json.dumps(GOOD), request, 60).out
         if change:
@@ -381,11 +413,16 @@ class EvidenceTest(Folder):
         def flat(out):
             (out / "images/hero_final.png").write_bytes(geometry.png_bytes(np.full((90, 120, 3), 90, np.uint8)))
 
+        def red(out):
+            (out / "images/hero_final.png").write_bytes(
+                geometry.png_bytes(np.full((90, 120, 3), (255, 0, 0), np.uint8)))
+
         def other_mask(out):
             (out / "images/front_mask.png").write_bytes((out / "images/top_mask.png").read_bytes())
         self.assertEqual(self.failed(), [])
         self.assertEqual(self.failed(manifest(lambda d: d["images"].pop())), ["image hero final"])
         self.assertEqual(self.failed(flat), ["image hero final"])
+        self.assertEqual(self.failed(red), ["image hero final"])
         self.assertEqual(self.failed(other_mask), ["image front mask"])
         self.assertEqual(len(self.failed(size=[64, 48])), 5)
         self.assertEqual(self.failed(self.ground(0.004)), [])
@@ -399,7 +436,7 @@ class EvidenceTest(Folder):
 
 class EngineTest(Folder):
     def engine(self, mode, binary=None):
-        made = engines.Engine("symplect3d", mode, self.root / f"own-{mode}", self.root, binary or self.fake, False)
+        made = engines.Engine("symplect3d", mode, self.root / f"own-{mode}", binary or self.fake, False)
         self.addCleanup(made.close)
         return made
 
@@ -417,6 +454,88 @@ class EngineTest(Folder):
                 self.assertIn("scene line 1", seen[1].log)
                 engine.close()
                 self.assertGreater(max(p for p in engine.peaks if p), 1_000_000)
+
+    def test_nothing_outside_is_read(self):
+        """An engine runs the script of an agent, which can replace its folder or its log."""
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "log.txt").write_text("SECRET")
+        (outside / "manifest.json").write_text("{}")
+
+        def folder(out):
+            out.symlink_to(outside)
+
+        def log(out):
+            out.mkdir()
+            (out / "log.txt").symlink_to(outside / "log.txt")
+
+        def second_name(out):
+            out.mkdir()
+            os.link(outside / "log.txt", out / "log.txt")
+
+        def pipe(out):
+            out.mkdir()
+            os.mkfifo(out / "log.txt")
+        request = engines.request_for(block_task(), [], "preview", [120, 90], 1)
+        for plant in (folder, log, second_name, pipe):
+            with self.subTest(plant.__name__):
+                engine = self.engine("process")
+                engine._process = lambda scene, asked, out, timeout: (plant(out), "ok", 1, True, None, "printed")[1:]
+                outcome = engine.evidence("x", request, 60)
+                self.assertEqual(outcome.log, "printed")
+                with self.assertRaises(geometry.EvidenceError):
+                    geometry.load_evidence(outcome.out)
+                with self.assertRaises(geometry.EvidenceError):
+                    geometry.copy_evidence(outcome.out, self.root / f"copy-{plant.__name__}")
+                engine.own.rename(self.root / f"done-{plant.__name__}")
+
+    def test_the_sandbox_names_what_is_allowed(self):
+        own = Path("/private/tmp/it")
+        text = engines.sandbox_profile(own, own / "box", Path("/Applications/A.app/Contents/MacOS/A"), Path("/cache"))
+        self.assertIn("(deny default)", text)
+        self.assertNotIn("(allow default)", text)
+        writes = [line for line in text.splitlines() if line.startswith("(allow") and "file-write*" in line]
+        self.assertEqual(writes, ['(allow file-write* (subpath "/private/tmp/it/box") (literal "/dev/null") '
+                                  '(literal "/dev/dtracehelper"))'])
+        for line in text.splitlines():
+            if line.startswith("(allow file-read*"):
+                for shared in ("/private/var/folders", '"/private/tmp"', "/Users", "/cache", '"/Applications"'):
+                    self.assertNotIn(shared, line)
+        self.assertIn('file-write* (subpath "/cache")', engines.sandbox_profile(
+            own, own / "box", Path("/bin/x"), Path("/cache"), share_cache=True))
+
+    @unittest.skipUnless(engines.SANDBOX.exists(), "needs the sandbox of macOS")
+    def test_the_sandbox_confines_a_program(self):
+        own, other = self.root / "own", self.root / "other"
+        (own / "box").mkdir(parents=True), other.mkdir()
+        (own / "request.json").write_text("asked"), (other / "secret").write_text("SECRET")
+        (own / "profile.sb").write_text(engines.sandbox_profile(own, own / "box", Path("/bin/bash")))
+
+        def tried(script):
+            return engines.subprocess.run([str(engines.SANDBOX), "-f", str(own / "profile.sb"), "/bin/bash", "-c", script],
+                                          cwd=own / "box", capture_output=True, text=True)
+        self.assertEqual(tried(f"read -r x < {own}/request.json; echo $x > answer; read -r y < answer; echo $y").stdout, "asked\n")
+        for script in (f"read -r x < {other}/secret && echo $x", f"echo x > {own}/request.json",
+                       f"echo x > {other}/new", f"echo x > {own}/new", "echo x > /private/tmp/s3dbench-escape",
+                       "exec /bin/ls /", "(echo x)", "exec 3<>/dev/tcp/127.0.0.1/9"):
+            done = tried(script)
+            self.assertNotEqual(done.returncode, 0, script)
+            self.assertIn("not permitted", done.stderr, script)
+            self.assertNotIn("SECRET", done.stdout)
+        self.assertEqual((own / "request.json").read_text(), "asked")
+        self.assertEqual([p.name for p in other.iterdir()], ["secret"])
+
+    def test_one_changed_file_is_another_installation(self):
+        bundle = self.root / "A.app"
+        for name in ("Contents/MacOS/A", "Contents/lib/a.py", "Contents/lib/__pycache__/a.pyc"):
+            (bundle / name).parent.mkdir(parents=True, exist_ok=True)
+            (bundle / name).write_text(name)
+        binary = bundle / "Contents/MacOS/A"
+        first = engines.identity("blender", binary)
+        (bundle / "Contents/lib/__pycache__/a.pyc").write_text("new")
+        self.assertEqual(engines.identity("blender", binary), first)
+        (bundle / "Contents/lib/a.py").write_text("new")
+        self.assertNotEqual(engines.identity("blender", binary), first)
 
     def test_unavailable_is_not_a_failure(self):
         old = program(self.root / "old", "#!{python}\nimport sys\nsys.exit(2)\n")
@@ -441,7 +560,7 @@ class SessionTest(Folder):
         work, keep = self.root / "work", self.root / "keep"
         work.mkdir(), keep.mkdir()
         rules = geometry.load_json(bench.DATA / "rules.json")
-        engine = engines.Engine("blender", "resident", self.root / "own", self.root, self.fake, False)
+        engine = engines.Engine("blender", "resident", self.root / "own", self.fake, False)
         self.addCleanup(engine.close)
         made = bench.Session(task, rules, engine, work, keep)
         made.begin()
@@ -517,7 +636,7 @@ class SessionTest(Folder):
             self.use(session, GOOD, "submit")
         now[0] += 5000
         self.assertEqual(session.active(), 1 + 10 + 2 + 10)
-        self.assertEqual((session.harness(), session.final_render, session.engine_s), (3200, 1000, 20))
+        self.assertEqual((session.harness(), session.final_render, session.engine_s), (3300, 1000, 20))
 
     def test_final_pictures_that_fail_are_not_accepted(self):
         session = self.session()
@@ -533,6 +652,73 @@ class SessionTest(Folder):
         self.assertIn("Not accepted", self.use(session, GOOD, "submit")[0])
         self.assertIsNone(session.submission)
 
+    def test_the_final_run_is_judged_again(self):
+        """A scene can build another shape for the final render than for the check before."""
+        opened = box(*GOOD[1][1:])
+        opened = geometry.Mesh(opened.vertices, opened.faces[1:])
+
+        def wide(out):
+            geometry.write_ply(out / "meshes/base.ply", box(*WIDE[0][1:]))
+
+        def hole(out):
+            geometry.write_ply(out / "meshes/post.ply", opened)
+        session = self.session()
+        real = session.engine.evidence
+        for change, fault in ((hole, "FAIL closed objects"), (wide, "FAIL base width")):
+            def other(text, request, limit):
+                outcome = real(text, request, limit)
+                if request["quality"] == "final":
+                    change(outcome.out)
+                return outcome
+            session.engine.evidence = other
+            said = self.use(session, GOOD, "submit")[0]
+            self.assertIn("Not accepted", said)
+            self.assertIn(fault, said)
+            self.assertIsNone(session.submission)
+            self.assertFalse((session.keep / "submission").exists())
+        session.engine.evidence = real
+        self.assertIn("Accepted", self.use(session, GOOD, "submit")[0])
+
+    def test_a_preview_without_its_picture_gives_no_time(self):
+        session = self.session()
+        real = session.engine.evidence
+
+        def blank(text, request, limit):
+            outcome = real(text, request, limit)
+            (outcome.out / "images/hero_final.png").write_bytes(
+                geometry.png_bytes(np.full((90, 120, 3), (255, 0, 0), np.uint8)))
+            return outcome
+        session.engine.evidence = blank
+        text, picture = self.use(session, GOOD, "preview")
+        self.assertIn("17 of 17 scripted conditions hold", text)
+        self.assertIn("one flat colour", text)
+        found = engines.summary(session.previews)
+        self.assertEqual((found["failed"], found["first"]["runs"]), (1, 0))
+
+    def test_a_warm_up_is_outside_the_clock(self):
+        now = [0.0]
+        session = self.session()
+        session.watch = bench.Stopwatch(lambda: now[0])
+        request = engines.request_for(block_task(), [("hero", "final")], "preview", [64, 48], 1)
+        session.engine.warm_up = json.dumps(GOOD), request
+        seen = []
+
+        def evidence(text, request, limit, real=session.engine.evidence):
+            outcome = real(text, request, limit)
+            seen.append(outcome.first)
+            now[0] += 10
+            return outcome
+        session.engine.evidence = evidence
+        session.begin()
+        for scene, active in ((GOOD, 10), ("CRASH", 20), (GOOD, 30)):  # A crash needs a new process.
+            self.use(session, scene, "check")
+            self.assertEqual(session.active(), active)
+        self.assertEqual(seen, [True, False, False, True, False])
+        self.assertEqual(session.harness(), 20)
+        session.engine.close()
+        session.engine.warm_up = "BLANK", request
+        with self.assertRaisesRegex(RuntimeError, "warm-up"):
+            session.engine.warm(60)
 
     def test_a_fault_of_the_harness_ends_the_attempt(self):
         session = self.session()
@@ -560,6 +746,45 @@ class UsageTest(unittest.TestCase):
             self.assertEqual(status(**more), "agent_error", more)
         self.assertFalse({"agent_error", "overran"} & set(retryable))
 
+    def test_every_model_must_be_the_one_of_the_rules(self):
+        init = {"type": "system", "subtype": "init", "model": "m[1m]"}
+        message = {"type": "assistant", "message": {"id": "1", "model": "m", "usage": {}}}
+        own = {"type": "assistant", "message": {"id": "2", "model": "<synthetic>", "usage": {}}}
+        result = {"type": "result", "modelUsage": {"m": {}}}
+        session = SimpleNamespace(ended_by=bench.Stop("gave_up", ""), task=block_task())
+        for events, status in (([init, message, own, result], "gave_up"),
+                               ([init, message, {**result, "modelUsage": {"m": {}, "small": {}}}], "wrong_model"),
+                               ([init, {**message, "message": {"id": "1", "model": "x", "usage": {}}}], "wrong_model"),
+                               ([{**init, "model": "x"}], "wrong_model")):
+            usage = bench.Usage()
+            for event in events:
+                usage.read(event)
+            with mock.patch.object(usage, "totals", lambda: (dict.fromkeys(bench.TOKENS, 0), True)):
+                self.assertEqual(bench.verdict(session, usage, 0, {"model": "m"})[0], status)
+
+    def test_errors_are_clean_from_the_first_byte(self):
+        """The harness can be cut off while the agent works, so the program looks at the file itself."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            agent = program(folder / "agent", """#!{python}
+import json, sys, time
+from pathlib import Path
+sys.stdin.readline(); errors = Path({errors!r})
+print("cannot read secretive/key", file=sys.stderr, flush=True)
+for _ in range(200):
+    if text := errors.read_text(): break
+    time.sleep(0.05)
+print(json.dumps({{"type": "seen", "clean": "secretive" not in text and "[private]" in text}}))
+""", errors=str(folder / "agent-errors.txt"))
+            session = SimpleNamespace(begin=lambda: None, active=lambda: 0, ended_by=None, submission=None)
+            code = bench.run_agent([agent], dict(os.environ), folder, "x", session, bench.Usage(), folder / "transcript.jsonl",
+                                   ["secretive"], {"active_s": 60, "fresh_tokens": 9})
+            self.assertEqual((code, json.loads((folder / "transcript.jsonl").read_text())["clean"]), (0, True))
+
+    def test_keys_are_private_words(self):
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "made-up-value"}):
+            self.assertIn("made-up-value", bench.private_terms())
+
     def test_tokens(self):
         counts = {"inputTokens": 1, "cacheCreationInputTokens": 20, "cacheReadInputTokens": 300, "outputTokens": 4000}
         usage = bench.Usage()
@@ -574,6 +799,10 @@ class UsageTest(unittest.TestCase):
 
 class CampaignCase(Folder):
     fault = None  # What the check of the agent program finds
+
+    def setUp(self):
+        super().setUp()
+        self.agent = program(self.root / "some-agent", "#!{python}\n")
 
     def plan(self, arms=("blender",), repeats=2, task=None):
         path = self.root / "block.json"
@@ -599,11 +828,12 @@ class CampaignCase(Folder):
             (folder / "transcript.jsonl").write_text("said")
             record = bench.base_record(campaign, slot, number, reason)
             record["metrics"] = bench.empty_metrics("fake")
+            record["agent"] = {"models": [campaign.rules["model"]]}
             return bench.finish_record(record, result, "fake", terms)
         command = functools.partial(bench.command_run, attempt=attempt)
         with mock.patch.object(bench, "command_run", command), \
                 mock.patch.object(bench, "agent_fault", lambda program: self.fault):
-            self.code = self.main("run", self.folder, "--blender", self.fake, *more)
+            self.code = self.main("run", self.folder, "--blender", self.fake, "--agent", self.agent, *more)
         return seen
 
     def states(self):
@@ -644,7 +874,10 @@ class CampaignTest(CampaignCase):
         self.plan(repeats=2)
         with self.assertRaises(ZeroDivisionError):  # Like a kill: nothing is written any more.
             self.run_fake([ZeroDivisionError()])
+        left = self.folder / "runs/block-blender-1/1/agent-errors.txt"
+        left.write_text(f"cannot read {Path.home()}/settings")
         again = self.run_fake(["submitted", "submitted"])
+        self.assertEqual(left.read_text(), "cannot read [private]/settings")
         self.assertEqual(again[0], ("block-blender-1", 2, "interrupted: the harness was cut off"))
         record = json.loads((self.folder / "runs/block-blender-1/1/record.json").read_text())
         self.assertEqual(record["status"], "interrupted")
@@ -675,7 +908,7 @@ class CampaignTest(CampaignCase):
         self.assertIn("not signed in", self.said.getvalue())
         self.assertEqual(len(bench.Campaign(self.folder).events), 1)
         for signed_in in (True, False):
-            agent = program(self.root / "agent", AGENT, steps=[], model="m", fail="", signed_in=signed_in)
+            agent = program(self.root / "agent", AGENT, steps=[], model="m", fail="", signed_in=signed_in, more=[])
             with mock.patch.dict(os.environ):
                 os.environ.pop("ANTHROPIC_API_KEY", None), os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
                 self.assertEqual(bench.agent_fault(str(agent)) is None, signed_in)
@@ -721,6 +954,48 @@ class CampaignTest(CampaignCase):
                     extra.rmdir()
                 self.assertEqual(self.main("status", self.folder), 0)
 
+    def test_an_attempt_has_one_start_and_one_end(self):
+        self.plan(repeats=2)
+        self.run_fake(["submitted"], "--count", 1)
+        ledger = self.folder / "ledger.jsonl"
+        kept, campaign = ledger.read_bytes(), bench.Campaign(self.folder)
+        lines = [json.loads(line) for line in kept.splitlines()]
+        start, end = lines[-2], lines[-1]
+        self.assertEqual((start["event"], end["event"]), ("started", "finished"))
+        other = {"slot": "block-blender-2"}
+        for name, more in {"second end": [end], "start after the end": [{**start, "attempt": 2}],
+                           "end without a start": [{**end, **other}], "two starts": [{**start, **other}] * 2,
+                           "start of a later attempt": [{**start, **other, "attempt": 2}],
+                           "unknown run": [{**start, "slot": "x"}], "unknown line": [{"event": "x"}],
+                           "second plan": [lines[0]], "other engine": [lines[1]]}.items():
+            with self.subTest(name):
+                # By hand, with a right chain of hashes.
+                head, data = campaign.head, kept
+                for event in more:
+                    line = json.dumps({**event, "previous": head}).encode()
+                    head, data = bench.sha256(line), data + line + b"\n"
+                ledger.write_bytes(data)
+                with self.assertRaises(bench.LedgerError):
+                    bench.Campaign(self.folder)
+                ledger.write_bytes(kept)
+                writer = bench.Campaign(self.folder)
+                with self.assertRaises(bench.LedgerError):
+                    for event in more:
+                        writer.append(**{k: v for k, v in event.items() if k not in ("time", "previous")})
+                ledger.write_bytes(kept)
+
+    def test_programs_stay_the_same_in_a_campaign(self):
+        self.plan(repeats=3)
+        self.run_fake(["gave_up"], "--count", 1)
+        for path in (self.fake, self.agent):
+            kept = path.read_bytes()
+            path.write_bytes(kept + b"\n")
+            self.assertEqual(self.run_fake([]), [])
+            self.assertEqual((self.code, self.states()), (1, ["done", "open", "open"]))
+            self.assertIn("program that the campaign started with", self.said.getvalue())
+            path.write_bytes(kept)
+        self.assertEqual(len(self.run_fake(["submitted", "submitted"])), 2)
+
     def test_one_runner_at_a_time(self):
         self.plan()
         with bench.Campaign.locked(self.folder):
@@ -749,14 +1024,16 @@ class CampaignTest(CampaignCase):
 
 
 class WholeRunTest(CampaignCase):
-    def go(self, steps, model=None, fail="", **limits):
+    def go(self, steps, model=None, fail="", more=(), **limits):
         task = block_task()
         task["limits"].update(limits)
         self.plan(repeats=1, task=task)
         rules = geometry.load_json(bench.DATA / "rules.json")
         agent = program(self.root / "agent", AGENT, steps=steps, model=model or rules["model"], fail=fail,
-                        signed_in=True)
-        with mock.patch.object(engines, "Engine", functools.partial(engines.Engine, sandboxed=False)):
+                        signed_in=True, more=list(more))
+        warm = json.dumps(GOOD), engines.request_for(task, [("hero", "final")], "preview", [64, 48], 1)
+        with mock.patch.object(engines, "Engine", functools.partial(engines.Engine, sandboxed=False)), \
+                mock.patch.object(bench, "warm_up", lambda arm, rules: warm):
             self.assertEqual(self.main("run", self.folder, "--blender", self.fake, "--agent", agent), 0, self.said.getvalue())
         self.out = self.folder / "runs/block-blender-1/1"
         return json.loads((self.out / "record.json").read_text())
@@ -768,9 +1045,10 @@ class WholeRunTest(CampaignCase):
         self.assertEqual(metrics["revisions"]["value"], 2)
         self.assertEqual(metrics["tokens"]["fresh"]["value"], 250)
         self.assertEqual(metrics["tokens"]["cache_read"]["value"], 3000)
-        for name in ("time_to_submission", "active_time", "engine_time", "final_render", "engine_peak_memory"):
+        for name in ("time_to_submission", "active_time", "engine_time", "final_render", "engine_peak_memory", "engine_warm_up"):
             self.assertGreater(metrics[name]["value"], 0, name)
-        self.assertEqual(metrics["previews"]["first"]["runs"], 1)
+        previews = metrics["previews"]
+        self.assertEqual((previews["first"]["runs"], previews["later"]["runs"], previews["failed"]), (0, 1, 0))
         self.assertEqual({r["status"] for r in record["submission"]["checks"]}, {"pass"})
         self.assertEqual(len(list((self.out / "revisions").iterdir())), 2)
         # No text of the run names the user, and the log drops addresses and pictures.
@@ -782,12 +1060,14 @@ class WholeRunTest(CampaignCase):
         self.assertIn("[picture]", (self.out / "transcript.jsonl").read_text())
 
         packet = self.root / "packet"
-        digest = judge.make_packet(bench.Campaign(self.folder), packet)
+        made = judge.make_packet(bench.Campaign(self.folder), packet)
+        event = bench.Campaign(self.folder).events[-1]
+        digest = event["key_sha256"]
         html = (packet / "index.html").read_text()
         for word in ("symplect3d", "blender", "fake", "campaign", getpass.getuser() + "/"):
             self.assertNotIn(word, html.lower())
         self.assertIn(digest, html)
-        self.assertEqual(sorted(p.name for p in packet.iterdir()), ["images", "index.html"])
+        self.assertEqual(sorted(p.name for p in packet.iterdir()), ["images", "index.html", "packet.json"])
         pictures = list((packet / "images").iterdir())
         self.assertEqual(len(pictures), 3 + 3 + 1 + 1)
         for path in pictures:
@@ -796,7 +1076,11 @@ class WholeRunTest(CampaignCase):
                 self.assertNotIn(chunk, data)
         key = json.loads((self.root / "packet-key.json").read_text())
         self.assertEqual(len(key["codes"]), 4)
-        self.assertEqual(bench.Campaign(self.folder).events[-1]["key_sha256"], digest)
+        self.assertEqual(digest, bench.file_hash(self.root / "packet-key.json"))
+        self.assertEqual((event["packet_sha256"], len(event["files"])), (made, 9))
+        for word in ("symplect3d", "blender"):
+            self.assertNotIn(word, (packet / "packet.json").read_text().lower())
+        judge.check_packet(packet, made)
         with self.assertRaises(judge.Refused):
             judge.make_packet(bench.Campaign(self.folder), packet)
         # Neither a changed picture nor changed code gets into a packet.
@@ -812,8 +1096,10 @@ class WholeRunTest(CampaignCase):
         with mock.patch.object(engines, "Engine", functools.partial(engines.Engine, sandboxed=False)):
             replay = ("replay", self.folder, "block-blender-1", "--blender", self.fake)
             self.assertEqual(self.main(*replay), 0, self.said.getvalue())
-            with mock.patch.object(bench, "plain_png", lambda path: b"other"):
-                self.assertEqual(self.main(*replay), 1)
+            self.fake.write_bytes(self.fake.read_bytes().replace(b"0, 255)", b"9, 255)"))
+            self.assertEqual(self.main(*replay), 1)
+            for name, state in (("engine", "DIFFERENT"), ("hero final", "DIFFERENT"), ("meshes", "identical")):
+                self.assertIn(f"{name}: {state}", self.said.getvalue())
 
     def test_ends_without_a_submission(self):
         cases = {
@@ -823,12 +1109,13 @@ class WholeRunTest(CampaignCase):
             "wrong_model": ([(json.dumps(GOOD), "submit")], {"model": "other"}),
             "token_limit": ([(json.dumps(GOOD), "submit")], {"fresh_tokens": 249}),
             "time_limit": ([("SLEEP", "check")], {"active_s": 1})}
+        cases["wrong_model again"] = [(json.dumps(GOOD), "submit")], {"more": ["claude-small"]}
         for status, (steps, more) in cases.items():
             # The picture of the reference takes seconds and is tested in the run above.
             small = mock.patch.object(bench, "reference_sheet", lambda *a: np.zeros((8, 8, 3), np.uint8))
             with self.subTest(status), small, mock.patch.object(bench, "LAST_WORDS_S", 1):
                 record = self.go(steps, **more)
-                self.assertEqual(record["status"], status, record["detail"])
+                self.assertEqual(record["status"], status.split()[0], record["detail"])
                 self.folder.rename(self.root / f"done-{status}")
 
     def test_the_agent_sees_nothing_personal(self):
@@ -859,29 +1146,50 @@ class WholeRunTest(CampaignCase):
 
 class SpeedTest(Folder):
     def test_both_modes_and_program_size(self):
-        scene = '[["slab_@EDIT@", [0, 0, 0], [1, 1, 1]]]'
+        scene = '[["slab", [0, 0, 0], [1, 1, 1.@EDIT@]]]'.replace("1.@", "@")
         request = engines.request_for(block_task(), [("hero", "draft")], "preview", [64, 48], 1, meshes=False)
         for mode in engines.MODES:
             def made(mode):
                 own = Path(tempfile.mkdtemp(dir=self.root))
-                return engines.Engine("symplect3d", mode, own, self.root, self.fake, False)
+                return engines.Engine("symplect3d", mode, own, self.fake, False)
             row = bench.speed_rows(made, mode, "draft", scene, request, 3, 60)
             self.assertEqual((row["first"]["runs"], row["later"]["runs"], row["failed"]), (1, 2, 0))
             self.assertGreater(row["peak_memory"]["value"], 1_000_000)
             broken = bench.speed_rows(made, mode, "draft", "nonsense @EDIT@", request, 2, 60)
             self.assertEqual((broken["failed"], broken["first"]["median"]["status"]), (2, "not_measured"))
+            # An exit status of 0 is no picture.
+            blank = bench.speed_rows(made, mode, "draft", "BLANK @EDIT@", request, 2, 60)
+            self.assertEqual((blank["failed"], blank["first"]["median"]["status"]), (2, "not_measured"))
         size = engines.install_size("symplect3d", self.fake)
         self.assertEqual(size["executable"]["value"], self.fake.stat().st_size)
+
+    def test_the_built_in_scene_needs_both_pictures(self):
+        text = """#!{python}
+import sys
+sys.path.insert(0, {scripts!r})
+from pathlib import Path
+import numpy as np
+import model_geometry as g
+out = Path(sys.argv[sys.argv.index("--out") + 1]); out.mkdir()
+image = np.zeros((48, 64, 3), np.uint8); image[:20] = 200
+for name in {names!r}: (out / f"{{name}}_0000.png").write_bytes(g.png_bytes(image))
+"""
+        for names, failed in (([], 2), (["beauty"], 2), (["beauty", "clay"], 0)):
+            row = bench.builtin_rows(program(self.root / "render", text, names=names), [64, 48], 2)
+            self.assertEqual(row["failed"], failed, names)
+            self.assertEqual(row["samples"], 1)
 
     def test_an_arm_without_the_contract_is_not_measured(self):
         old = program(self.root / "old", "#!{python}\nimport sys\nsys.exit(2)\n")
         with mock.patch.object(bench, "builtin_rows", lambda *a: bench.speed_rows(
-                lambda m: engines.Engine("symplect3d", m, self.root / "x", self.root, self.fake, False),
+                lambda m: engines.Engine("symplect3d", m, self.root / "x", self.fake, False),
                 "process", "built-in", '[["a", [0, 0, 0], [1, 1, 1]]]',
                 engines.request_for(block_task(), [], "preview", [64, 48], 1), 1, 60)), redirect_stdout(io.StringIO()):
             self.assertEqual(bench.main(["speed", "symplect3d", "--symplect3d", str(old), "--json", str(self.root / "s.json")]), 0)
         report = json.loads((self.root / "s.json").read_text())
         self.assertEqual([r["first"]["median"]["status"] for r in report["rows"]], ["not_measured"] * 4 + ["measured"])
+        self.assertNotIn("samples", report)
+        self.assertEqual([r["samples"] for r in report["rows"]], [16] * 4 + [1])
 
 
 class JudgeTest(Folder):
@@ -905,6 +1213,8 @@ class JudgeTest(Folder):
         self.addCleanup(patch.stop)
         self.rules = (SCRIPTS.parent / "benchmarks/modeling/rules.json").read_bytes()
         (self.data / "rules.json").write_bytes(self.rules)
+        (self.data / "speed").mkdir()
+        (self.data / "speed/speed_blocks.json").write_text("{}")
 
     def report(self, ours=None, theirs=None, by_task=None, rate=None, retried=(), skip=(), purpose="benchmark"):
         """`ours` and `theirs` are (time, fresh, revisions) or a status, for each repeat."""
@@ -914,6 +1224,8 @@ class JudgeTest(Folder):
             folder, {"campaign": "c", "purpose": purpose, "commit": "x", "slots": slots},
             {"rules.json": self.rules, **{f"tasks/{n}.json": d for n, d in self.files.items()}})
         key, ratings = {"schema_version": 1, "campaign": "c", "codes": {}}, {}
+        for name in ("symplect3d", "blender", "agent"):
+            campaign.pin(name, {"executable_sha256": name})
         plain = {"symplect3d": ours or [(50, 500, 2)] * 3, "blender": theirs or [(100, 1000, 5)] * 3}
         for slot in slots:
             if slot["slot"] in skip:
@@ -923,6 +1235,8 @@ class JudgeTest(Folder):
             for number, value in enumerate(rows, 1):
                 record = bench.base_record(campaign, slot, number, None)
                 record["metrics"] = bench.empty_metrics("made up")
+                record["programs"] = {"engine": campaign.pins()[slot["arm"]], "agent": campaign.pins()["agent"]}
+                record["agent"] = {"models": [campaign.rules["model"]]}
                 status = value if isinstance(value, str) else "submitted"
                 if status == "submitted":
                     time_s, fresh, revisions = value
@@ -945,23 +1259,111 @@ class JudgeTest(Folder):
         path.write_text(json.dumps(key))
         self.ratings = {"schema_version": 1, "key_sha256": bench.file_hash(path), "ratings": ratings}
         self.campaign, self.key = campaign, path
-        campaign.append("packet", key_sha256=bench.file_hash(path), entries=len(ratings))
+        self.packet = folder.with_name("packet")
+        (self.packet / "images").mkdir(parents=True)
+        (self.packet / "index.html").write_text("page")
+        for name in "ab":
+            (self.packet / f"images/{name}.png").write_text(name)
+        self.log_packet()
         self.published = [campaign.heads[0], campaign.head]
-        return judge.judge(campaign, self.ratings, path, self.published)
+        return self.judge()
+
+    def log_packet(self):
+        key, files = bench.file_hash(self.key), judge.packet_files(self.packet)
+        bench.write_json(self.packet / "packet.json", {"schema_version": 1, "key_sha256": key, "files": files})
+        made = bench.file_hash(self.packet / "packet.json")
+        self.campaign.append("packet", key_sha256=key, packet_sha256=made, entries=0, files=files)
+        self.ratings.update(key_sha256=key, packet_sha256=made)
+
+    def judge(self, campaign=None, ratings=None, published=None):
+        return judge.judge(campaign or self.campaign, ratings or self.ratings, self.key, self.packet,
+                           published or self.published)
 
     def test_published_heads(self):
         self.report()
 
         def verdict(*heads):
-            report = judge.judge(self.campaign, self.ratings, self.key, list(heads))
+            report = self.judge(published=list(heads))
             return report["verdict"], report.get("reasons")
         first, last = self.published
         self.assertEqual(verdict(first, last)[0], "win")
         self.assertEqual(verdict(last), ("not_judged", ["the ledger head of the plan was not published"]))
         self.assertEqual(verdict(first, self.campaign.heads[-2]),
-                         ("not_judged", ["no ledger head was published after the packet was made"]))
+                         ("not_judged", ["the last ledger head was not published, so lines may have been added since"]))
         with self.assertRaisesRegex(judge.Refused, "rewritten"):
             verdict(first, last, "0" * 64)
+        self.campaign.append("repaired", removed_bytes=1, removed_sha256="0")
+        self.assertEqual(verdict(first, last)[0], "not_judged", "a line after the published end")
+        self.assertEqual(verdict(first, last, self.campaign.head)[0], "win")
+
+    def test_a_second_result_cannot_turn_the_verdict(self):
+        """The plan and the packet are published, and someone then adds a better end to a slow run."""
+        slow = [(110, 500, 2)] * 3
+        self.assertEqual(self.report(ours=slow)["verdict"], "no_win")
+        folder, head = self.campaign.folder, self.campaign.head
+        with (folder / "ledger.jsonl").open("ab") as ledger:
+            for event in [e for e in self.campaign.events if e["event"] == "finished" and "symplect3d" in e["slot"]]:
+                path = self.campaign.directory(event["slot"], event["attempt"]) / "record.json"
+                record = json.loads(path.read_text())
+                record["metrics"]["time_to_submission"]["value"] = 50
+                path.write_text(json.dumps(record))
+                line = json.dumps({**event, "record_sha256": bench.file_hash(path), "previous": head}).encode()
+                ledger.write(line + b"\n")
+                head = bench.sha256(line)
+        with self.assertRaisesRegex(bench.LedgerError, "not running"):
+            self.judge(campaign=bench.Campaign(folder))
+
+    def test_results_need_the_fixed_programs_and_model(self):
+        for change in (lambda r: r["programs"].update(engine={"executable_sha256": "other"}),
+                       lambda r: r["programs"].update(agent={"executable_sha256": "other"}),
+                       lambda r: r["agent"]["models"].append("claude-small")):
+            real = bench.finish_record
+
+            def finish_record(record, *more):
+                if record["slot"] == "one-blender-2":
+                    change(record)
+                return real(record, *more)
+            with mock.patch.object(bench, "finish_record", finish_record), \
+                    self.assertRaisesRegex(bench.LedgerError, "one-blender-2: the record names other"):
+                self.report()
+
+    def test_an_exchanged_picture_or_page_is_found(self):
+        def swap(folder):
+            a, b = (folder / f"images/{name}.png" for name in "ab")
+            kept = a.read_bytes()
+            a.write_bytes(b.read_bytes()), b.write_bytes(kept)
+
+        def relist(folder):  # Also the list of the packet follows the exchange.
+            swap(folder)
+            listed = json.loads((folder / "packet.json").read_text())
+            bench.write_json(folder / "packet.json", {**listed, "files": judge.packet_files(folder)})
+        for name, change in {"pictures": swap, "pictures and list": relist,
+                             "page": lambda f: (f / "index.html").write_text("other"),
+                             "new": lambda f: (f / "images/c.png").write_text("c"),
+                             "missing": lambda f: (f / "images/a.png").unlink()}.items():
+            with self.subTest(name):
+                self.assertEqual(self.report()["verdict"], "win")
+                change(self.packet)
+                with self.assertRaises(judge.Refused):
+                    self.judge()
+                with self.assertRaises(judge.Refused):
+                    judge.check_packet(self.packet, self.ratings["packet_sha256"])
+
+    def test_the_rater_signs_the_packet(self):
+        self.report()
+        made = self.ratings.pop("packet_sha256")
+        with self.assertRaisesRegex(judge.Refused, "did not confirm"):
+            self.judge()
+        path = self.root / "ratings.json"
+        path.write_text(json.dumps(self.ratings))
+
+        def check(digest):
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                return judge.main(["check", str(self.packet), "--packet", digest, "--ratings", str(path)])
+        self.assertEqual(check("0" * 64), 1)
+        self.assertNotIn("packet_sha256", json.loads(path.read_text()))
+        self.assertEqual(check(made), 0)
+        self.assertEqual(self.judge(ratings=json.loads(path.read_text()))["verdict"], "win")
 
     def test_a_packet_cannot_leave_out_a_submission(self):
         self.report()
@@ -971,10 +1373,10 @@ class JudgeTest(Folder):
         self.key.write_text(json.dumps(key))
         self.ratings["key_sha256"] = bench.file_hash(self.key)
         with self.assertRaisesRegex(judge.Refused, "no packet with this key"):
-            judge.judge(self.campaign, self.ratings, self.key, self.published)
-        self.campaign.append("packet", key_sha256=self.ratings["key_sha256"], entries=0)
+            self.judge()
+        self.log_packet()
         with self.assertRaisesRegex(judge.Refused, "every stage of every submission"):
-            judge.judge(self.campaign, self.ratings, self.key, [*self.published, self.campaign.head])
+            self.judge(published=[*self.published, self.campaign.head])
 
     def test_no_packet_of_an_unfinished_benchmark(self):
         self.report(skip={"one-symplect3d-2"})
@@ -985,7 +1387,7 @@ class JudgeTest(Folder):
         self.report()
         (self.data / "rules.json").write_bytes(self.rules + b" ")
         for action in (lambda: judge.make_packet(self.campaign, self.root / "packet"),
-                       lambda: judge.judge(self.campaign, self.ratings, self.key, self.published)):
+                       self.judge):
             with self.assertRaisesRegex(bench.LedgerError, "rules.json changed"):
                 action()
         self.assertIn("model_judge.py", bench.campaign_files([], []))
@@ -1030,6 +1432,16 @@ class JudgeTest(Folder):
         rejected = self.report(rate=lambda s, stage: {"accept": False} if s["arm"] == "symplect3d" and stage == "final" else None)
         self.assertEqual(rejected["verdict"], "no_win")
 
+    def test_the_mean_is_over_every_single_rating(self):
+        """One bad run of three does not move a median, but it does move the mean."""
+        def rate(slot, stage):
+            bad = slot["arm"] == "symplect3d" and stage == "clay" and slot["repeat"] == 1
+            return {"rating": 1} if bad else None
+        report = self.report(rate=rate)["as_recorded"]
+        self.assertEqual(report["by_task"]["one"]["ratings"]["symplect3d"]["clay"], 4)
+        self.assertEqual((report["mean_ratings"]["symplect3d"]["clay"], report["mean_ratings"]["blender"]["clay"]), (3, 4))
+        self.assertEqual((report["stages_rated_lower"], report["win"]), (["clay"], False))
+
     def test_retries_cannot_rescue_a_result(self):
         slots = {f"{n}-symplect3d-1" for n in self.names}
         report = self.report(retried=slots)
@@ -1038,7 +1450,12 @@ class JudgeTest(Folder):
         # Who drops a good run of the baseline and keeps a worse one gains nothing either.
         report = self.report(retried={f"{n}-blender-1" for n in self.names})
         self.assertEqual((report["as_recorded"]["win"], report["verdict"]), (True, "no_win"))
-        self.assertEqual(self.report(retried={"one-blender-1"})["verdict"], "win")
+        # Even one costs: its full rating raises the mean of the baseline above an equal one.
+        one = {"one-blender-1"}
+        report = self.report(retried=one)
+        self.assertEqual((report["as_recorded"]["win"], report["verdict"]), (True, "no_win"))
+        rate = lambda slot, stage: {"rating": 3} if slot["arm"] == "blender" else None
+        self.assertEqual(self.report(retried=one, rate=rate)["verdict"], "win")
 
     def test_a_baseline_without_a_result_is_no_failure(self):
         out = ["api_error"] * 3
@@ -1073,7 +1490,7 @@ class JudgeTest(Folder):
             ratings = copy.deepcopy(self.ratings)
             change(ratings)
             with self.assertRaises(judge.Refused):
-                judge.judge(self.campaign, ratings, self.key, self.published)
+                self.judge(ratings=ratings)
 
     def test_the_key_cannot_be_exchanged(self):
         self.report()
@@ -1082,7 +1499,7 @@ class JudgeTest(Folder):
         ours["slot"], theirs["slot"] = theirs["slot"], ours["slot"]
         self.key.write_text(json.dumps(key))
         with self.assertRaisesRegex(judge.Refused, "the key is not the one"):
-            judge.judge(self.campaign, self.ratings, self.key, self.published)
+            self.judge()
 
     def test_order_of_the_packet(self):
         self.report()
