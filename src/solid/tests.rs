@@ -154,18 +154,20 @@ fn the_left_part_wins_a_tie_and_one_ulp_decides() {
     assert_eq!(least.union(zero).surface_id, 1);
 }
 
-/// A row of plates with a hole each, in a balanced tree of unions.
-fn row(parts: &mut Parts, count: u32, offset: f32) -> PartId {
-    fn join(parts: &mut Parts, plates: &[PartId]) -> PartId {
-        match plates {
-            [one] => *one,
-            _ => {
-                let (a, b) = plates.split_at(plates.len() / 2);
-                let (a, b) = (join(parts, a), join(parts, b));
-                parts.union("row", a, b).unwrap()
-            }
+/// A balanced union.
+fn join(parts: &mut Parts, plates: &[PartId]) -> PartId {
+    match plates {
+        [one] => *one,
+        _ => {
+            let (a, b) = plates.split_at(plates.len() / 2);
+            let (a, b) = (join(parts, a), join(parts, b));
+            parts.union("row", a, b).unwrap()
         }
     }
+}
+
+/// A row of plates with a hole each, in a balanced tree of unions.
+fn row(parts: &mut Parts, count: u32, offset: f32) -> PartId {
     let plate = parts.cuboid("plate", Vec3::new(1.0, 1.0, 0.2)).unwrap();
     let drill = parts.sphere("drill", 0.3).unwrap();
     let plate = parts.difference("drilled", plate, drill).unwrap();
@@ -316,41 +318,77 @@ fn boxes_hold_the_solid_and_bound_its_values() {
     assert!(outside > 10_000);
 }
 
+/// Plates in a row without gaps. All but the last have a hole, where the ray goes through.
+fn frames(parts: &mut Parts, count: u32) -> PartId {
+    let width = 1.0 / 2048.0;
+    let plate = parts.cuboid("plate", Vec3::new(width, 1.0, 1.0)).unwrap();
+    let hole = parts.cuboid("hole", Vec3::new(width, 0.5, 0.5)).unwrap();
+    let frame = parts.difference("frame", plate, hole).unwrap();
+    let row = (0..count).map(|i| {
+        let part = if i + 1 == count { plate } else { frame };
+        let place = Vec3::X * (i as f32 * width);
+        parts.moved("place", part, place).unwrap()
+    });
+    let row: Vec<PartId> = row.collect();
+    join(parts, &row)
+}
+
 #[test]
-fn bounds_of_a_piece_of_a_ray_hold_everywhere_on_it() {
-    let mut seed = 5;
-    for case in 0..80 {
+fn the_work_of_a_ray_grows_with_its_shapes_and_not_their_square() {
+    let steps = |count: u32, from: f32| {
         let mut parts = Parts::new();
-        let root = tangle(&mut parts, &mut seed, 1 + case % 12);
-        for _ in 0..50 {
-            let a = vector(&mut seed, 5.0).as_dvec3();
-            let b = a + vector(&mut seed, 1.0).as_dvec3();
-            let piece = |from, to| Piece {
-                from,
-                to,
-                contact: 1e-12,
-            };
-            let least = |piece| {
-                let least = parts.least::<true>(root, piece);
-                let all = parts.least::<false>(root, piece);
-                assert_eq!(least.to_bits(), all.to_bits());
-                least
-            };
-            let most = |piece| {
-                let most = parts.most::<true>(root, piece);
-                let all = parts.most::<false>(root, piece);
-                assert_eq!(most.to_bits(), all.to_bits());
-                most
-            };
-            let (low, high) = (least(piece(a, b)), most(piece(a, b)));
-            for i in 0..=20 {
-                let p = a + (b - a) * (f64::from(i) / 20.0);
-                let value = most(piece(p, p));
-                assert!(low <= value + 1e-12 && value <= high + 1e-12);
-                let point = least(piece(p, p));
-                assert!(point <= value + 1e-12 && (point > 0.0) == (value > 0.0));
-            }
+        let root = frames(&mut parts, count);
+        let ray = Ray::new(Vec3::X * from, Vec3::X);
+        let hit = parts.solid(root).unwrap().trace(&ray, 0.0, 9.0);
+        let hit = hit.unwrap().unwrap();
+        // The front of the last plate, or the end of its hole from inside of that.
+        let front = (f64::from(count) - 1.5) / 2048.0 - f64::from(from);
+        assert!((f64::from(hit.t) - front).abs() < 1e-6, "{hit:?}");
+        assert_eq!(u32::from(hit.surface_id), 2 * count - 1);
+        crossing::count_steps(&parts, root, &ray, 9.0)
+    };
+    for from in [-1.0, 0.0] {
+        let counts = [64, 128, 256, 512, 1024, 2048].map(|count| (count, steps(count, from)));
+        for (count, steps) in counts {
+            // Two shapes, a boolean and a move for each plate, a union, and four changes of the
+            // boolean of the plate. At most two of these go on into the unions.
+            let most = count as usize * (5 + 4 + 2 * (count.ilog2() as usize + 1));
+            assert!(steps > 2 * count as usize, "{steps} steps");
+            assert!(steps <= most, "{count} plates: {steps} steps above {most}");
         }
+        println!("{counts:?}");
+    }
+}
+
+#[test]
+fn a_ray_skips_the_parts_that_it_misses() {
+    let mut parts = Parts::new();
+    let root = row(&mut parts, 256, 0.0);
+    // Through one of the plates, next to its hole. Along an axis and at an angle to all three.
+    for dir in [Vec3::NEG_Z, Vec3::new(0.1, 0.05, -1.0).normalize()] {
+        let ray = Ray::new(Vec3::new(0.35, 0.0, 0.0) - 9.0 * dir, dir);
+        let hit = parts.solid(root).unwrap().trace(&ray, 0.0, 99.0).unwrap();
+        assert!(hit.is_some());
+        let steps = crossing::count_steps(&parts, root, &ray, 99.0);
+        assert!(steps < 40, "{steps} steps");
+    }
+
+    // The ray meets the box of the ball and not the ball. Then nothing of the cutter matters.
+    let ball = parts.sphere("ball", 1.0).unwrap();
+    let long = frames(&mut parts, 256);
+    let rest = parts.difference("rest", ball, long).unwrap();
+    let both = parts.intersection("both", ball, long).unwrap();
+    let way = Vec3::new(-0.3, 0.3, 0.0);
+    let ray = Ray::new(Vec3::new(0.95, 0.95, 0.0) - way, way);
+    for part in [rest, both] {
+        assert!(parts
+            .solid(part)
+            .unwrap()
+            .trace(&ray, 0.0, 9.0)
+            .unwrap()
+            .is_none());
+        let steps = crossing::count_steps(&parts, part, &ray, 9.0);
+        assert!(steps <= 2, "{steps} steps");
     }
 }
 
