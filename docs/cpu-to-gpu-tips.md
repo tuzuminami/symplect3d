@@ -34,6 +34,8 @@ These examples use the times per frame of Mirror Hall. The CPU ran **2 threads o
 | 22 minutes (Mirror Hall) | about 60 frames | about 18 frames |
 | 3 hours (an assumed value) | about 485 frames | about 142 frames |
 
+The Full HD times are means of 6 frames. The 4K times are means of frames 238 and 320 ([section 2](#2-measured-times-and-picture-quality)).
+
 The 22 minutes are **the working time of an AI that had the source of the CPU version and an earlier GPU port of another film to follow**. They run from the first reading to the moment when the finished pictures agreed with the CPU version. They do not include the finishing tools, Colab or the preparation of the benchmark. Plan for much more in a first port.
 
 Three points matter when you calculate this for your own scene.
@@ -63,7 +65,7 @@ In 4K only frames 238 and 320 were timed on the CPU. The ratio for 4K compares t
 | CPU of the Mac (2 threads) | 85.37 s | 77.10 s | 81.2 s |
 | GPU of the Mac | 5.35 s | 4.35 s | 4.85 s |
 
-For these 2 frames the GPU was 16.7 times as fast.
+For these 2 frames the GPU was 16.7 times as fast. The GPU times are those of the same 2 frames in the render of the whole film.
 
 **Conditions**
 
@@ -87,7 +89,7 @@ The pictures were compared pixel by pixel with pictures that the CPU drew at the
 | GPU of the Mac, 4K, 4 frames | 99.909–99.939% | 29–51 | 170 | 71.1–75.7 dB |
 | T4, 4K, 1 frame | 99.832% | 96 | 103 | 71.9 dB |
 
-Side by side, no difference was visible. The largest difference is high because a ray that grazes the edge of an object can hit it in one version and miss it in the other. Do not judge by the largest value alone. Look at how many pixels differ strongly, and where they are.
+In the few frames viewed side by side, no difference was visible. The largest difference is probably high because a ray that grazes the edge of an object can hit it in one version and miss it in the other. The cause was not traced for each pixel. Do not judge by the largest value alone. Look at how many pixels differ strongly, and where they are.
 
 ## 3. Steps of the port
 
@@ -96,10 +98,10 @@ Mirror Hall was ported in this order.
 1. **Keep the CPU version as the correct answer.** Copy its source, record the hashes and do not change it during the port. If the reference moves, you can no longer trace a difference to its cause.
 2. **Write shapes and motion into tables.** Let the CPU program calculate the shapes, the motion, the camera and the scene changes, and save the numbers of every frame to a file. The GPU side reads the tables and calculates only the tracing of rays, the reflections and the look of the surfaces. The calculation of the shapes is not rewritten, so there is less room for them to drift.
 3. **Compare values before they are averaged.** Draw 1 sample per pixel, and compare for each pixel the number of the last surface hit and the number of reflections. You see directly where the versions differ and how. In Mirror Hall, the surface differed in 18 and the number of reflections in 2 of the 1,382,400 pixels of 6 frames at 640×360.
-4. **Compare small finished pictures.** Use 960×540 and the final number of samples. In Mirror Hall 99.916–99.984% of the pixels were identical.
+4. **Compare small finished pictures.** Use 960×540 and the final number of samples. In Mirror Hall 99.916–99.965% of the pixels were identical.
 5. **Go up to Full HD, then to 4K.** Choose a few frames that differ in kind and repeat the same comparison at each size.
 6. **Show deliberate faults to the check.** Use a missing frame, a repeated frame, another moment, a shifted picture, brightness +2, blown-out highlights and a flicker of a single frame. Make sure that all of them fail, and that a correct picture passes.
-7. **Draw the whole film and check every frame.** Save each frame as soon as it is finished, so that you can resume. Do not continue in a folder whose settings or shader have changed. At the end, also play the film and watch it.
+7. **Draw the whole film and check every frame.** Save each frame as soon as it is finished, so that you can resume. Do not continue in a folder whose settings or shader have changed. At the end, also play the film to check its motion and sound. The AI that ported Mirror Hall looked at a contact sheet of all 324 frames and at 6 frames of the finished file. It did not play the film or listen to the sound. The project owner reviewed and approved the finished film.
 
 Do not send long work to the GPU at once. In Mirror Hall each frame was split into tiles of 256×256 pixels, and the work was sent a few steps at a time.
 
@@ -202,7 +204,7 @@ PASS
 For your own scene, give the PNG files of your CPU and GPU versions to the last command.
 
 - **A pass only shows that the pictures are close.** Check with your own eyes where the strongly different pixels gather, and how the film moves.
-- If the sizes differ, the script shrinks the GPU picture to the size of the CPU picture and judges **only the mean brightness**. `PASS` then does not show that the details agree.
+- **Judge the port with pictures of the same size.** If the sizes differ (keep the same aspect ratio), the script shrinks the GPU picture to the size of the CPU picture and checks only the mean brightness. `PASS` then does not show that the details agree. The self-test with the 3 deliberate faults also covers only pictures of the same size.
 - If the self-test stops with `not caught`, this picture cannot reveal that fault. Avoid frames of nearly one color and choose one with many patterns and outlines.
 - For the built-in scenes, [`parity`](guide.md#preview-the-built-in-scenes-on-the-gpu) also compares surface numbers and depth. The [GPU verification guide](gpu-verification.md) shows how to check your environment.
 
@@ -279,7 +281,7 @@ The failures on Colab are in [section 8](#8-use-colab-for-a-short-time).
 
 ## 7. Results of asking local LLMs to port code
 
-The task was to port 3 short functions from Rust to WGSL. `oval` calculates the outline of the head, `mouth` the shape of the mouth, and `edge` the light at the edge of a mirror. Two models received the same request, and their values were compared with the CPU version on the same 4,096 inputs. Up to 3 corrections were allowed, at temperature 0.
+The task was to port 3 short functions from Rust to WGSL. `oval` calculates the outline of the head, `mouth` the shape of the mouth, and `edge` the light at the edge of a mirror. Two models received the same request, and their values were compared with the CPU version on the same 4,096 inputs. Up to 3 corrections were allowed, at temperature 0. Both ran in [Ollama](https://github.com/ollama/ollama) as versions quantized to 4 bits (Q4_K_M). The times in the table add up the first answer and all corrections.
 
 | Model | `oval` | `mouth` | `edge` |
 | --- | --- | --- | --- |
@@ -291,7 +293,7 @@ The task was to port 3 short functions from Rust to WGSL. `oval` calculates the 
 - No first answer passed. Every fail was an error of WGSL syntax or types: method calls as in Rust such as `.max()` and `.sqrt()`, the ternary operator `?:`, a missing `return`, the order of the arguments of `select`, and calls of `hypot`, which WGSL does not have.
 - Even the `oval` that passed still had a difference. When `p.z` is exactly 0, it swapped the front and back radius. The 4,096 inputs did not reveal it. It was found by reading the code. **Have a person or another model read how the code treats inputs at a boundary.**
 
-`oval` went into the shader after 2 corrections by hand, and only after the film was finished. **The finished film contains no code from a local LLM. The times and the picture quality in section 2, including those of the T4, also come from the shader before this change.** With the change, the 6 chosen frames had exactly the same pixels on the Mac.
+The AI that did the port made 2 further corrections to the `oval` that passed, and put it into the shader only after the film was finished. **The finished film contains no code from a local LLM. The times and the picture quality in section 2, including those of the T4, also come from the shader before this change.** With the change, the 6 chosen frames had exactly the same pixels on the Mac.
 
 One reason why 3 corrections were not enough is that the compiler returned only one error at a time. Ideas for a next attempt are to return all errors together and to add a table of matching Rust and WGSL expressions to the request. Their effect has not been verified.
 
@@ -301,26 +303,41 @@ Send only the files you need, bring the results back and return the machine. **T
 
 To work in the browser, follow the [Colab guide](../examples/colab/README.md) for the steps on the screen. Save the results to your computer from the file panel instead of Google Drive. At the end, disconnect and delete the runtime.
 
-To work in a terminal, use Google's [google-colab-cli](https://github.com/googlecolab/google-colab-cli). It supports Linux and macOS, and version 0.8.1 needs Python 3.12 or later. You prepare two files yourself: `scene.zip` with the files to send, and `run.ipynb`, a notebook that draws and creates `/content/results.zip`.
+To work in a terminal, use Google's [google-colab-cli](https://github.com/googlecolab/google-colab-cli). It supports Linux and macOS, and version 0.8.1 needs Python 3.12 or later. You prepare two files yourself: `scene.zip` with the files to send, and `run.ipynb`, a notebook that draws and creates `/content/results.zip`. Do not call an automatic download to the browser in the notebook. `colab download` brings the results back.
+
+Run the commands in 4 parts. First install the CLI and sign in.
 
 ```bash
 python3.13 -m venv colab-venv
 colab-venv/bin/python -m pip install google-colab-cli==0.8.1
 export PATH="$PWD/colab-venv/bin:$PATH"
+colab sessions
+```
 
+The first time, `colab sessions` shows a URL for the sign-in and waits. Open the URL in a browser, sign in, select the Colab item on the permission screen and paste the code you receive into the terminal. If the command ends without an error, draw and bring the results back.
+
+```bash
 colab new -s scene-port --gpu T4
 colab upload -s scene-port scene.zip /content/scene.zip
 colab exec -s scene-port --timeout 900 -f run.ipynb
 colab download -s scene-port /content/results.zip results.zip
 unzip -t results.zip
+```
 
+Make sure that the results open on your computer, and then stop the machine.
+
+```bash
 colab stop -s scene-port
 colab sessions
+```
+
+Make sure that `colab sessions` no longer lists `scene-port`, and then sign out.
+
+```bash
 colab logout
 ```
 
-- **Always run `colab stop`, even after an error.** Make sure with `colab sessions` that your session is gone, and only then sign out. `colab logout` only removes the sign-in from your computer. It does not stop a running machine.
-- Before `colab stop`, make sure that the file with the results opens on your computer.
+- **Always run `colab stop` and `colab sessions`, even after an error.** If the machine has not stopped, run `colab stop` again. `colab logout` only removes the sign-in from your computer. It does not stop a running machine.
 - `--timeout` is the number of seconds to wait without output. The default is 30, so raise it for long renders.
 - Do not put personal data, keys or unneeded material into the zip file.
 - The available GPUs and the limits of use change over time and differ between accounts.
@@ -332,7 +349,6 @@ Mirror Hall drew 6 frames twice in Full HD and once in 4K. It took 2 minutes 59 
 | After an installation with Python 3.10 there is no `colab` command | Version 0.8.1 needs Python 3.12 or later | It was installed again with Python 3.13 |
 | `colab sessions` stops with `401 Unauthorized` | The sign-in had allowed only the name and the mail address, not the control of Colab (`colaboratory`) | Sign in again and select the Colab item on the permission screen |
 | Vulkan finds no GPU and falls back to software rendering (llvmpipe) | The Vulkan settings named `libGLX_nvidia.so.0` | With `libEGL_nvidia.so.0` the T4 could be used |
-| The automatic download in the notebook ends with a `RuntimeError` | A download to the browser is not available when the CLI runs the notebook | The file was brought back with `colab download` |
 
 The sign-in screen also asks for access to all of Google Cloud (`cloud-platform`). These steps do not use Google Cloud, but it has not been verified that they run to the end without that permission.
 
@@ -348,7 +364,8 @@ Checked on 2027-01-01.
 | Commands and script in section 4 | Run in a fresh clone on an M3 Pro (Metal) with symplect3d 0.6.0, OpenCV 5.1.0 and NumPy 2.2.6 |
 | Request in section 5 | **Not run from start to finish** |
 | Installation and command arguments in section 8 | Installed with Python 3.13 and checked with `--help` |
-| The whole sequence in section 8 | For Mirror Hall, a script that also automated the cleanup ran the same commands. **Not run in the exact form above** |
+| The whole sequence in section 8 | For Mirror Hall, a script that also automated the cleanup ran the same `colab` commands (the one for the notebook also had `--env`, to skip the automatic download). **Not run in the exact form above** |
 | Times with all CPU cores, or with nothing else running | **Not measured** |
+| Playing the finished film and listening to it, by the AI that did the port | **Not done**. The project owner has reviewed and approved the film |
 | All 324 frames on the T4, and the shader with the code of the local LLM on the T4 | **Not done** |
 | Mirror Hall on a local machine with an NVIDIA GPU, on AMD or Intel GPUs, or with DirectX 12 | **Not done** |
