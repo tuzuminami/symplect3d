@@ -1459,7 +1459,7 @@ npx skills add tuzuminami/symplect3d
 - 运行 `cargo test --test skin_transfer`，用 15 项测试检查从身体到服装的蒙皮权重传递。内容包括错误处理、与参考实现计算值的比较，以及 1、2、4、8 个 Rayon 线程下权重和变形后顶点的固定 CRC32 值。
 - 运行 `cargo test --test skinned_cloth`，用 8 项测试检查随骨架运动的服装。两层袖子跟随弯曲的手臂，每一步之后都检查有无穿透和相交。其他测试检查步的分割与失败，以及 1、2、4、8 个 Rayon 线程下的固定 CRC32 值。
 - 运行 `cargo test --test dressed_mannequin_example`，检查在人体模型示例中，传递的权重是否比复制的权重更适合服装。测试只计算每个动作的第一步，完整的动作由示例程序计算。
-- 运行 `cargo test --test solid`，用 13 项测试检查硬布尔运算。测试将体积、距离值和光线交点与 `f64` 解析解比较，包括切线、薄板和大坐标，并检查 1、2、4、8 个 Rayon 线程下的固定 CRC32 值。`cargo test --lib solid::` 检查舍入、相等值的处理，以及有无剪枝时的逐位一致。
+- 运行 `cargo test --test solid`，用 20 项测试检查硬布尔运算。测试将体积、距离值和光线交点与 `f64` 解析解比较，包括切线、小角度、薄板、共享面和大坐标。沿面和穿过棱边的光线则与单元格表比较。测试还检查 1、2、4、8 个 Rayon 线程下的固定 CRC32 值。`cargo test --lib solid::` 检查舍入、相等值的处理，以及有无剪枝时的逐位一致。
 - 运行 `cargo test --features wgpu --test gpu`，在本机的每个适配器上检查 GPU 内核与 CPU 的结果是否逐位一致。没有适配器时会跳过这些测试；设置 `SYMPLECT3D_REQUIRE_GPU=1` 后则会失败。`--test gpu_render` 以同样方式检查 GPU 渲染与 CPU 的差距是否在 `ParityReport` 的限度内。
 - 收到 `NEEDS_FIX` 时，定位具体帧，补充回归测试并重新渲染。检查报告与原尺寸裁剪图后再标记 `PASS`。
 

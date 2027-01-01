@@ -870,10 +870,497 @@ fn invalid_parts_points_and_rays_are_refused() {
 }
 
 #[test]
+fn rays_at_a_small_angle_stop_at_the_crossing() {
+    // Far from the origin, a width in space is a long way on a ray that hardly descends.
+    let mut parts = Parts::new();
+    let far = Vec3::Z * 524_288.0;
+    let (plate, _) = cuboid(&mut parts, "plate", far, Vec3::new(8.0, 2.0, 2.0));
+    let solid = parts.solid(plate).unwrap();
+    let slope = 1.0 / 1024.0;
+    let origin = far + Vec3::new(0.0, 1.0 + slope, 0.0);
+    let ray = Ray::new(origin, Vec3::new(1.0, -slope, 0.0));
+    let hit = solid.trace(&ray, 0.0, 10.0).unwrap().unwrap();
+    assert!((f64::from(hit.t) - 1.000_000_477).abs() < 2e-7, "{hit:?}");
+
+    let mut random = Random(6);
+    let mut hits = [0; 3];
+    for case in 0..3000 {
+        let mut parts = Parts::new();
+        let center = [
+            Vec3::ZERO,
+            far,
+            Vec3::new(-524_288.0, 0.0, 4096.0),
+            Vec3::splat(65_536.0),
+        ][case % 4];
+        let mut block = |name, size: Vec3| {
+            let size = size + random.vector(0.5);
+            cuboid(&mut parts, name, center + random.vector(1.0), size)
+        };
+        let (a, left) = block("a", Vec3::splat(4.0));
+        let (b, right) = block("b", Vec3::new(1.0, 4.0, 1.0));
+        let (left, right) = (Box::new(left), Box::new(right));
+        let kind = case / 4 % 3;
+        let (part, truth) = match kind {
+            0 => (parts.union("all", a, b), Truth::Union(left, right)),
+            1 => (
+                parts.difference("rest", a, b),
+                Truth::Difference(left, right),
+            ),
+            _ => (
+                parts.intersection("both", a, b),
+                Truth::Intersection(left, right),
+            ),
+        };
+        let solid = parts.solid(part.unwrap()).unwrap();
+        // Toward a place on the upper face, from either side of it.
+        let slope = [1e-1, 1e-2, 1e-3, 1e-4, 1e-5][case % 5] * random.range(-1.0, 1.0);
+        let top = solid.bounds().max.y;
+        let place =
+            Vec3::new(center.x, top, center.z) + random.vector(0.5) * Vec3::new(1.0, 0.0, 1.0);
+        let way = Vec3::new(random.range(-1.0, 1.0), slope, 1.0);
+        let ray = Ray::new(place - way * 3.0, way);
+        let pieces = truth.inside(ray.origin.as_dvec3(), ray.dir.as_dvec3());
+        let ends: Vec<f64> = pieces.iter().flat_map(|p| [p.0, p.1]).collect();
+        if ends.iter().any(|t| t.abs() < 1e-5) || ends.windows(2).any(|e| e[1] - e[0] < 1e-5) {
+            continue;
+        }
+        let first = ends.into_iter().find(|&t| t > 0.0);
+        let hit = solid.trace(&ray, 0.0, 100.0).unwrap();
+        match (first, hit) {
+            (None, None) => {}
+            (Some(t), Some(hit)) => {
+                let error = (f64::from(hit.t) - t).abs();
+                assert!(
+                    error <= tolerance(t),
+                    "case {case}, {ray:?}: {} for {t}",
+                    hit.t
+                );
+                hits[kind] += 1;
+            }
+            other => panic!("case {case}, {ray:?}: {other:?}"),
+        }
+    }
+    assert!(hits.iter().all(|&hits| hits > 300), "{hits:?}");
+}
+
+#[test]
+fn a_shared_face_with_both_sides_filled_is_inside() {
+    let mut parts = Parts::new();
+    for center in [Vec3::ZERO, Vec3::new(0.0, -4096.0, 524_288.0)] {
+        let mut block = |name, place: Vec3, size: f32| {
+            cuboid(&mut parts, name, center + place, Vec3::splat(size)).0
+        };
+        let (a, b) = (block("a", Vec3::ZERO, 2.0), block("b", Vec3::Y * 2.0, 2.0));
+        let (c, d) = (
+            block("c", Vec3::Z * 2.0, 2.0),
+            block("d", Vec3::new(0.0, 2.0, 2.0), 2.0),
+        );
+        let big = block("big", Vec3::ZERO, 8.0);
+        let pair = parts.union("pair", a, b).unwrap();
+        let three = parts.union("three", pair, c).unwrap();
+        let four = parts.union("four", three, d).unwrap();
+        let hole = parts.difference("hole", big, pair).unwrap();
+        let wide = parts.difference("wide", big, four).unwrap();
+        let both = parts.intersection("both", big, pair).unwrap();
+        let half = parts.difference("half", pair, b).unwrap();
+
+        // In the plane between a and b.
+        let (from, slanted) = (center + Vec3::new(-2.0, 1.0, 0.0), Vec3::new(4.0, 0.0, 1.0));
+        let long = f64::from(slanted.length()) / 4.0;
+        let (enter, leave) = (Vec3::NEG_X, Vec3::X);
+        for part in [pair, three, four, both] {
+            let solid = parts.solid(part).unwrap();
+            expect(&solid, from, Vec3::X, Some((1.0, enter, "a")));
+            expect(&solid, from, slanted, Some((long, enter, "a")));
+            expect(
+                &solid,
+                from + Vec3::X * 2.0,
+                Vec3::X,
+                Some((1.0, leave, "a")),
+            );
+            expect(
+                &solid,
+                from - Vec3::X,
+                slanted,
+                Some((2.0 * long, enter, "a")),
+            );
+        }
+        for part in [hole, wide] {
+            let solid = parts.solid(part).unwrap();
+            expect(&solid, from, Vec3::X, Some((1.0, leave, "a")));
+            expect(&solid, from, slanted, Some((long, leave, "a")));
+            // From the hole to its far wall.
+            expect(
+                &solid,
+                from + Vec3::X * 2.0,
+                Vec3::X,
+                Some((1.0, enter, "a")),
+            );
+        }
+        // One side is empty: the ray runs along the surface.
+        let solid = parts.solid(half).unwrap();
+        expect(&solid, from, Vec3::X, None);
+        expect(&solid, from, slanted, None);
+        // Across the shared face, from it and along the edge that all four share.
+        let solid = parts.solid(four).unwrap();
+        expect(&solid, center + Vec3::Y, Vec3::Y, Some((2.0, Vec3::Y, "b")));
+        let edge = center + Vec3::new(-2.0, 1.0, 1.0);
+        expect(&solid, edge, Vec3::X, Some((1.0, enter, "a")));
+        expect(&parts.solid(three).unwrap(), edge, Vec3::X, None);
+    }
+
+    // Two balls that touch fill both sides of one point only.
+    let (left, _) = ball(&mut parts, "left", Vec3::NEG_X, 1.0);
+    let (right, _) = ball(&mut parts, "right", Vec3::X, 1.0);
+    let touching = parts.union("touching", left, right).unwrap();
+    let solid = parts.solid(touching).unwrap();
+    expect(&solid, Vec3::new(0.0, -3.0, 0.0), Vec3::Y, None);
+    expect(&solid, Vec3::NEG_X, Vec3::X, Some((3.0, Vec3::X, "right")));
+}
+
+/// Unit cells of a cube that boxes with whole coordinates fill.
+type Cells = Vec<bool>;
+const CELLS: i32 = 6;
+
+fn cell(cells: &Cells, place: [i32; 3]) -> bool {
+    let inside = place.iter().all(|i| (0..CELLS).contains(i));
+    inside && cells[(place[0] + CELLS * (place[1] + CELLS * place[2])) as usize]
+}
+
+/// A random solid of `count` boxes with whole coordinates, its cells and its boxes in order.
+fn bricks(
+    parts: &mut Parts,
+    random: &mut Random,
+    count: u32,
+    boxes: &mut Vec<[[i32; 3]; 2]>,
+) -> (PartId, Cells) {
+    if count == 1 {
+        let ends = [0; 3].map(|_| {
+            let (a, b) = (random.next() % 6, random.next() % 6);
+            (a.min(b) as i32, a.max(b) as i32 + 1)
+        });
+        let (low, high) = (ends.map(|e| e.0), ends.map(|e| e.1));
+        boxes.push([low, high]);
+        let corner = |place: [i32; 3]| Vec3::from_array(place.map(|i| i as f32));
+        let (min, max) = (corner(low), corner(high));
+        let (part, _) = cuboid(parts, "brick", (min + max) * 0.5, max - min);
+        let filled = |i: i32| {
+            let place = [i % CELLS, i / CELLS % CELLS, i / CELLS / CELLS];
+            (0..3).all(|k| low[k] <= place[k] && place[k] < high[k])
+        };
+        return (part, (0..CELLS * CELLS * CELLS).map(filled).collect());
+    }
+    let (a, left) = bricks(parts, random, count - count / 2, boxes);
+    let (b, right) = bricks(parts, random, count / 2, boxes);
+    let join = |op: fn(bool, bool) -> bool| {
+        let pairs = left.iter().zip(&right);
+        pairs.map(|(&a, &b)| op(a, b)).collect()
+    };
+    match random.next() % 5 {
+        0 => {
+            if let Ok(both) = parts.intersection("both", a, b) {
+                return (both, join(|a, b| a && b));
+            }
+        }
+        1 | 2 => {
+            return (
+                parts.difference("rest", a, b).unwrap(),
+                join(|a, b| a && !b),
+            )
+        }
+        _ => {}
+    }
+    (parts.union("all", a, b).unwrap(), join(|a, b| a || b))
+}
+
+/// Where a ray first changes sides in the cells. On a plane between cells, both sides count.
+/// Fails if the ray goes past an edge too closely to tell on which side.
+fn first_change(cells: &Cells, origin: DVec3, dir: DVec3) -> Result<Option<f64>, ()> {
+    let mut places = vec![-1.0, 0.0, 100.0];
+    for i in (0..3).filter(|&i| dir[i] != 0.0) {
+        places.extend((0..=CELLS).map(|plane| (f64::from(plane) - origin[i]) / dir[i]));
+    }
+    places.retain(|t| (-1.0..=100.0).contains(t));
+    places.sort_by(f64::total_cmp);
+    places.dedup_by(|b, a| *b - *a < 1e-13);
+    if places.windows(2).any(|pair| pair[1] - pair[0] < 1e-5) {
+        return Err(());
+    }
+    // All of the cells around the middle of a piece are filled, or all are empty.
+    let state = |from: f64, to: f64| {
+        let p = origin + dir * (0.5 * (from + to));
+        let low = [0, 1, 2].map(|i| (p[i].ceil() - 1.0) as i32);
+        let high = [0, 1, 2].map(|i| p[i].floor() as i32);
+        let around = (0..8).map(|bits: usize| {
+            let pick = |i: usize| {
+                if (bits >> i) & 1 == 0 {
+                    low[i]
+                } else {
+                    high[i]
+                }
+            };
+            cell(cells, [pick(0), pick(1), pick(2)])
+        });
+        let filled = around.filter(|&filled| filled).count();
+        (filled == 8, filled == 0)
+    };
+    let start = places.iter().position(|t| t.abs() < 1e-13).unwrap();
+    let around = [start - 1, start].map(|i| state(places[i], places[i + 1]).0);
+    let inside = around == [true, true];
+    let change = |pair: &&[f64]| {
+        let (filled, empty) = state(pair[0], pair[1]);
+        if inside {
+            empty
+        } else {
+            filled
+        }
+    };
+    let changed = places[start..].windows(2).find(change);
+    Ok(changed.map(|pair| pair[0]))
+}
+
+#[test]
+fn rays_along_faces_and_edges_match_a_table_of_cells() {
+    let totals = (0..240_u64).into_par_iter().map(|case| {
+        let mut random = Random(1000 + case);
+        let mut parts = Parts::new();
+        let mut boxes = Vec::new();
+        let count = 2 + case as u32 % 9;
+        let (part, cells) = bricks(&mut parts, &mut random, count, &mut boxes);
+        let shift = [
+            Vec3::ZERO,
+            Vec3::new(0.0, -4096.0, 524_288.0),
+            Vec3::new(-65_536.0, 32_768.0, 1024.0),
+        ][case as usize % 3];
+        let part = parts.moved("shifted", part, shift).unwrap();
+        let solid = parts.solid(part).unwrap();
+        let (mut hits, mut along) = (0, 0);
+        for _ in 0..200 {
+            // Half of the coordinates lie on a plane between cells.
+            let start = [0; 3].map(|_| (random.next() % 17) as f32 * 0.5 - 1.0);
+            // Ratios of a power of two survive the scaling to a unit vector. So these rays go
+            // exactly through edges and corners, where planes of two axes are met at once.
+            let way = start.map(|from| {
+                let step = [0.0, 1.0, 2.0, 4.0, 3.0][(random.next() % 5) as usize];
+                // Mostly towards the cells.
+                if from < (random.next() % 7) as f32 {
+                    step
+                } else {
+                    -step
+                }
+            });
+            if way == [0.0; 3] {
+                continue;
+            }
+            let ray = Ray::new(shift + Vec3::from_array(start), Vec3::from_array(way));
+            let (origin, dir) = (Vec3::from_array(start).as_dvec3(), ray.dir.as_dvec3());
+            let Ok(expected) = first_change(&cells, origin, dir) else {
+                continue;
+            };
+            let hit = solid.trace(&ray, 0.0, 50.0).unwrap();
+            let (t, hit) = match (expected, hit) {
+                (None, None) => continue,
+                (Some(t), Some(hit)) => (t, hit),
+                other => panic!("case {case}, {start:?} {way:?}: {other:?}"),
+            };
+            assert!(
+                (f64::from(hit.t) - t).abs() <= tolerance(t),
+                "{hit:?} for {t}"
+            );
+            // The named box has a face with this normal there.
+            let [low, high] = boxes[usize::from(hit.surface_id) - 1];
+            let axis = (0..3).find(|&i| hit.normal[i] != 0.0).unwrap();
+            assert_eq!(hit.normal.abs().element_sum(), 1.0);
+            let plane = origin[axis] + dir[axis] * t;
+            let near = |face: i32| (plane - f64::from(face)).abs() < 1e-5;
+            assert!(near(low[axis]) || near(high[axis]), "case {case}: {hit:?}");
+            hits += 1;
+            along += u32::from((0..3).any(|i| way[i] == 0.0 && start[i].fract() == 0.0));
+        }
+        (hits, along)
+    });
+    let (hits, along) = totals.reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    assert!(hits > 9_000 && along > 1_500, "{hits} {along}");
+}
+
+#[test]
+fn nesting_does_not_choose_another_face() {
+    // The faces are 52 nm apart. Far from the origin that is less than a point resolves.
+    let far = Vec3::Z * 524_288.0;
+    let half = |k: i32| 0.125 - k as f32 * 7.0 / (1_u32 << 27) as f32;
+    let source = |parts: &Parts, part: PartId, x: f32| {
+        let solid = parts.solid(part).unwrap();
+        let ray = Ray::new(far + Vec3::X * x, Vec3::X);
+        let hit = solid.trace(&ray, 0.0, 10.0).unwrap().unwrap();
+        solid.provenance(hit.surface_id).unwrap().path.join("/")
+    };
+    let slab = |parts: &mut Parts, k: i32| {
+        let size = Vec3::new(2.0 * half(k), 2.0, 2.0);
+        parts.cuboid(&format!("k{k}"), size).unwrap()
+    };
+    for twice in [false, true] {
+        let mut parts = Parts::new();
+        let mut all = slab(&mut parts, 0);
+        for k in 1..=4 {
+            let mut part = slab(&mut parts, k);
+            if twice && k == 4 {
+                part = parts.union("same", part, part).unwrap();
+            }
+            all = parts.union("all", part, all).unwrap();
+        }
+        let all = parts.moved("far", all, far).unwrap();
+        // The widest slab comes first, although it is the last of them.
+        assert_eq!(source(&parts, all, -1.0), "far/all/all/all/all/k0");
+    }
+
+    // Random trees, where the order of the widths and the nesting have nothing in common.
+    let mut random = Random(7);
+    for case in 0..600 {
+        let mut parts = Parts::new();
+        let widths: Vec<i32> = (0..7).map(|_| (random.next() % 5) as i32).collect();
+        let named = widths.iter().enumerate();
+        let mut row: Vec<PartId> = named
+            .map(|(i, &k)| {
+                let size = Vec3::new(2.0 * half(k), 2.0, 2.0);
+                parts.cuboid(&format!("{i}"), size).unwrap()
+            })
+            .collect();
+        let narrow = case % 3 == 0;
+        while row.len() > 1 {
+            let i = (random.next() % (row.len() as u64 - 1)) as usize;
+            let b = row.remove(i + 1);
+            row[i] = if narrow {
+                parts.intersection("row", row[i], b).unwrap()
+            } else {
+                parts.union("row", row[i], b).unwrap()
+            };
+        }
+        let mut root = row[0];
+        if case % 3 == 1 {
+            let block = parts.cuboid("block", Vec3::splat(2.0)).unwrap();
+            root = parts.difference("cut", block, root).unwrap();
+        }
+        let root = parts.moved("far", root, far).unwrap();
+        let best = if narrow {
+            widths.iter().max()
+        } else {
+            widths.iter().min()
+        };
+        let first = widths.iter().position(|k| Some(k) == best).unwrap();
+        let from = if case % 3 == 1 { -0.5 } else { -3.0 };
+        let path = source(&parts, root, from);
+        assert_eq!(path.rsplit('/').next(), Some(&*first.to_string()), "{path}");
+    }
+}
+
+#[test]
+fn the_same_place_through_other_parts_is_a_tie() {
+    // The three numbers of each axis need more than the 53 bits of an f64. Rounding them in
+    // another order moves the face, and then the later part could come first.
+    let mut random = Random(11);
+    for _ in 0..400 {
+        let mut parts = Parts::new();
+        let small = random.vector(1e-4);
+        let far = random.vector(500_000.0);
+        let block = parts.cuboid("block", Vec3::ONE).unwrap();
+        let mut row = [[small, far], [far, small]].map(|[first, second]| {
+            let part = parts.moved("once", block, first).unwrap();
+            parts.moved("twice", part, second).unwrap()
+        });
+        if random.next() % 2 == 0 {
+            row.reverse();
+        }
+        let both = parts.union("both", row[0], row[1]).unwrap();
+        let rest = parts.difference("rest", row[0], row[1]).unwrap();
+        let origin = far + random.direction() * 3.0;
+        let ray = Ray::new(origin, far + random.vector(0.4) - origin);
+        let hit = parts.solid(both).unwrap().trace(&ray, 0.0, 9.0).unwrap();
+        assert_eq!(hit.unwrap().surface_id, 1, "{small} {far}");
+        let hit = parts.solid(rest).unwrap().trace(&ray, 0.0, 9.0).unwrap();
+        assert!(hit.is_none(), "{small} {far}");
+    }
+}
+
+#[test]
+fn rays_from_far_away_graze_balls_at_the_right_place() {
+    // In a plane through the center, integers give the distance of the ray without rounding.
+    let whole = |x: f32| (f64::from(x) * (1_u64 << 40) as f64) as i128;
+    let mut random = Random(12);
+    let (mut hits, mut misses) = (0, 0);
+    while hits + misses < 4000 {
+        let origin = random.direction() * 500_000.0;
+        let origin = Vec3::new(origin.x, origin.y, 0.0);
+        let aim = Vec3::new(random.range(-1.0, 1.0), random.range(-1.0, 1.0), 0.0);
+        let ray = Ray::new(origin, aim - origin);
+        let (o, d) = (ray.origin, ray.dir);
+        // Smaller numbers have bits below 2^-40.
+        if d.x.abs().min(d.y.abs()) < 0.01 {
+            continue;
+        }
+        let cross = whole(o.x) * whole(d.y) - whole(o.y) * whole(d.x);
+        let dot = whole(o.x) * whole(d.x) + whole(o.y) * whole(d.y);
+        let unit = (1_u64 << 40) as f64;
+        let length = d.as_dvec3().length();
+        let nearest = cross.abs() as f64 / unit / unit / length;
+        // The nearest f32 is up to 30 nm larger or smaller.
+        let radius = nearest as f32;
+        let depth = f64::from(radius) - nearest;
+        if !(0.01..1.0).contains(&nearest) || depth.abs() < 1e-13 {
+            continue;
+        }
+        let mut parts = Parts::new();
+        let ball = parts.sphere("ball", radius).unwrap();
+        let solid = parts.solid(ball).unwrap();
+        let hit = solid.trace(&ray, 0.0, 1_000_000.0).unwrap();
+        assert_eq!(hit.is_some(), depth > 0.0, "{depth}");
+        let Some(hit) = hit else {
+            misses += 1;
+            continue;
+        };
+        let middle = -(dot as f64) / unit / unit / (length * length);
+        let half = (depth * (f64::from(radius) + nearest)).sqrt() / length;
+        let place = o.as_dvec3() + d.as_dvec3() * (middle - half);
+        let error = (hit.position.as_dvec3() - place).length();
+        assert!(error < DEPTH_TOLERANCE, "{error} at {depth}");
+        hits += 1;
+    }
+    assert!(hits > 1000 && misses > 1000, "{hits} {misses}");
+}
+
+#[test]
+fn a_part_belongs_to_the_parts_that_made_it_and_to_their_clones() {
+    let (mut parts, mut other) = (Parts::new(), Parts::new());
+    let block = parts.cuboid("block", Vec3::ONE).unwrap();
+    let sphere = other.sphere("sphere", 1.0).unwrap();
+    let unknown = Err(SolidError::UnknownPart);
+    assert_eq!(parts.solid(sphere).err(), Some(SolidError::UnknownPart));
+    assert_eq!(parts.moved("bad", sphere, Vec3::X), unknown);
+    for (a, b) in [(block, sphere), (sphere, block), (sphere, sphere)] {
+        assert_eq!(parts.union("bad", a, b), unknown);
+        assert_eq!(parts.difference("bad", a, b), unknown);
+        assert_eq!(parts.intersection("bad", a, b), unknown);
+    }
+    assert_ne!(block, sphere);
+
+    // A clone holds the same parts. What is added later belongs to one of them.
+    let mut copy = parts.clone();
+    assert!(copy.solid(block).is_ok());
+    let mine = parts.cuboid("mine", Vec3::ONE).unwrap();
+    let yours = copy.sphere("yours", 1.0).unwrap();
+    assert_eq!(copy.solid(mine).err(), Some(SolidError::UnknownPart));
+    assert_eq!(parts.solid(yours).err(), Some(SolidError::UnknownPart));
+    assert!(parts.union("pair", block, mine).is_ok() && copy.union("pair", block, yours).is_ok());
+}
+
+#[test]
 fn thread_count_does_not_change_a_bit() {
     let mut random = Random(4);
     let mut parts = Parts::new();
-    let (part, _) = tangle(&mut parts, &mut random, Vec3::ZERO, 24);
+    let mut part = tangle(&mut parts, &mut random, Vec3::ZERO, 6).0;
+    for _ in 0..3 {
+        let other = tangle(&mut parts, &mut random, Vec3::ZERO, 6).0;
+        part = parts.union("all", part, other).unwrap();
+    }
     let solid = parts.solid(part).unwrap();
     let rays: Vec<Ray> = (0..4000)
         .map(|_| {
@@ -881,6 +1368,14 @@ fn thread_count_does_not_change_a_bit() {
             Ray::new(origin, random.vector(1.2) - origin)
         })
         .collect();
+    let hits = rays
+        .iter()
+        .filter_map(|ray| solid.trace(ray, 0.0, 20.0).unwrap());
+    let (hits, cuts) = hits.fold((0, 0), |(hits, cuts), hit| {
+        let source = solid.provenance(hit.surface_id).unwrap();
+        (hits + 1, cuts + u32::from(source.kind == FaceKind::Cut))
+    });
+    assert!(hits > 1000 && cuts > 50, "{hits} {cuts}");
     let hash = |threads| {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -891,11 +1386,16 @@ fn thread_count_does_not_change_a_bit() {
                 .flat_map_iter(|ray| {
                     let field = solid.field(ray.origin).unwrap();
                     let hit = solid.trace(ray, 0.0, 20.0).unwrap();
-                    let (t, normal, id) =
-                        hit.map_or((-1.0, Vec3::ZERO, 0), |h| (h.t, h.normal, h.surface_id));
-                    let numbers = [field.value, field.error, t, normal.x, normal.y, normal.z];
-                    let ids = [u32::from(field.surface_id), u32::from(id)];
-                    numbers.map(f32::to_bits).into_iter().chain(ids)
+                    let (t, position, normal, id) = hit
+                        .map_or((-1.0, Vec3::ZERO, Vec3::ZERO, 0), |h| {
+                            (h.t, h.position, h.normal, h.surface_id)
+                        });
+                    let vectors = [position.to_array(), normal.to_array()];
+                    let numbers = [field.value, field.error, t].into_iter();
+                    let bits = numbers
+                        .chain(vectors.into_iter().flatten())
+                        .map(f32::to_bits);
+                    bits.chain([u32::from(field.surface_id), u32::from(id)])
                 })
                 .collect()
         });
@@ -903,6 +1403,6 @@ fn thread_count_does_not_change_a_bit() {
         crc32fast::hash(&bytes)
     };
     for threads in [1, 2, 4, 8] {
-        assert_eq!(hash(threads), 778_971_922, "{threads} threads");
+        assert_eq!(hash(threads), 2_493_707_135, "{threads} threads");
     }
 }

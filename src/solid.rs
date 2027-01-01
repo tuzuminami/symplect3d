@@ -10,9 +10,10 @@
 //! holds no surface. Use `value` to combine shapes and never the clearance.
 //!
 //! [Solid::trace] finds the first surface on a ray. It neither takes the end of its steps for a
-//! miss nor a small value for a hit. It looks for a change between outside and inside, and
-//! covers the way up to it with bounds that leave room for none. The bounds follow from an
-//! analysis of the rounding errors, which tests check but no formal proof covers.
+//! miss nor a small value for a hit. Bounds of F cover the way where there is no surface. In
+//! the rest, the places where the ray crosses the shapes come from their formulas, and a hit is
+//! where the solid changes between outside and inside. The bounds follow from an analysis of
+//! the rounding errors, which tests check but no formal proof covers.
 //!
 //! ```
 //! use symplect3d::glam::Vec3;
@@ -36,6 +37,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use glam::{DVec3, Vec3};
 
@@ -57,8 +59,9 @@ const FIRST_SURFACE: u16 = 1;
 const ROUNDOFF: f32 = f32::EPSILON / 2.0;
 /// More than the squares lose below the smallest normal `f32`.
 const UNDERFLOW: f32 = f32::from_bits(0x1c80_0000); // 2^-70
-/// The ray lengths in `f64` are exact to this fraction of the coordinates. Rounding takes up
-/// to 2^-45.8 of them in [MAX_DEPTH] nested parts.
+/// The points of a ray in `f64` are exact to this fraction of the coordinates. Rounding takes
+/// up to 2^-45.8 of them in [MAX_DEPTH] nested parts. It is also the shortest part of a ray
+/// that counts as inside or outside.
 const CONTACT: f64 = 1.0 / (1_u64 << 44) as f64;
 /// Shorter steps than this in m leave the field for intervals of the ray.
 const SHORTEST_STRIDE: f64 = 1e-3;
@@ -189,9 +192,13 @@ fn div_down(a: f32, b: f32) -> f32 {
     }
 }
 
-/// A part of [Parts].
+/// A part of [Parts]. It also holds for a clone of them, and for no other [Parts].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PartId(u32);
+pub struct PartId {
+    index: u32,
+    /// Differs for every part that the process adds. No result depends on it.
+    stamp: usize,
+}
 
 #[derive(Debug, Clone, Copy)]
 enum Shape {
@@ -205,6 +212,8 @@ enum Shape {
 
 #[derive(Debug, Clone)]
 struct Node {
+    /// The stamp of its [PartId].
+    stamp: usize,
     shape: Shape,
     /// Holds every point where F is not positive.
     bounds: Aabb,
@@ -225,6 +234,7 @@ impl Node {
     fn shape(shape: Shape, half: Vec3) -> Self {
         let bounds = Aabb::new(-half, half);
         Self {
+            stamp: 0,
             shape,
             bounds,
             reach: bounds,
@@ -272,21 +282,25 @@ impl Parts {
     }
 
     fn node(&self, id: PartId) -> &Node {
-        &self.nodes[id.0 as usize]
+        &self.nodes[id.index as usize]
     }
 
     fn get(&self, id: PartId) -> Result<&Node, SolidError> {
-        self.nodes.get(id.0 as usize).ok_or(SolidError::UnknownPart)
+        let node = self.nodes.get(id.index as usize);
+        node.filter(|node| node.stamp == id.stamp)
+            .ok_or(SolidError::UnknownPart)
     }
 
     fn add(&mut self, name: &str, node: Node) -> Result<PartId, SolidError> {
+        static STAMPS: AtomicUsize = AtomicUsize::new(0);
         if node.depth > MAX_DEPTH {
             return Err(SolidError::Depth);
         }
-        let id = u32::try_from(self.nodes.len()).map_err(|_| SolidError::Surfaces)?;
-        self.nodes.push(node);
+        let index = u32::try_from(self.nodes.len()).map_err(|_| SolidError::Surfaces)?;
+        let stamp = STAMPS.fetch_add(1, Ordering::Relaxed);
+        self.nodes.push(Node { stamp, ..node });
         self.names.push(name.into());
-        Ok(PartId(id))
+        Ok(PartId { index, stamp })
     }
 
     /// A box with its center at the origin and edges of the lengths `size`.
@@ -385,6 +399,7 @@ impl Parts {
         let surfaces = surfaces.ok_or(SolidError::Surfaces)?;
         let (bounds, reach) = boxes(a, b).ok_or(SolidError::Empty)?;
         let node = Node {
+            stamp: 0,
             shape,
             bounds,
             reach,
@@ -450,106 +465,155 @@ impl Parts {
     }
 
     /// Lower bound of F on a piece of a ray, tight enough to have the sign of F on a point.
-    fn least(&self, id: PartId, piece: Piece) -> f64 {
-        let node = self.node(id);
-        match node.shape {
+    /// Without `PRUNE` it visits every shape, with the same result.
+    fn least<const PRUNE: bool>(&self, id: PartId, piece: Piece) -> f64 {
+        let least = |id| self.least::<PRUNE>(id, piece);
+        match self.node(id).shape {
             Shape::Cuboid { half } => piece.nearest_slab(half.as_dvec3()).max_element(),
             Shape::Sphere { radius } => piece.nearest_to_origin() - f64::from(radius),
-            Shape::Moved { part, offset } => self.least(part, piece.moved(offset)),
+            Shape::Moved { part, offset } => self.least::<PRUNE>(part, piece.moved(offset)),
             Shape::Union(a, b) => {
-                let least = |id| {
-                    let node = self.node(id);
-                    let gap = if node.surfaces > 1 {
-                        piece.gap(&node.reach)
-                    } else {
-                        0.0
-                    };
-                    if gap > 0.0 {
-                        gap
-                    } else {
-                        self.least(id, piece)
-                    }
+                let gap = |id| piece.gap(&self.node(id).reach);
+                let (near, far) = if PRUNE && gap(b) < gap(a) {
+                    (b, a)
+                } else {
+                    (a, b)
                 };
-                least(a).min(least(b))
+                let value = least(near);
+                if PRUNE && gap(far) >= value {
+                    value
+                } else {
+                    value.min(least(far))
+                }
             }
-            Shape::Difference(a, b) => self.least(a, piece).max(-self.most(b, piece)),
-            Shape::Intersection(a, b) => self.least(a, piece).max(self.least(b, piece)),
+            Shape::Difference(a, b) => least(a).max(-self.most::<PRUNE>(b, piece)),
+            Shape::Intersection(a, b) => least(a).max(least(b)),
         }
     }
 
     /// Upper bound of F on a piece of a ray, and F itself on a point.
-    fn most(&self, id: PartId, piece: Piece) -> f64 {
+    fn most<const PRUNE: bool>(&self, id: PartId, piece: Piece) -> f64 {
         // The distance to a convex shape is greatest at one of the ends.
-        let ends = |distance: &dyn Fn(DVec3) -> f64| distance(piece.0).max(distance(piece.1));
+        let ends = |distance: &dyn Fn(DVec3) -> f64| distance(piece.from).max(distance(piece.to));
         match self.node(id).shape {
             Shape::Cuboid { half } => ends(&|p| {
                 let q = p.abs() - half.as_dvec3();
                 q.max(DVec3::ZERO).length() + q.max_element().min(0.0)
             }),
             Shape::Sphere { radius } => ends(&|p| p.length() - f64::from(radius)),
-            Shape::Moved { part, offset } => self.most(part, piece.moved(offset)),
-            Shape::Union(a, b) => self.most(a, piece).min(self.most(b, piece)),
-            Shape::Difference(a, b) => self.most(a, piece).max(-self.least(b, piece)),
-            Shape::Intersection(a, b) => self.most(a, piece).max(self.most(b, piece)),
+            Shape::Moved { part, offset } => self.most::<PRUNE>(part, piece.moved(offset)),
+            Shape::Union(a, b) => self
+                .most::<PRUNE>(a, piece)
+                .min(self.most::<PRUNE>(b, piece)),
+            Shape::Difference(a, b) => self
+                .most::<PRUNE>(a, piece)
+                .max(-self.least::<PRUNE>(b, piece)),
+            Shape::Intersection(a, b) => self
+                .most::<PRUNE>(a, piece)
+                .max(self.most::<PRUNE>(b, piece)),
         }
     }
 
-    /// The face of a part at a point on or near its surface. Values closer than `contact` tie.
-    fn face(&self, id: PartId, p: DVec3, first: u16, contact: f64) -> Face {
-        let second = |a| first + self.node(a).surfaces;
-        match self.node(id).shape {
-            Shape::Cuboid { half } => {
-                let q = p.abs() - half.as_dvec3();
-                let value = q.max_element();
-                let axis = [0, 1, 2].into_iter().find(|&i| q[i] == value).unwrap_or(0);
-                let mut normal = DVec3::ZERO;
-                normal[axis] = if p[axis] < 0.0 { -1.0 } else { 1.0 };
-                Face {
-                    value,
-                    normal,
-                    surface_id: first,
+    /// The places where the line enters or leaves a shape within its piece. They need not be
+    /// in order, and the part itself need not change there.
+    fn crossings<const PRUNE: bool>(&self, id: PartId, line: &Line, places: &mut Vec<f64>) {
+        let node = self.node(id);
+        if PRUNE && line.misses(node) {
+            return;
+        }
+        match node.shape {
+            Shape::Cuboid { .. } | Shape::Sphere { .. } => {
+                // The sides move no crossing, they only tell whether there is one.
+                for sides in line.sides() {
+                    let (near, far) = line.chord(node.shape, sides);
+                    if near < far {
+                        places.extend([near, far]);
+                        return;
+                    }
                 }
             }
-            Shape::Sphere { radius } => Face {
-                value: p.length() - f64::from(radius),
-                normal: p.normalize_or_zero(),
-                surface_id: first,
-            },
-            Shape::Moved { part, offset } => self.face(part, p - offset.as_dvec3(), first, contact),
-            Shape::Union(a, b) => {
-                // A part whose box is out of touch cannot be the nearest one here.
-                let far = |id| {
-                    let node = self.node(id);
-                    node.surfaces > 1 && Piece(p, p).gap(&node.reach) > 2.0 * contact
-                };
-                if far(b) {
-                    return self.face(a, p, first, contact);
-                }
-                let right = self.face(b, p, second(a), contact);
-                if far(a) {
-                    return right;
-                }
-                let left = self.face(a, p, first, contact);
-                if left.value <= right.value + contact {
-                    left
-                } else {
-                    right
-                }
+            Shape::Moved { part, offset } => {
+                self.crossings::<PRUNE>(part, &line.moved(offset), places);
             }
-            Shape::Difference(a, b) => {
-                let right = self.face(b, p, second(a), contact);
-                let right = Face {
-                    value: -right.value,
-                    normal: -right.normal,
-                    ..right
-                };
-                self.face(a, p, first, contact).overlap(right, contact)
-            }
-            Shape::Intersection(a, b) => {
-                let right = self.face(b, p, second(a), contact);
-                self.face(a, p, first, contact).overlap(right, contact)
+            Shape::Union(a, b) | Shape::Difference(a, b) | Shape::Intersection(a, b) => {
+                self.crossings::<PRUNE>(a, line, places);
+                self.crossings::<PRUNE>(b, line, places);
             }
         }
+    }
+
+    /// Whether the line is in the part right behind `t`.
+    fn holds<const PRUNE: bool>(&self, id: PartId, line: &Line, sides: DVec3, t: f64) -> bool {
+        let node = self.node(id);
+        if PRUNE && line.misses(node) {
+            return false;
+        }
+        let holds = |id| self.holds::<PRUNE>(id, line, sides, t);
+        match node.shape {
+            Shape::Cuboid { .. } | Shape::Sphere { .. } => {
+                let (near, far) = line.chord(node.shape, sides);
+                near <= t && t < far
+            }
+            Shape::Moved { part, offset } => {
+                self.holds::<PRUNE>(part, &line.moved(offset), sides, t)
+            }
+            Shape::Union(a, b) => holds(a) || holds(b),
+            Shape::Difference(a, b) => holds(a) && !holds(b),
+            Shape::Intersection(a, b) => holds(a) && holds(b),
+        }
+    }
+
+    /// Whether the line is in the part right behind each of two places. If that differs, this
+    /// finds the first shape that makes the difference.
+    fn change<const PRUNE: bool>(
+        &self,
+        id: PartId,
+        line: &Line,
+        sides: DVec3,
+        places: [f64; 2],
+        first: u16,
+    ) -> ([bool; 2], Option<Face>) {
+        let node = self.node(id);
+        if PRUNE && line.misses(node) {
+            return ([false; 2], None);
+        }
+        let (a, b) = match node.shape {
+            Shape::Cuboid { .. } | Shape::Sphere { .. } => {
+                let (near, far) = line.chord(node.shape, sides);
+                let holds = places.map(|t| near <= t && t < far);
+                let face = (holds[0] != holds[1]).then(|| {
+                    let along = if holds[1] {
+                        -line.normal(node.shape, near)
+                    } else {
+                        line.normal(node.shape, far)
+                    };
+                    Face {
+                        along,
+                        surface_id: first,
+                    }
+                });
+                return (holds, face);
+            }
+            Shape::Moved { part, offset } => {
+                return self.change::<PRUNE>(part, &line.moved(offset), sides, places, first);
+            }
+            Shape::Union(a, b) | Shape::Difference(a, b) | Shape::Intersection(a, b) => (a, b),
+        };
+        let second = first + self.node(a).surfaces;
+        let (left, left_face) = self.change::<PRUNE>(a, line, sides, places, first);
+        let (right, right_face) = self.change::<PRUNE>(b, line, sides, places, second);
+        let holds = [0, 1].map(|i| match node.shape {
+            Shape::Union(..) => left[i] || right[i],
+            Shape::Difference(..) => left[i] && !right[i],
+            _ => left[i] && right[i],
+        });
+        // If the whole changes, one of the two does, and it changes in the same way.
+        let face = if left[0] != left[1] {
+            left_face
+        } else {
+            right_face
+        };
+        (holds, face.filter(|_| holds[0] != holds[1]))
     }
 }
 
@@ -563,35 +627,169 @@ fn overlap(a: SdfSample, b: SdfSample) -> SdfSample {
     }
 }
 
+/// Where the line goes through the surface of a shape.
 struct Face {
-    value: f64,
-    normal: DVec3,
+    /// The normal on the side to which the line goes, whether it enters or leaves.
+    along: DVec3,
     surface_id: u16,
 }
 
-impl Face {
-    fn overlap(self, other: Self, contact: f64) -> Self {
-        if self.value >= other.value - contact {
-            self
-        } else {
-            other
+/// A ray as seen from a part, and the piece of it that matters.
+#[derive(Clone, Copy)]
+struct Line {
+    origin: DVec3,
+    /// What rounding took from `origin`. With it, the same plane has the same place on the ray
+    /// through any chain of moved parts.
+    rest: DVec3,
+    dir: DVec3,
+    from: f64,
+    to: f64,
+    contact: f64,
+}
+
+/// The rounded sum and its rounding error.
+#[inline]
+fn two_sum(a: DVec3, b: DVec3) -> (DVec3, DVec3) {
+    let sum = a + b;
+    let part = sum - a;
+    (sum, (a - (sum - part)) + (b - part))
+}
+
+impl Line {
+    fn moved(&self, offset: Vec3) -> Self {
+        let (origin, rest) = two_sum(self.origin, -offset.as_dvec3());
+        let (origin, rest) = two_sum(origin, rest + self.rest);
+        Self {
+            origin,
+            rest,
+            ..*self
         }
+    }
+
+    /// Whether the piece stays outside the box of a part, and so outside the part.
+    fn misses(&self, node: &Node) -> bool {
+        // A single shape costs no more than its box.
+        node.surfaces > 1 && self.piece().gap(&node.bounds) > 0.0
+    }
+
+    fn at(&self, t: f64) -> DVec3 {
+        self.origin + self.dir * t
+    }
+
+    fn piece(&self) -> Piece {
+        Piece {
+            from: self.at(self.from),
+            to: self.at(self.to),
+            contact: self.contact,
+        }
+    }
+
+    /// A line along a face has the solid on one side, on both or on none. So each axis that it
+    /// keeps its place on gives two lines, which pass the face on either side. They are as close
+    /// as can be and differ only for a box whose face lies exactly there.
+    fn sides(&self) -> impl Iterator<Item = DVec3> {
+        let kept = [0, 1, 2].map(|i| self.dir[i] == 0.0);
+        (0..8_u32).filter_map(move |bits| {
+            let side = [0, 1, 2].map(|i| (bits >> i) & 1 == 1);
+            let needed = (0..3).all(|i| kept[i] || !side[i]);
+            needed.then(|| DVec3::from_array(side.map(|up| if up { 1.0 } else { -1.0 })))
+        })
+    }
+
+    /// Where the line enters and leaves the space between two planes at `-half` and `half`.
+    fn slab(&self, axis: usize, half: f64, side: f64) -> (f64, f64) {
+        let (origin, rest, dir) = (self.origin[axis], self.rest[axis], self.dir[axis]);
+        if dir == 0.0 {
+            let (origin, rest) = if origin < 0.0 {
+                (-origin, -rest)
+            } else {
+                (origin, rest)
+            };
+            let above = (origin - half) + rest;
+            let inward = (self.origin[axis] < 0.0) == (side > 0.0);
+            return if above < 0.0 || (above == 0.0 && inward) {
+                (f64::NEG_INFINITY, f64::INFINITY)
+            } else {
+                (f64::INFINITY, f64::NEG_INFINITY)
+            };
+        }
+        let plane = |plane: f64| {
+            let (way, error) = two_sum(DVec3::splat(plane), DVec3::splat(-origin));
+            (way.x + (error.x - rest)) / dir
+        };
+        let (below, above) = (plane(-half), plane(half));
+        (below.min(above), below.max(above))
+    }
+
+    /// Where the line enters and leaves a shape. If it does not, the first is not the smaller.
+    fn chord(&self, shape: Shape, sides: DVec3) -> (f64, f64) {
+        match shape {
+            Shape::Cuboid { half } => {
+                let slab = |i: usize| self.slab(i, f64::from(half[i]), sides[i]);
+                let (x, y, z) = (slab(0), slab(1), slab(2));
+                (x.0.max(y.0).max(z.0), x.1.min(y.1).min(z.1))
+            }
+            Shape::Sphere { radius } => {
+                let radius = f64::from(radius);
+                let square = self.dir.length_squared();
+                // Go to a place near the center first. An f64 holds the product of two f32
+                // exactly, so what is left has the rounding of the sphere and not of the ray.
+                let middle = f64::from((-self.origin.dot(self.dir) / square) as f32);
+                let (near, error) = two_sum(self.origin, self.dir * middle);
+                let near = near + (error + self.rest);
+                let further = -near.dot(self.dir) / square;
+                let nearest = (near + self.dir * further).length();
+                // A tangent has to stay a miss when the distance is rounded.
+                if radius - nearest <= radius * (8.0 * f64::EPSILON) {
+                    return (f64::INFINITY, f64::NEG_INFINITY);
+                }
+                let root = ((radius - nearest) * (radius + nearest) / square).sqrt();
+                (middle + (further - root), middle + (further + root))
+            }
+            _ => unreachable!("only shapes have a chord"),
+        }
+    }
+
+    /// The normal of a shape where its chord begins or ends at `t`.
+    fn normal(&self, shape: Shape, t: f64) -> DVec3 {
+        let p = self.at(t) + self.rest;
+        let Shape::Cuboid { half } = shape else {
+            return p.normalize_or_zero();
+        };
+        // The first of the planes that the line meets there, on the side where it does.
+        let on = |i: &usize| {
+            let (near, far) = self.slab(*i, f64::from(half[*i]), 1.0);
+            near == t || far == t
+        };
+        let axis = [0, 1, 2].into_iter().find(on).unwrap_or(0);
+        let mut normal = DVec3::ZERO;
+        normal[axis] = if p[axis] < 0.0 { -1.0 } else { 1.0 };
+        normal
     }
 }
 
 /// The straight line between two points.
 #[derive(Clone, Copy)]
-struct Piece(DVec3, DVec3);
+struct Piece {
+    from: DVec3,
+    to: DVec3,
+    /// More than the rounding of any distance here.
+    contact: f64,
+}
 
 impl Piece {
     fn moved(self, offset: Vec3) -> Self {
         let offset = offset.as_dvec3();
-        Self(self.0 - offset, self.1 - offset)
+        Self {
+            from: self.from - offset,
+            to: self.to - offset,
+            ..self
+        }
     }
 
     /// For each axis the least distance to the slab of this half width, negative inside.
     fn nearest_slab(self, half: DVec3) -> DVec3 {
-        let Self(a, b) = self;
+        let (a, b) = (self.from, self.to);
         let nearest = |i: usize| {
             if (a[i] < 0.0) == (b[i] < 0.0) {
                 a[i].abs().min(b[i].abs())
@@ -603,21 +801,22 @@ impl Piece {
     }
 
     fn nearest_to_origin(self) -> f64 {
-        let way = self.1 - self.0;
+        let way = self.to - self.from;
         let length_squared = way.length_squared();
         let along = if length_squared > 0.0 {
-            (-self.0.dot(way) / length_squared).clamp(0.0, 1.0)
+            (-self.from.dot(way) / length_squared).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        (self.0 + way * along).length()
+        (self.from + way * along).length()
     }
 
-    /// Positive if one axis separates the line from the box, and then at most their distance.
+    /// Positive if one axis separates the line from the box by more than rounding can, and then
+    /// less than their distance.
     fn gap(self, bounds: &Aabb) -> f64 {
-        let below = bounds.min.as_dvec3() - self.0.max(self.1);
-        let above = self.0.min(self.1) - bounds.max.as_dvec3();
-        below.max(above).max_element()
+        let below = bounds.min.as_dvec3() - self.from.max(self.to);
+        let above = self.from.min(self.to) - bounds.max.as_dvec3();
+        below.max(above).max_element() - self.contact
     }
 }
 
@@ -681,7 +880,7 @@ impl<'a> Solid<'a> {
         let mut path = Vec::new();
         let mut cut = None;
         loop {
-            let name = &*parts.names[id.0 as usize];
+            let name = &*parts.names[id.index as usize];
             path.push(name);
             id = match parts.node(id).shape {
                 Shape::Cuboid { .. } | Shape::Sphere { .. } => {
@@ -734,9 +933,10 @@ impl<'a> Solid<'a> {
     /// if it starts inside. The normal points out of the solid in both cases.
     ///
     /// `t` is within [DEPTH_TOLERANCE] of the crossing, apart from its rounding to `f32`. A ray
-    /// that only touches the solid misses it. This includes rays that dip into it by less than
-    /// about 2 pm in a scene of 10 m, and 0.4 µm at the largest coordinates. A gap as thin as
-    /// that does not end the inside either.
+    /// that only touches the solid or runs along a face of it misses it. Where two parts share
+    /// that face and fill both sides, the ray is inside. A way through the solid or through a gap
+    /// that is shorter than about 2 pm in a scene of 10 m, or 0.4 µm at the largest coordinates,
+    /// does not count, and neither does a ball that the ray dips into by 2e-15 of its radius.
     pub fn trace(&self, ray: &Ray, t_min: f32, t_max: f32) -> Result<Option<Hit>, SolidError> {
         self.trace_with::<true>(ray, t_min, t_max)
     }
@@ -767,28 +967,31 @@ impl<'a> Solid<'a> {
             return Ok(None);
         };
         let contact = CONTACT * (largest + end * speed + extent);
-        let at = |t: f64| origin + dir * t;
-        // F on the side where the ray starts is positive in `least` and `-most`.
-        let inside = self.parts.most(self.root, Piece(at(t), at(t))) < -contact;
-        let margin = |from: f64, to: f64| {
-            let piece = Piece(at(from), at(to));
-            if inside {
-                -self.parts.most(self.root, piece)
-            } else {
-                self.parts.least(self.root, piece)
-            }
+        let line = |from: f64, to: f64| Line {
+            origin,
+            rest: DVec3::ZERO,
+            dir,
+            from,
+            to,
+            contact,
         };
-        // No crossing on the piece, up to the thickness of a contact.
-        let stays = |from: f64, to: f64| margin(from, to) >= -contact;
+        // A start on the surface is outside.
+        let inside = {
+            let start = line(t - contact, t + contact);
+            let holds = |t| {
+                let mut sides = start.sides();
+                sides.all(|sides| self.parts.holds::<PRUNE>(self.root, &start, sides, t))
+            };
+            holds(start.from) && holds(start.to)
+        };
 
-        let mut steps = 0..MAX_STEPS;
         let mut width = SHORTEST_STRIDE;
-        while steps.next().is_some() {
+        for _ in 0..MAX_STEPS {
             if t >= end {
                 return Ok(None);
             }
             // Far from the surface, one distance clears more of the ray than an interval.
-            let p = at(t).as_vec3();
+            let p = (origin + dir * t).as_vec3();
             let field = self.field_at::<PRUNE>(p);
             if (field.value < 0.0) == inside {
                 // The field belongs to the rounded point.
@@ -800,62 +1003,98 @@ impl<'a> Solid<'a> {
                     continue;
                 }
             }
-            let mut far = (t + width).min(end);
-            if stays(t, far) {
-                t = far;
-                width *= 2.0;
-                continue;
-            }
-            // Divide the piece and keep the first part that may hold a crossing.
-            width = SHORTEST_STRIDE;
-            let shortest = 0.25 * contact / f64::from(node.lipschitz);
-            let mut beyond = margin(far, far);
-            let mut halve = false;
-            while steps.next().is_some() {
-                let crossed = beyond < -contact && far - t <= DEPTH_TOLERANCE;
-                if far - t <= shortest {
-                    if crossed {
-                        return Ok(Some(self.hit(at(t), t, contact)));
+            let far = (t + width).min(end);
+            let piece = line(t, far).piece();
+            // F on the side where the ray starts is positive in `least` and `-most`.
+            let margin = if inside {
+                -self.parts.most::<PRUNE>(self.root, piece)
+            } else {
+                self.parts.least::<PRUNE>(self.root, piece)
+            };
+            if margin <= contact {
+                // Look a little further, to see how long a change at the end lasts.
+                let line = line(t - 2.0 * contact, far + 2.0 * contact);
+                if let Some(places) = self.first_change::<PRUNE>(&line, t, far, inside) {
+                    match self.hit::<PRUNE>(&line, places, inside) {
+                        Some(hit) => return Ok(Some(hit)),
+                        None => break,
                     }
-                    // The value at the start allows no more than a contact on such a piece.
-                    t = far;
-                    break;
-                }
-                // This close to most surfaces the value is linear. Where it is not, halving
-                // every other time still ends the search.
-                let middle = if crossed && !halve {
-                    let before = margin(t, t).max(0.0);
-                    t + (far - t) * (before / (before - beyond))
-                } else {
-                    0.5 * (t + far)
-                };
-                halve = !halve;
-                let value = margin(middle, middle);
-                if stays(t, middle) {
-                    if crossed && value <= contact {
-                        return Ok(Some(self.hit(at(middle), middle, contact)));
-                    }
-                    t = middle;
-                } else {
-                    (far, beyond) = (middle, value);
                 }
             }
+            t = far;
+            width *= 2.0;
         }
         Err(SolidError::Unresolved {
             t: t as f32,
-            surface_id: self.field_at::<PRUNE>(at(t).as_vec3()).surface_id,
+            surface_id: self
+                .field_at::<PRUNE>((origin + dir * t).as_vec3())
+                .surface_id,
         })
     }
 
-    fn hit(&self, p: DVec3, t: f64, contact: f64) -> Hit {
-        let face = self.parts.face(self.root, p, FIRST_SURFACE, contact);
-        Hit {
-            t: t as f32,
-            position: p.as_vec3(),
-            // Adding zero removes the sign of a negated zero.
-            normal: face.normal.as_vec3() + Vec3::ZERO,
-            surface_id: face.surface_id,
+    /// The first place from `start` to `end` where the line goes to the other side of the surface
+    /// for longer than a contact. Along a face, both of its sides have to change. Returns a place
+    /// right before it as well.
+    fn first_change<const PRUNE: bool>(
+        &self,
+        line: &Line,
+        start: f64,
+        end: f64,
+        inside: bool,
+    ) -> Option<[f64; 2]> {
+        let (parts, root) = (self.parts, self.root);
+        let mut places = vec![start, line.to];
+        parts.crossings::<PRUNE>(root, line, &mut places);
+        places.retain(|t| (start..=line.to).contains(t));
+        places.sort_unstable_by(f64::total_cmp);
+        // Nothing changes between one place and the next.
+        let changed = |t| {
+            let mut sides = line.sides();
+            sides.all(|sides| parts.holds::<PRUNE>(root, line, sides, t) != inside)
+        };
+        // Where the line changed sides and where it was before, and since when it is back.
+        let mut change: Option<(f64, f64)> = None;
+        let mut back = start;
+        let mut before = start - line.contact;
+        for pair in places.windows(2) {
+            let &[t, next] = pair else { break };
+            if t == next {
+                continue;
+            }
+            if changed(t) {
+                let (since, before) = *change.get_or_insert((t, before));
+                if since > end {
+                    return None;
+                }
+                if next - since > line.contact {
+                    return Some([before, since]);
+                }
+                back = next;
+            } else if next - back > line.contact {
+                change = None;
+            }
+            before = t;
         }
+        None
+    }
+
+    /// The hit where the line changes sides between two places, at the second of them.
+    fn hit<const PRUNE: bool>(&self, line: &Line, places: [f64; 2], inside: bool) -> Option<Hit> {
+        let faces = line.sides().filter_map(|sides| {
+            let change = self
+                .parts
+                .change::<PRUNE>(self.root, line, sides, places, FIRST_SURFACE);
+            change.1
+        });
+        let face = faces.min_by_key(|face| face.surface_id)?;
+        let normal = if inside { face.along } else { -face.along };
+        Some(Hit {
+            t: places[1] as f32,
+            position: line.at(places[1]).as_vec3(),
+            // Adding zero removes the sign of a negated zero.
+            normal: normal.as_vec3() + Vec3::ZERO,
+            surface_id: face.surface_id,
+        })
     }
 }
 

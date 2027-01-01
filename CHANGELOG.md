@@ -6,7 +6,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Added
 
-- `solid::Parts` builds solids from named boxes, balls, moved copies and their hard union, difference and intersection. A moved copy shares its part. `Solid::field` keeps the value that defines the shape apart from `Field::clearance`, the rounded-down distance that holds no surface, and gives bounds of the slope and of the rounding error. `Solid::trace` finds the first surface on a ray to within 1 µm, before the rounding of the distance to `f32`. It reports a ray that it cannot resolve as an error and not as a miss. `Solid::provenance` names the shape and the cut behind each surface. Unions skip parts that are too far away, with the same bits. No built-in scene uses it, and it does not connect to `render` yet. (#190, #194)
+- `solid::Parts` builds solids from named boxes, balls, moved copies and their hard union, difference and intersection. A moved copy shares its part, and a `PartId` holds only for the `Parts` that made it and their clones. `Solid::field` keeps the value that defines the shape apart from `Field::clearance`, the rounded-down distance that holds no surface, and gives bounds of the slope and of the rounding error. `Solid::trace` finds the first surface on a ray to within 1 µm, before the rounding of the distance to `f32`. Where two parts share a face and fill both sides, the ray stays inside. It reports a ray that it cannot resolve as an error and not as a miss. `Solid::provenance` names the shape and the cut behind each surface. Unions skip parts that are too far away, with the same bits. No built-in scene uses it, and it does not connect to `render` yet. (#190, #194)
 
 ## [0.6.1] - 2027-01-02
 

@@ -201,6 +201,14 @@ fn tangle(parts: &mut Parts, seed: &mut u64, count: u32) -> PartId {
     made.unwrap_or_else(|_| parts.union("all", a, b).unwrap())
 }
 
+/// Every bit of a hit.
+fn bits(hit: Result<Option<Hit>, SolidError>) -> Option<([u32; 7], u16)> {
+    hit.unwrap().map(|hit| {
+        let ([x, y, z], [a, b, c]) = (hit.position.to_array(), hit.normal.to_array());
+        ([hit.t, x, y, z, a, b, c].map(f32::to_bits), hit.surface_id)
+    })
+}
+
 #[test]
 fn pruning_changes_neither_bits_nor_surfaces() {
     let mut seed = 3;
@@ -229,16 +237,55 @@ fn pruning_changes_neither_bits_nor_surfaces() {
         for _ in 0..30 {
             let origin = shift + vector(&mut seed, 6.0);
             let ray = Ray::new(origin, shift + vector(&mut seed, 2.0) - origin);
-            let trace = |hit: Result<Option<Hit>, SolidError>| {
-                hit.unwrap().map(|hit| {
-                    let Vec3 { x, y, z } = hit.normal;
-                    ([hit.t, x, y, z].map(f32::to_bits), hit.surface_id)
-                })
-            };
-            let on = trace(solid.trace_with::<true>(&ray, 0.0, 50.0));
-            assert_eq!(on, trace(solid.trace_with::<false>(&ray, 0.0, 50.0)));
+            let on = bits(solid.trace_with::<true>(&ray, 0.0, 50.0));
+            assert_eq!(on, bits(solid.trace_with::<false>(&ray, 0.0, 50.0)));
         }
     }
+}
+
+#[test]
+fn pruning_keeps_hits_on_faces_that_share_a_place() {
+    let mut seed = 7;
+    let mut hits = 0;
+    for case in 0..120 {
+        let mut parts = Parts::new();
+        let mut row: Vec<PartId> = (0..12)
+            .map(|_| {
+                // Whole coordinates, half of them off by less than a point resolves far away.
+                let mut whole = |count: u64| (random(&mut seed) % count) as f32;
+                let size = Vec3::new(1.0 + whole(3), 1.0 + whole(3), 1.0 + whole(3));
+                let place = Vec3::new(whole(4), whole(4), whole(4)) + size * 0.5;
+                let off = whole(2) * 7.0 / (1_u32 << 27) as f32;
+                let part = parts.cuboid("box", size - Vec3::splat(off)).unwrap();
+                parts.moved("moved", part, place).unwrap()
+            })
+            .collect();
+        while row.len() > 1 {
+            let i = (random(&mut seed) % (row.len() as u64 - 1)) as usize;
+            let b = row.remove(i + 1);
+            row[i] = if random(&mut seed) % 4 == 0 {
+                parts.difference("rest", row[i], b).unwrap()
+            } else {
+                parts.union("all", row[i], b).unwrap()
+            };
+        }
+        let shift = Vec3::Z * [0.0, 524_288.0][case % 2];
+        let root = parts.moved("shift", row[0], shift).unwrap();
+        let solid = parts.solid(root).unwrap();
+        for _ in 0..100 {
+            let mut whole = || (random(&mut seed) % 8) as f32 - 1.0;
+            let origin = Vec3::new(whole(), whole(), whole());
+            let way = Vec3::new(whole(), whole(), whole()) - Vec3::splat(2.0);
+            if way == Vec3::ZERO {
+                continue;
+            }
+            let ray = Ray::new(shift + origin, way);
+            let on = bits(solid.trace_with::<true>(&ray, 0.0, 50.0));
+            assert_eq!(on, bits(solid.trace_with::<false>(&ray, 0.0, 50.0)));
+            hits += u32::from(on.is_some());
+        }
+    }
+    assert!(hits > 1500, "{hits}");
 }
 
 #[test]
@@ -249,8 +296,11 @@ fn boxes_hold_the_solid_and_bound_its_values() {
         let mut parts = Parts::new();
         tangle(&mut parts, &mut seed, 1 + case % 12);
         for i in 0..parts.nodes.len() {
-            let id = PartId(i as u32);
-            let node = parts.node(id);
+            let node = &parts.nodes[i];
+            let id = PartId {
+                index: i as u32,
+                stamp: node.stamp,
+            };
             for _ in 0..50 {
                 let p = vector(&mut seed, 6.0);
                 let value = parts.sample::<false>(id, p, 1).dist;
@@ -275,15 +325,29 @@ fn bounds_of_a_piece_of_a_ray_hold_everywhere_on_it() {
         for _ in 0..50 {
             let a = vector(&mut seed, 5.0).as_dvec3();
             let b = a + vector(&mut seed, 1.0).as_dvec3();
-            let (least, most) = (
-                parts.least(root, Piece(a, b)),
-                parts.most(root, Piece(a, b)),
-            );
+            let piece = |from, to| Piece {
+                from,
+                to,
+                contact: 1e-12,
+            };
+            let least = |piece| {
+                let least = parts.least::<true>(root, piece);
+                let all = parts.least::<false>(root, piece);
+                assert_eq!(least.to_bits(), all.to_bits());
+                least
+            };
+            let most = |piece| {
+                let most = parts.most::<true>(root, piece);
+                let all = parts.most::<false>(root, piece);
+                assert_eq!(most.to_bits(), all.to_bits());
+                most
+            };
+            let (low, high) = (least(piece(a, b)), most(piece(a, b)));
             for i in 0..=20 {
                 let p = a + (b - a) * (f64::from(i) / 20.0);
-                let value = parts.most(root, Piece(p, p));
-                assert!(least <= value + 1e-12 && value <= most + 1e-12);
-                let point = parts.least(root, Piece(p, p));
+                let value = most(piece(p, p));
+                assert!(low <= value + 1e-12 && value <= high + 1e-12);
+                let point = least(piece(p, p));
                 assert!(point <= value + 1e-12 && (point > 0.0) == (value > 0.0));
             }
         }
