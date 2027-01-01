@@ -283,7 +283,8 @@ CRATE = f"symplect3d-{CANDIDATE}.crate"
 SCENES = ["sunset_pole_clouds", "snow_shore_macro"]
 GATES = ["SRC01", "R04/R06", "Q03", "COMP01", "LIC01", "PKG01", "REV01", "MAN01"]
 JOBS = ["Rust 1.85.0 / Linux", "Rust stable / Linux", "Rust stable / Windows",
-        "Python scripts / Linux", "Rust stable / macOS"]
+        "Python scripts / Linux", "GPU on lavapipe / Linux",
+        "Rust stable / macOS"]
 HOSTS = {
     "linux-msrv": ("linux", "x86_64", "x86_64-unknown-linux-gnu", "1.85.0"),
     "linux-stable": ("linux", "x86_64", "x86_64-unknown-linux-gnu", "1.99.0"),

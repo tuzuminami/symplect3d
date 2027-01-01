@@ -64,6 +64,7 @@ fn assert_close(reference: &DualRenderOutput, picture: &DualRenderOutput, what: 
     assert!(qa.pass, "{what}: {}", qa.to_json());
     assert_eq!(qa.geometry_parity_mismatch_px, 0, "{what}");
     assert_eq!(qa.clay_max_chroma_diff, 0, "{what}");
+    eprintln!("compared {what} with the CPU: {}", report.to_json());
 }
 
 /// Without this, a test could pass because the change it is about is not visible at all.

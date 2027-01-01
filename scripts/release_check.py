@@ -520,7 +520,7 @@ LOCAL_BUILD = "target/release/symplect3d"
 BASELINE_SAME = "output: identical to the baseline"
 # The job names of .github/workflows. The macOS job runs on main only.
 CI_JOBS = ("Rust 1.85.0 / Linux", "Rust stable / Linux", "Rust stable / Windows",
-           "Python scripts / Linux", "Rust stable / macOS")
+           "Python scripts / Linux", "GPU on lavapipe / Linux", "Rust stable / macOS")
 MAIN_ONLY_JOBS = ("Rust stable / macOS",)
 # What a script cannot verify, as named results in <gate>.json.
 ATTESTED = {
@@ -1002,7 +1002,7 @@ def gates():
          "recorded", gate_compat),
         ("LIC01", "Provenance check passes and the license review is recorded", gate_license),
         ("PKG01", "The .crate and .zip match their recorded digests and review", gate_package),
-        ("REV01", "Five CI jobs, independent review and human approval for this candidate",
+        ("REV01", "Six CI jobs, independent review and human approval for this candidate",
          gate_review),
         ("MAN01", "GPU tests, visual review, dependency audit and secret scan",
          lambda evidence: evidence.attestation("MAN01")),

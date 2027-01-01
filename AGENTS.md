@@ -63,6 +63,6 @@ python -m unittest -v scripts/test_qa_diagnostics.py scripts/test_bench.py scrip
   changes, inspect the sheets from `scripts/review_sheet.py` where available.
   Record findings before sharing the rationale.
 - Separate measurements, estimates and unverified items. Disclose AI roles and
-  human review in the PR. Confirm all four Checks jobs for the latest revision
+  human review in the PR. Confirm all five Checks jobs for the latest revision
   before merge. [macOS](.github/workflows/macos.yml) runs only after merges and
   daily. Record any unavailable check as pending.
