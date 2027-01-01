@@ -51,12 +51,12 @@
 | --- | --- |
 | OS / Kernel | macOS 27.2.1 · `Darwin 27.2.0 arm64` |
 | CPU / GPU / RAM | Apple M3 Pro · 5 个性能核心 + 6 个能效核心 · 14 核 GPU · 18 GB RAM |
-| Rust / Cargo | `1.101.0` · v0.6.0 尚未在 1.85 上运行 |
+| Rust / Cargo | `1.101.0` · Clippy、rustdoc 和测试在 `1.85.0` 上同样通过 |
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
-| `cargo test --locked` | **1218 passed, 0 failed**，11 ignored · 库 344 + 命令行 38 + 集成 739 + 示例 18 + 文档 79 · 编译器警告 0 |
-| `cargo test --locked --features adult-motion` | v0.6.0 尚未测量 |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | v0.6.0 尚未测量 · 包含在 Apple M3 Pro 上通过 Metal 运行的 `tests/gpu.rs` 中 13 项和 `tests/gpu_render.rs` 中 6 项测试 |
-| `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy 在 `--features wgpu` 和 `--features adult-motion` 下同样通过，rustdoc 在 `--features wgpu` 下同样通过 · v0.6.0 尚未运行 `--all-features` |
+| `cargo test --locked` | **1221 passed, 0 failed**，11 ignored · 库 344 + 命令行 38 + 集成 741 + 示例 19 + 文档 79 · 编译器警告 0 |
+| `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**，11 ignored |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1261 passed, 0 failed**，11 ignored · 包含在 Apple M3 Pro 上通过 Metal 运行的 `tests/gpu.rs` 中 13 项和 `tests/gpu_render.rs` 中 6 项测试 |
+| `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy 在 `--features wgpu`、`--features adult-motion` 和 `--all-features` 下同样通过，rustdoc 在 `--features wgpu` 和 `--all-features` 下同样通过 |
 | `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **256 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` 同样通过 |
 | 风声 · `sunset_pole_clouds` · 3.00 秒 | `9.7 ms`（9 次的中位数） · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
@@ -1479,7 +1479,7 @@ npx skills add tuzuminami/symplect3d
 ## 致谢
 
 - **移植的代码与数据。** `soft_tissue`（特性 `adult-motion`）是 mino-minomushi（るー，`@ru__ru__ru__ru`）的 [NatuPy](https://github.com/mino-minomushi/NatuPy)（MIT）的 Rust 移植。正弦、余弦、指数和幂函数遵循 [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）。
-- **仅借鉴设计思路，未包含任何代码或素材。** Yong Su 的 [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、Nullframe, Inc. 的 [Physika](https://github.com/voyager-so/physika)（MIT OR Apache-2.0），以及 Jingyu Zhou、Chenyang Zhou、Junjie Cao、Miles Macklin、Anka He Chen 的 [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。 音效的组合思路受到 Wyzowl 的 [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）启发。蒙皮权重传递采用 Rinat Abdrashitov 的 [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）的方法，不包含其代码；有一项测试与其计算出的数值进行比较。
+- **仅借鉴设计思路，未包含任何代码或素材。** Yong Su 的 [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、Nullframe, Inc. 的 [Physika](https://github.com/voyager-so/physika)（MIT OR Apache-2.0），以及 Jingyu Zhou、Chenyang Zhou、Junjie Cao、Miles Macklin、Anka He Chen 的 [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。音效的组合思路受到 Wyzowl 的 [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）启发。蒙皮权重传递采用 Rinat Abdrashitov 的 [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）的方法，不包含其代码；有一项测试与其计算出的数值进行比较。
 - **社区验证。** `@kininarunote34`（きになるノート LAB）在 Linux 的 Ryzen 9 5950X（32 线程）上做了验证，并对 `--motion` 和 `audio` 提出了反馈。`@proxyhikaru` 在 Windows 11 的 Core i7-13620H 上验证了纯 CPU 渲染和自定义场景。JukaStudio 使用 Rust 1.85.1 仅在 CPU 上验证了 v0.3.0：Linux（4 线程）和搭载 Ryzen 7 9700X 的 Windows（16 线程），并与 Blender 4.5.9 LTS 的 Cycles（CPU）做了对比（[#132](https://github.com/tuzuminami/symplect3d/issues/132)）。
 - **AI 工作流。** 本项目的开发有 Codex Astra、Codex Sol、Claude Opus 5.6、Claude Sonnet 5.6 和 Gemini 4 Neon 参与。
 

@@ -379,11 +379,11 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 
 - **Skeletons.** `skinning::Skeleton` and `SkinWeights` pose a mesh with linear blend skinning, and `SkinWeights::transfer` gives a garment the weights of the body it covers, for your own scenes.
 - **Garments that follow the body.** `cloth::SkinnedClothWorld` moves layered garments with the skeleton, and the `dressed_mannequin` example draws a dressed mannequin with raised arms and with the legs apart.
-- **Procedural sound effects.** `sfx list` shows a catalog of measured sounds (impacts, footsteps, water, cloth and ambiences), and `sfx render` writes one as a WAV file. In Rust, `audio::synthesize_sfx` does the same.
+- **Procedural sound effects.** `sfx list` shows a catalog of measured sounds (impacts, footsteps, water, cloth and ambiences), and `sfx render` writes one as a WAV file. In Rust, `audio::Sound::save_wav` does the same.
 - **Sound at the times of events.** `audio::SoundTimeline` mixes sounds for a listener at the times of collisions (`rigid::impacts`) and steps (`Gait::strikes`). The `falling_stones` example and `scripts/sound_sheet.py` show it.
-- **Loudness.** `audio::loudness` measures loudness and true peak after ITU-R BS.1770, and a WAV file can now keep the level of the signal.
+- **Loudness.** `audio::measure_loudness` measures loudness and true peak after ITU-R BS.1770, and a WAV file can now keep the level of the signal.
 
-Nobody has judged the new sounds by ear yet. The images of the built-in scenes and the sound of `audio` have the same bytes as those of 0.5.0. On the Mac used for this release, 1218 Rust tests pass in the default build (11 ignored) and 256 Python tests pass ([measurements](docs/guide.md#measured-on-macos--2027-01-01-jst)). The [changelog](CHANGELOG.md) lists every change with its limits.
+Nobody has judged the new sounds by ear yet. The images of the built-in scenes and the sound of `audio` have the same bytes as those of 0.5.0. On the Mac used for this release, 1221 Rust tests pass in the default build (11 ignored) and 256 Python tests pass ([measurements](docs/guide.md#measured-on-macos--2027-01-01-jst)). The [changelog](CHANGELOG.md) lists every change with its limits.
 
 ## Works by the owner
 

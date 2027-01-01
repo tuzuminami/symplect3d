@@ -379,11 +379,11 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 
 - **骨格** — `skinning::Skeleton` と `SkinWeights` は線形ブレンドスキニングでメッシュにポーズを付けます。`SkinWeights::transfer` は、体の重みを上に重なる衣類へ移します。どちらも自分の場面で使えます。
 - **体に追従する衣類** — `cloth::SkinnedClothWorld` は重ね着した衣類を骨格と一緒に動かします。サンプル `dressed_mannequin` は、服を着たマネキンを、腕を上げた姿勢と脚を開いた姿勢で描きます。
-- **手続き的な効果音** — `sfx list` は計測済みの音の一覧（衝突、足音、水、布、環境音）を表示し、`sfx render` はその 1 つを WAV ファイルに書き出します。Rust からは `audio::synthesize_sfx` を使います。
+- **手続き的な効果音** — `sfx list` は計測済みの音の一覧（衝突、足音、水、布、環境音）を表示し、`sfx render` はその 1 つを WAV ファイルに書き出します。Rust からは `audio::Sound::save_wav` で書き出せます。
 - **出来事の時刻に合わせた音** — `audio::SoundTimeline` は、衝突（`rigid::impacts`）や着地（`Gait::strikes`）の時刻に、聞く人の位置に応じて音を重ねます。サンプル `falling_stones` と `scripts/sound_sheet.py` で確認できます。
-- **ラウドネス** — `audio::loudness` は ITU-R BS.1770 に基づくラウドネスとトゥルーピークを測ります。WAV ファイルは信号のレベルを保ったまま書き出せるようになりました。
+- **ラウドネス** — `audio::measure_loudness` は ITU-R BS.1770 に基づくラウドネスとトゥルーピークを測ります。WAV ファイルは信号のレベルを保ったまま書き出せるようになりました。
 
-新しい音を耳で確認した人は、まだいません。組み込みシーンの画像と `audio` の音は、0.5.0 と 1 バイトも変わりません。今回のリリースに使った Mac では、既定のビルドで Rust のテスト 1218 件（ほかに ignored 11 件）と Python のテスト 256 件が成功しています（[実測値](docs/guide.ja.md#macos-での実測--2027-01-01-jst)）。すべての変更と制約は[変更履歴](CHANGELOG.md)にあります（英語）。
+新しい音を耳で確認した人は、まだいません。組み込みシーンの画像と `audio` の音は、0.5.0 と 1 バイトも変わりません。今回のリリースに使った Mac では、既定のビルドで Rust のテスト 1221 件（ほかに ignored 11 件）と Python のテスト 256 件が成功しています（[実測値](docs/guide.ja.md#macos-での実測--2027-01-01-jst)）。すべての変更と制約は[変更履歴](CHANGELOG.md)にあります（英語）。
 
 ## オーナーの作品
 
@@ -418,7 +418,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 ## クレジット
 
 - **移植したコードとデータ** — `adult-motion` のモデルは、mino-minomushi 氏（るー、`@ru__ru__ru__ru`）の [NatuPy](https://github.com/mino-minomushi/NatuPy)（MIT）を Rust に移したものです。sin、cos、指数、べき乗は [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）に基づきます。
-- **設計の着想元**（コード、データ、素材は含みません） — 白波は Yong Su 氏の [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、ベイクと再生は voyager-so の [Physika](https://github.com/voyager-so/physika)（Nullframe, Inc.、MIT または Apache-2.0）、重ね着の布は Jingyu Zhou 氏らの [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）です。 効果音の構成の着想は Wyzowl の [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）から得ました。スキンウェイトの転送は、Rinat Abdrashitov 氏の [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）の手法に従っています。コードは含まず、1 つのテストが同実装の計算値と比較します。
+- **設計の着想元**（コード、データ、素材は含みません） — 白波は Yong Su 氏の [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、ベイクと再生は voyager-so の [Physika](https://github.com/voyager-so/physika)（Nullframe, Inc.、MIT または Apache-2.0）、重ね着の布は Jingyu Zhou 氏らの [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）です。効果音の構成の着想は Wyzowl の [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）から得ました。スキンウェイトの転送は、Rinat Abdrashitov 氏の [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）の手法に従っています。コードは含まず、1 つのテストが同実装の計算値と比較します。
 - **コミュニティによる検証** — `@kininarunote34` さん（きになるノート LAB）は Linux の Ryzen 9 5950X（32 スレッド）で検証し、`--motion` と `audio` への指摘を寄せてくださいました。`@proxyhikaru` さんは Windows 11 の Core i7-13620H で、CPU のみと独自の場面で検証してくださいました。JukaStudio さんは、Rust 1.85.1 と CPU を使い、Linux（4 スレッド）と Windows の Ryzen 7 9700X（16 スレッド）で v0.3.0 を検証し、Blender 4.5.9 LTS の Cycles（CPU）とも比較してくださいました（[#132](https://github.com/tuzuminami/symplect3d/issues/132)）。
 - **AI ワークフロー** — バージョン 0.6.0 は、オーナーの指揮のもと、Codex Astra、Codex Sol、Claude Opus 5.6、Claude Sonnet 5.6 を使って開発しました。
 

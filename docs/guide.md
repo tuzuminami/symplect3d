@@ -51,12 +51,12 @@ All numbers in this chapter come from one Mac. The test counts and tool versions
 | --- | --- |
 | OS / Kernel | macOS 27.2.1 · `Darwin 27.2.0 arm64` |
 | CPU / GPU / RAM | Apple M3 Pro · 5 performance + 6 efficiency cores · 14-core GPU · 18 GB RAM |
-| Rust / Cargo | `1.101.0` · not yet run on 1.85 for v0.6.0 |
+| Rust / Cargo | `1.101.0` · Clippy, rustdoc and the tests also pass on `1.85.0` |
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
-| `cargo test --locked` | **1218 passed, 0 failed**, 11 ignored · 344 library + 38 command line + 739 integration + 7 examples + 79 documentation · 0 compiler warnings |
-| `cargo test --locked --features adult-motion` | not measured yet for v0.6.0 |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | not measured yet for v0.6.0 · includes the 13 tests of `tests/gpu.rs` and the 6 of `tests/gpu_render.rs` on the Apple M3 Pro through Metal |
-| `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy also with `--features wgpu` and `--features adult-motion`; rustdoc also with `--features wgpu` · `--all-features` not yet run for v0.6.0 |
+| `cargo test --locked` | **1221 passed, 0 failed**, 11 ignored · 344 library + 38 command line + 741 integration + 19 examples + 79 documentation · 0 compiler warnings |
+| `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**, 11 ignored |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1261 passed, 0 failed**, 11 ignored · includes the 13 tests of `tests/gpu.rs` and the 6 of `tests/gpu_render.rs` on the Apple M3 Pro through Metal |
+| `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy also with `--features wgpu`, `--features adult-motion` and `--all-features`; rustdoc also with `--features wgpu` and `--all-features` |
 | `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **256 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · also `--check-deps` |
 | Wind audio · `sunset_pole_clouds` · 3.00 s | `9.7 ms` (median of 9 runs) · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |

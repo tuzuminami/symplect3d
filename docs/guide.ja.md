@@ -51,12 +51,12 @@
 | --- | --- |
 | OS / Kernel | macOS 27.2.1 · `Darwin 27.2.0 arm64` |
 | CPU / GPU / RAM | Apple M3 Pro · 高性能 5 コア + 高効率 6 コア · 14 コア GPU · 18 GB RAM |
-| Rust / Cargo | `1.101.0` · v0.6.0 の 1.85 での確認は未実施 |
+| Rust / Cargo | `1.101.0` · Clippy、rustdoc、テストは `1.85.0` でも成功 |
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
-| `cargo test --locked` | **1218 passed, 0 failed**、11 ignored · ライブラリ 344 + コマンドライン 38 + 統合 739 + サンプル 18 + ドキュメント 79 · コンパイラ警告 0 |
-| `cargo test --locked --features adult-motion` | v0.6.0 では未計測 |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | v0.6.0 では未計測 · Apple M3 Pro（Metal）で実行する `tests/gpu.rs` の 13 件と `tests/gpu_render.rs` の 6 件を含む |
-| `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy は `--features wgpu` と `--features adult-motion` でも、rustdoc は `--features wgpu` でも同じ · v0.6.0 の `--all-features` は未実施 |
+| `cargo test --locked` | **1221 passed, 0 failed**、11 ignored · ライブラリ 344 + コマンドライン 38 + 統合 741 + サンプル 19 + ドキュメント 79 · コンパイラ警告 0 |
+| `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**、11 ignored |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1261 passed, 0 failed**、11 ignored · Apple M3 Pro（Metal）で実行する `tests/gpu.rs` の 13 件と `tests/gpu_render.rs` の 6 件を含む |
+| `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy は `--features wgpu`、`--features adult-motion`、`--all-features` でも、rustdoc は `--features wgpu` と `--all-features` でも同じ |
 | `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **256 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` も同じ |
 | 風の音 · `sunset_pole_clouds` · 3.00 秒 | `9.7 ms`（9 回の中央値） · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
@@ -1479,7 +1479,7 @@ Claude Opus 5.6 などのマルチモーダルモデルに、元の 2 枚、診�
 ## クレジットと謝辞
 
 - **移植したコードとデータ。** `soft_tissue`（feature `adult-motion`）は、mino-minomushi（るー、`@ru__ru__ru__ru`）による [NatuPy](https://github.com/mino-minomushi/NatuPy)（MIT）の Rust 移植です。正弦、余弦、指数関数、べき乗は [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）に従います。
-- **設計の着想のみ（コードと素材は含みません）。** Yong Su 氏の [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、Nullframe, Inc. の [Physika](https://github.com/voyager-so/physika)（MIT OR Apache-2.0）、Jingyu Zhou、Chenyang Zhou、Junjie Cao、Miles Macklin、Anka He Chen の各氏による [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。 効果音の構成の着想は Wyzowl の [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）から得ました。スキンウェイトの転送は、Rinat Abdrashitov 氏の [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）の手法に従っています。コードは含まず、1 つのテストが同実装の計算値と比較します。
+- **設計の着想のみ（コードと素材は含みません）。** Yong Su 氏の [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、Nullframe, Inc. の [Physika](https://github.com/voyager-so/physika)（MIT OR Apache-2.0）、Jingyu Zhou、Chenyang Zhou、Junjie Cao、Miles Macklin、Anka He Chen の各氏による [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。効果音の構成の着想は Wyzowl の [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）から得ました。スキンウェイトの転送は、Rinat Abdrashitov 氏の [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）の手法に従っています。コードは含まず、1 つのテストが同実装の計算値と比較します。
 - **コミュニティによる検証。** `@kininarunote34`（きになるノート LAB）さんには、Linux の Ryzen 9 5950X（32 スレッド）で検証し、`--motion` と `audio` への意見をいただきました。`@proxyhikaru` さんには、Windows 11 の Core i7-13620H で CPU のみの描画と独自シーンを検証していただきました。JukaStudio さんは、Rust 1.85.1 と CPU を使い、Linux（4 スレッド）と Windows の Ryzen 7 9700X（16 スレッド）で v0.3.0 を検証し、Blender 4.5.9 LTS の Cycles（CPU）とも比較してくださいました（[#132](https://github.com/tuzuminami/symplect3d/issues/132)）。
 - **AI ワークフロー。** このプロジェクトの開発には、Codex Astra、Codex Sol、Claude Opus 5.6、Claude Sonnet 5.6、Gemini 4 Neon が参加しています。
 

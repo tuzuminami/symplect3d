@@ -379,11 +379,11 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 
 - **骨骼** — `skinning::Skeleton` 与 `SkinWeights` 用线性混合蒙皮为网格摆姿势，`SkinWeights::transfer` 把身体的权重传给覆盖在上面的衣物，可用于您自己的场景。
 - **随身体运动的衣物** — `cloth::SkinnedClothWorld` 让分层衣物随骨骼一起运动，示例 `dressed_mannequin` 绘制抬臂和分腿两个姿势下的着装人台。
-- **程序化音效** — `sfx list` 列出经过测量的声音目录（撞击、脚步、水声、布料声与环境音），`sfx render` 把其中一个写成 WAV 文件。在 Rust 中使用 `audio::synthesize_sfx`。
+- **程序化音效** — `sfx list` 列出经过测量的声音目录（撞击、脚步、水声、布料声与环境音），`sfx render` 把其中一个写成 WAV 文件。在 Rust 中可用 `audio::Sound::save_wav` 写出。
 - **按事件时间发声** — `audio::SoundTimeline` 按撞击（`rigid::impacts`）和落步（`Gait::strikes`）的时间、依听者位置混合声音，可参见示例 `falling_stones` 和 `scripts/sound_sheet.py`。
-- **响度** — `audio::loudness` 按 ITU-R BS.1770 测量响度与真峰值，WAV 文件现在可以保持信号原有电平。
+- **响度** — `audio::measure_loudness` 按 ITU-R BS.1770 测量响度与真峰值，WAV 文件现在可以保持信号原有电平。
 
-目前还没有人用耳朵评判过新增的声音。内置场景的图像和 `audio` 的声音与 0.5.0 逐字节相同。在本次发布所用的 Mac 上，默认构建的 1218 项 Rust 测试通过（另有 11 项 ignored），256 项 Python 测试通过（[实测数据](docs/guide.zh-CN.md#macos-实测--2027-01-01-jst)）。全部改动及其限制见[更新日志](CHANGELOG.md)（英文）。
+目前还没有人用耳朵评判过新增的声音。内置场景的图像和 `audio` 的声音与 0.5.0 逐字节相同。在本次发布所用的 Mac 上，默认构建的 1221 项 Rust 测试通过（另有 11 项 ignored），256 项 Python 测试通过（[实测数据](docs/guide.zh-CN.md#macos-实测--2027-01-01-jst)）。全部改动及其限制见[更新日志](CHANGELOG.md)（英文）。
 
 ## 项目所有者的作品
 
@@ -418,7 +418,7 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 ## 致谢
 
 - **移植的代码与数据** — `adult-motion` 模型是 mino-minomushi（るー，`@ru__ru__ru__ru`）的 [NatuPy](https://github.com/mino-minomushi/NatuPy)（MIT）的 Rust 译本。正弦、余弦、指数和幂函数依据 [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）。
-- **设计灵感**（不含其代码、数据或素材） — 白沫参考 Yong Su 的 [Intertidal](https://github.com/jeantimex/Intertidal)（MIT），烘焙与回放参考 voyager-so 的 [Physika](https://github.com/voyager-so/physika)（Nullframe, Inc.，MIT 或 Apache-2.0），多层布料参考 Jingyu Zhou 等人的 [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。 音效的组合思路受到 Wyzowl 的 [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）启发。蒙皮权重传递采用 Rinat Abdrashitov 的 [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）的方法，不包含其代码；有一项测试与其计算出的数值进行比较。
+- **设计灵感**（不含其代码、数据或素材） — 白沫参考 Yong Su 的 [Intertidal](https://github.com/jeantimex/Intertidal)（MIT），烘焙与回放参考 voyager-so 的 [Physika](https://github.com/voyager-so/physika)（Nullframe, Inc.，MIT 或 Apache-2.0），多层布料参考 Jingyu Zhou 等人的 [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。音效的组合思路受到 Wyzowl 的 [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）启发。蒙皮权重传递采用 Rinat Abdrashitov 的 [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）的方法，不包含其代码；有一项测试与其计算出的数值进行比较。
 - **社区验证** — `@kininarunote34`（きになるノート LAB）在 Linux 的 Ryzen 9 5950X（32 线程）上做了验证，并对 `--motion` 和 `audio` 提出反馈。`@proxyhikaru` 在搭载 Core i7-13620H 的 Windows 11 上，仅用 CPU 并用自定义场景做了验证。JukaStudio 使用 Rust 1.85.1 仅在 CPU 上验证了 v0.3.0：Linux（4 线程）和搭载 Ryzen 7 9700X 的 Windows（16 线程），并与 Blender 4.5.9 LTS 的 Cycles（CPU）做了对比（[#132](https://github.com/tuzuminami/symplect3d/issues/132)）。
 - **AI 工作流** — 0.6.0 版在所有者指导下，使用 Codex Astra、Codex Sol、Claude Opus 5.6 和 Claude Sonnet 5.6 开发。
 

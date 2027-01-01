@@ -6,7 +6,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [0.6.0] - 2027-01-01
 
-This release adds skeletons and garments that follow a body, and sound: loudness measures, effects of single events, a catalog and a mix at the times of events. Everything new comes from new commands and library APIs. The images of the built-in scenes and the WAV files of `audio` have the same bytes as in v0.5.0. The default build gains no dependency. No built-in scene uses the new blocks. No person has judged the new sounds or a mix by ear.
+This release adds skeletons and garments that follow a body, and sound: loudness measures, effects of single events, a catalog and a mix at the times of events. Everything new comes from new commands and library APIs. The images of the built-in scenes and the WAV files of `audio` have the same bytes as in v0.5.0. The default build gains no dependency. No built-in scene uses the new blocks. No breaking change to the public API of v0.5.0 is known. No person has judged the new sounds or a mix by ear.
 
 ### Added: skeletons and garments that follow a body
 
@@ -37,7 +37,7 @@ This release adds skeletons and garments that follow a body, and sound: loudness
 - `examples/falling_stones.rs` shows the whole path: six stones fall onto a paved ramp, roll and hit each other, and their 83 collisions place the sounds over a quiet surf. It writes Beauty, Clay, `mix.wav` and `events.json`, a list with the time, the audio and video frame, the sound, the place and the gains of each event. Its tests check fixed hashes of the motion, the samples and the list on every platform of the checks. A new output takes the place of an old one only when it is complete, with the permissions of the old one. Hard links to the old files keep their contents, and symbolic links and files without write access are refused. An image size or sample count that cannot be rendered is refused before anything is written, unless no picture is asked for. (#175, #178)
 - `scripts/sound_sheet.py` draws the waveforms and the spectrogram of a mix with the times of its events, and the loudest events from close by. It fails if the list does not fit the WAV file or if the output is one of its inputs. The sheet shows whether the times agree, not how the sound is heard. (#175)
 - The guide explains in three languages how to choose and place sounds. (#175)
-- The bytes of the `audio` and `sfx` commands do not change. (#173, #174)
+- The bytes of the `audio` command do not change. (#173, #174)
 
 ### Added: guides and prompts
 
