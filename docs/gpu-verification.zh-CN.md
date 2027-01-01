@@ -95,11 +95,11 @@ WGPU_BACKEND=vulkan LP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
 
 [Checks](../.github/workflows/checks.yml) 中的任务 `GPU on lavapipe / Linux` 在每个 Pull Request 和 `main` 上运行，使用 stable 版 Rust 和 Mesa 的 lavapipe，运行环境没有 GPU。内容如下：
 
-- 逐个运行（`--test-threads=1`）`tests/gpu.rs`、`tests/gpu_render.rs` 以及库和命令行中的 GPU 测试。由于设置了 `SYMPLECT3D_REQUIRE_GPU=1`，找不到适配器时测试会失败，而不是跳过。
+- 逐个运行（`--test-threads=1`）`tests/gpu.rs`、`tests/gpu_render.rs` 库和可执行文件的单元测试以及命令行的 GPU 测试。由于设置了 `SYMPLECT3D_REQUIRE_GPU=1`，找不到适配器时测试会失败，而不是跳过。
 - 以 20,000 个粒子、20 步运行 `gpu_particles`，分别用原生运算和整数运算逐位比较 CPU 与 GPU 的状态。
 - 以 640×360、1 个采样对两个内置场景运行 `parity`。
 
-日志中会记录驱动的名称和版本，以及表明已比较 CPU 与 GPU 的 `compared` 行或 `parity` 表格。
+日志中会记录驱动的名称和版本。测试中的粒子与渲染比较以及 `gpu_particles` 会输出 `compared` 行，`parity` 会输出表格。其他测试记录测试名称和结果。
 
 **通过能说明什么：** 在 lavapipe 上，着色器和比较逻辑没有退化。噪声、运算和粒子内核必须返回与 CPU 相同的位，因此哪怕相差一位也会失败。渲染器只需保持在 `parity` 的阈值之内，因此比阈值更小的着色器改动会通过。
 

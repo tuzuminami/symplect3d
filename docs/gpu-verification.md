@@ -95,11 +95,11 @@ Never report software-fallback runs as hardware NVIDIA or speed evidence.
 
 The job `GPU on lavapipe / Linux` of [Checks](../.github/workflows/checks.yml) runs on every pull request and on `main`, with stable Rust, Mesa's lavapipe and no GPU. It runs:
 
-- `tests/gpu.rs`, `tests/gpu_render.rs` and the GPU tests of the library and the command line, one at a time (`--test-threads=1`). `SYMPLECT3D_REQUIRE_GPU=1` is set, so a missing adapter fails them instead of skipping them.
+- `tests/gpu.rs`, `tests/gpu_render.rs`, the unit tests of the library and the binary and the GPU tests of the command line, one at a time (`--test-threads=1`). `SYMPLECT3D_REQUIRE_GPU=1` is set, so a missing adapter fails them instead of skipping them.
 - `gpu_particles` with 20,000 particles and 20 steps. It compares every bit of the state on the CPU and on the GPU, with native and with integer arithmetic.
 - `parity` of both built-in scenes at 640×360 with 1 sample.
 
-The log shows the name and version of the driver, and a `compared` line or a `parity` table for the comparisons between the CPU and the GPU.
+The log shows the name and version of the driver. The particle and render comparisons of the tests and `gpu_particles` print a `compared` line, and `parity` prints its table. The other tests show their name and result.
 
 **What a green run shows:** the shaders and the comparisons have no regression on lavapipe. The noise, arithmetic and particle kernels must return the bits of the CPU, so a change of one bit fails. The renderer only has to stay within the thresholds of `parity`, so a smaller change of its shaders passes.
 

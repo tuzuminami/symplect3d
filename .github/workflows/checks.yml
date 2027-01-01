@@ -98,18 +98,28 @@ jobs:
       - name: Test the GPU code of the library and the command line
         if: ${{ !cancelled() }}
         run: |
-          cargo test --locked --features wgpu --lib -- --test-threads=1 --nocapture gpu
+          # Every unit test, as some that need the feature do not name the GPU.
+          cargo test --locked --features wgpu --lib --bins -- --test-threads=1 --nocapture
           cargo test --locked --features wgpu --test cli -- --test-threads=1 --nocapture gpu
       - name: Refuse to pass without an adapter
         if: ${{ !cancelled() }}
         run: |
           # No Metal on Linux, so this leaves no adapter.
-          if WGPU_BACKEND=metal cargo test --locked --features wgpu --test gpu -- --test-threads=1 > no-adapter.txt 2>&1; then
-            cat no-adapter.txt
-            echo "the GPU tests passed without an adapter"
-            exit 1
-          fi
-          grep -m1 "no GPU adapter found" no-adapter.txt
+          # Four places ask for the adapter on their own. The names in tests/gpu.rs and
+          # tests/gpu_render.rs do not contain "gpu", so those files run without a filter.
+          refuse() {
+            if WGPU_BACKEND=metal cargo test --locked --features wgpu "$@" --test-threads=1 > no-adapter.txt 2>&1; then
+              cat no-adapter.txt
+              echo "the tests of $* passed without an adapter"
+              exit 1
+            fi
+            grep -q "no GPU adapter found" no-adapter.txt || { cat no-adapter.txt; exit 1; }
+            echo "$*: no GPU adapter found"
+          }
+          refuse --test gpu --
+          refuse --test gpu_render --
+          refuse --lib -- gpu
+          refuse --test cli -- gpu
       - name: Compare particle states bit for bit
         if: ${{ !cancelled() }}
         run: |

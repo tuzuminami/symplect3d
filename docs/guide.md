@@ -569,7 +569,7 @@ On an Apple M3 Pro through Metal, frame 0 took this long (CPU with 11 threads / 
 | 1920×1080, 4 | 214.2 / 98.6 | 656.8 / 165.3 |
 | 3840×2160, 4 | 841.0 / 385.3 | 2651.8 / 638.3 |
 
-At 640×360 with 1 sample, the GPU is slower for the sunset scene. Other programs were running during the measurement. The first frame of a process also compiles the shader. In these eight comparisons, PSNR was at least 70.6 dB, SSIM at least 0.99998, at most 0.0005% of the pixels differed by over 2 code values and at most 2 pixels showed another surface. The largest difference of a channel was 165. Vulkan, DirectX 12, OpenGL ES and GPUs from other vendors remain untested for renders.
+At 640×360 with 1 sample, the GPU is slower for the sunset scene. Other programs were running during the measurement. The first frame of a process also compiles the shader. In these eight comparisons, PSNR was at least 70.6 dB, SSIM at least 0.99998, at most 0.0005% of the pixels differed by over 2 code values and at most 2 pixels showed another surface. The largest difference of a channel was 165. On real GPUs, Vulkan, DirectX 12, OpenGL ES and other vendors remain untested for renders.
 
 ### Synthesize natural ambience and encode a preview
 
