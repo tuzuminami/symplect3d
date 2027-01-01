@@ -12,6 +12,9 @@ use super::{SceneError, MAX_DEFINITIONS, MAX_NAME_BYTES, MAX_PROFILE_VERTICES, M
 const METRES_PER_MM: f32 = 0.001;
 const RADIANS_PER_DEGREE: f32 = std::f32::consts::PI / 180.0;
 
+/// The name that only the ground of a scene can have.
+const GROUND: &str = "ground";
+
 /// What a definition is, which decides where its name can be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -125,8 +128,12 @@ fn record<'a>(
         let reason = "'schema_version' is reserved for the header, which appears once";
         return Err(name.pos.error(reason));
     }
-    if !lex::is_identifier(name.text) {
-        let reason = format!("{} is not a valid name", quote(name.text));
+    if !lex::is_name(name.text) {
+        let reason = format!(
+            "{} is not a valid name: use a lowercase letter, then lowercase letters, \
+             digits or '_'",
+            quote(name.text)
+        );
         return Err(name.pos.error(reason));
     }
     if name.text.len() > MAX_NAME_BYTES {
@@ -146,6 +153,10 @@ fn record<'a>(
         );
         return Err(op.pos.error(reason));
     };
+    if name.text == GROUND && kind != Kind::Shape {
+        let reason = format!("'{GROUND}' is reserved for the ground, which is a shape");
+        return Err(name.pos.error(reason));
+    }
     let mut fields: Vec<Field> = Vec::new();
     for word in words {
         let (key, value) = lex::key_value(word)?;
@@ -753,7 +764,7 @@ fn camera(values: &Values) -> Result<Camera, SceneError> {
     let eye = values.point("eye")?;
     let target = values.point("target")?;
     let fov = values.scalar("fov", field_of_view)?;
-    let up = values.optional("up", [0.0, 1.0, 0.0], direction)?;
+    let up = values.optional("up", [0.0, 0.0, 1.0], direction)?;
     // Judged on the coordinates in metres that the renderer gets, in f64 so that
     // no square overflows.
     let [from, to] = [metres(eye), metres(target)];
@@ -775,7 +786,7 @@ fn camera(values: &Values) -> Result<Camera, SceneError> {
             Some(field) => (field, "'up' is parallel to the view direction"),
             None => (
                 values.need("target")?,
-                "the view is parallel to the default up 0,1,0; give 'up', such as up=0,0,-1",
+                "the view is parallel to the default up 0,0,1; give 'up', such as up=0,1,0",
             ),
         };
         return Err(field.value[0].pos.error(reason));

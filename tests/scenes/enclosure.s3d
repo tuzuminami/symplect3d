@@ -12,6 +12,6 @@ drills place part=drill on=row count=3 seam=30
 body difference a=pocket b=drills show=1
 stud cylinder r=3.5 h=5 pos=0,0,-2 mat=alloy
 studs place part=stud on=row count=3 seam=33 show=1
-front camera eye=160,110,260 target=0,0,0 fov=30
-top camera eye=0,320,0 target=0,0,0 fov=30 up=0,0,-1
-sun light dir=1,2,2 rgb=1,0.96,0.9
+front camera eye=110,-200,220 target=0,0,0 fov=30
+top camera eye=0,0,320 target=0,0,0 fov=30 up=0,1,0
+sun light dir=1,-1,2 rgb=1,0.96,0.9

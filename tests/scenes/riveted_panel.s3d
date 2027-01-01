@@ -15,5 +15,5 @@ marks union a=streak b=drip show=1
 soft smooth_union a=streak b=drip k=0.5
 wrap band center=0,0,-40 r=120 start=60 angle=60 h=20
 ticks place part=rivet on=wrap count=4,1 seam=2,2
-view camera eye=140,90,300 target=0,0,0 fov=33
-sun light dir=-2,3,2
+view camera eye=90,-170,260 target=0,0,0 fov=33
+sun light dir=-2,-2,3

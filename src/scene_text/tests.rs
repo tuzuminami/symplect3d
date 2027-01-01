@@ -14,8 +14,8 @@ row line a=-50,0,0 b=50,0,0 rot=0,0,90
 pins place part=pin on=row spacing=10 seam=6
 area patch center=0,0,0 size=90,40
 grid place part=pin on=area count=3,2 seam=0,1
-view camera eye=0,0,100 target=0,0,0 fov=40
-sun light dir=0,1,0
+view camera eye=0,-100,0 target=0,0,0 fov=40
+sun light dir=0,0,1
 ";
 
 #[test]
@@ -85,11 +85,11 @@ fn records_hold_typed_values_names_and_positions() {
     let Item::Camera(view) = &spec.definitions[8].item else {
         panic!("view is a camera");
     };
-    assert_eq!((view.fov, view.up), (40.0, [0.0, 1.0, 0.0]));
+    assert_eq!((view.fov, view.up), (40.0, [0.0, 0.0, 1.0]));
     let Item::Light(sun) = &spec.definitions[9].item else {
         panic!("sun is a light");
     };
-    assert_eq!((sun.dir, sun.rgb), ([0.0, 1.0, 0.0], [1.0; 3]));
+    assert_eq!((sun.dir, sun.rgb), ([0.0, 0.0, 1.0], [1.0; 3]));
 }
 
 #[test]

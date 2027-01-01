@@ -1,12 +1,12 @@
 schema_version 1
 sandstone mat rgb=0.6,0.5,0.38 rough=0.85 spec=0.03
-step_low box size=2200,120,900 pos=0,60,300 bevel=10 mat=sandstone show=1
-step_high box size=2000,120,600 pos=0,180,150 bevel=10 mat=sandstone show=1
-post box size=260,1500,320 bevel=9 mat=sandstone
-lintel_line line a=-900,1000,0 b=900,1000,0
+step_low box size=2200,900,120 pos=0,-300,60 bevel=10 mat=sandstone show=1
+step_high box size=2000,600,120 pos=0,-150,180 bevel=10 mat=sandstone show=1
+post box size=260,320,1500 bevel=9 mat=sandstone
+lintel_line line a=-900,0,1000 b=900,0,1000
 posts place part=post on=lintel_line count=2 seam=1100 show=1
-curve arc center=0,1750,0 r=700 start=0 angle=180
+curve arc center=0,0,1750 r=700 start=0 angle=180 rot=90,0,0
 voussoir box size=140,300,260 bevel=6 mat=sandstone
 vault place part=voussoir on=curve count=11 seam=36 show=1
-view camera eye=2200,1800,5000 target=0,1200,0 fov=38
-sun light dir=-1,2,1
+view camera eye=2200,-5000,1800 target=0,0,1200 fov=38
+sun light dir=-1,-1,2

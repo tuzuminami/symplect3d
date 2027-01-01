@@ -20,7 +20,7 @@ const EXAMPLES: [(&str, &str); 4] = [
 /// Lines 1 to 8 of the scenes with a fault, which starts on line 9.
 const BASE: &str = "schema_version 1
 ball sphere r=10 show=1
-cam camera eye=0,0,100 target=0,0,0 fov=40
+cam camera eye=0,-100,0 target=0,0,0 fov=40
 sun light dir=1,1,1
 paint mat rgb=1,0,0 rough=0.5
 square profile xy=0,0,1,0,1,1,0,1
@@ -67,7 +67,7 @@ fn examples_of_the_benchmark_tasks_are_accepted() {
 #[test]
 fn layout_does_not_matter() {
     let spaced = "\n\r\n  schema_version \t 1  \r\n\n\tball   sphere\tr=10 show=1\t\r\n\
-                  cam camera eye=0,0,100 target=0,0,0 fov=40\r\nsun light dir=1,1,1";
+                  cam camera eye=0,-100,0 target=0,0,0 fov=40\r\nsun light dir=1,1,1";
     let summary = check(spaced.as_bytes()).unwrap();
     assert_eq!((summary.definitions, summary.shown.len()), (3, 1));
     // Columns count the bytes of the line, with its indentation.
@@ -118,6 +118,52 @@ fn malformed_lines_are_refused() {
     assert_line_refused("b sphere r=1=2", 12, "not a number or a name");
     assert_line_refused("b sphere r=.5", 12, "not a number or a name");
     assert_line_refused("b sphere r=1 pos=0,+1,0", 20, "not a number or a name");
+}
+
+#[test]
+fn names_are_lowercase_words() {
+    for name in ["a", "a1", "a_b_2", "z__"] {
+        let text = format!("{BASE}{name} sphere r=1\n");
+        assert!(check(text.as_bytes()).is_ok(), "{name}");
+    }
+    for name in ["Ball2", "bAll", "B", "_b", "1b", "b-c", "b.c"] {
+        assert_line_refused(&format!("{name} sphere r=1"), 1, "not a valid name");
+    }
+    // Keys are not names of objects and keep their own message.
+    assert_line_refused("b sphere R=1", 10, "unknown key 'R'");
+}
+
+#[test]
+fn only_a_shape_can_be_the_ground() {
+    let slab = "ground box size=500,500,10 pos=0,0,-20";
+    for shown in ["", " show=1"] {
+        let text = format!("{BASE}{slab}{shown}\n");
+        assert!(check(text.as_bytes()).is_ok(), "{shown}");
+    }
+    for other in [
+        "ground mat rgb=0,0,0 rough=1",
+        "ground profile xy=0,0,1,0,0,1",
+        "ground line a=0,0,0 b=1,0,0",
+        "ground patch center=0,0,0 size=1,1",
+        "ground camera eye=0,-9,0 target=0,0,0 fov=40",
+        "ground light dir=0,0,1",
+    ] {
+        assert_line_refused(other, 1, "reserved for the ground");
+    }
+}
+
+#[test]
+fn z_is_up_unless_a_camera_says_otherwise() {
+    // Looking along Y leaves the default up free, and looking along Z does not.
+    let along_y = format!("{BASE}c camera eye=0,-9,0 target=0,0,0 fov=40\n");
+    assert!(check(along_y.as_bytes()).is_ok());
+    assert_line_refused(
+        "c camera eye=0,0,-9 target=0,0,0 fov=40",
+        28,
+        "default up 0,0,1",
+    );
+    let from_above = format!("{BASE}c camera eye=0,0,9 target=0,0,0 fov=40 up=0,1,0\n");
+    assert!(check(from_above.as_bytes()).is_ok());
 }
 
 #[test]
@@ -198,20 +244,20 @@ fn values_outside_their_range_are_refused() {
         ("m mat rgb=0,1.1,0 rough=0.5", 13, "from 0 to 1"),
         ("m mat rgb=0,0,0 rough=0.01", 23, "from 0.05 to 1"),
         ("m mat rgb=0,0,0 rough=1 metal=-0.1", 31, "from 0 to 1"),
-        ("c camera eye=0,0,1 target=0,0,0 fov=180", 37, "below 180"),
+        ("c camera eye=0,1,0 target=0,0,0 fov=180", 37, "below 180"),
         (
             "c camera eye=1,2,3 target=1,2,3 fov=40",
             27,
             "the same point",
         ),
-        ("c camera eye=0,9,0 target=0,0,0 fov=40", 27, "default up"),
+        ("c camera eye=0,0,9 target=0,0,0 fov=40", 27, "default up"),
         (
-            "c camera eye=0,0,9 target=0,0,0 fov=40 up=0,0,-2",
+            "c camera eye=0,9,0 target=0,0,0 fov=40 up=0,-2,0",
             43,
             "parallel",
         ),
         (
-            "c camera eye=0,0,9 target=0,0,0 fov=40 up=0,0,0",
+            "c camera eye=0,9,0 target=0,0,0 fov=40 up=0,0,0",
             43,
             "cannot be zero",
         ),
@@ -363,7 +409,7 @@ fn cycles_are_refused_at_the_reference_that_closes_them() {
 fn a_scene_needs_a_shown_shape_a_camera_and_a_light() {
     let (ball, cam, sun) = (
         "ball sphere r=1 show=1\n",
-        "cam camera eye=0,0,9 target=0,0,0 fov=40\n",
+        "cam camera eye=0,-9,0 target=0,0,0 fov=40\n",
         "sun light dir=1,1,1\n",
     );
     let scene = |parts: &[&str]| format!("schema_version 1\n{}", parts.concat());

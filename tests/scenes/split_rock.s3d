@@ -3,12 +3,12 @@ basalt mat rgb=0.2,0.2,0.22 rough=0.9
 foot profile xy=-100,-70,80,-75,110,35,5,90,-90,60
 waist profile xy=-110,-50,60,-80,120,45,15,75,-80,85
 crown profile xy=-50,-35,50,-35,60,20,10,50,-70,25
-stack loft sections=foot,waist,crown heights=0,90,160 twist=10 end_scale=0.9 rot=-90,0,0 mat=basalt
-notch box size=70,70,70 pos=85,120,25 rot=15,20,30
+stack loft sections=foot,waist,crown heights=0,90,160 twist=10 end_scale=0.9 mat=basalt
+notch box size=70,70,70 pos=85,-25,120 rot=15,20,30
 cut difference a=stack b=notch bevel=1.5
 slit profile xy=-1.5,-20,1.5,-20,1.5,20,-1.5,20
-seam_path path xyz=-20,170,0,-10,120,0,-28,70,0 normal=0,0,1
+seam_path path xyz=-20,0,170,-10,0,120,-28,0,70 normal=0,-1,0
 fissure sweep profile=slit path=seam_path
 rock difference a=cut b=fissure show=1
-view camera eye=230,320,340 target=0,70,0 fov=40
-sun light dir=-1,3,2
+view camera eye=230,-340,320 target=0,0,70 fov=40
+sun light dir=-1,-2,3

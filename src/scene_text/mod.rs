@@ -8,7 +8,7 @@
 //! ```
 //! let text = "schema_version 1\n\
 //!             ball sphere r=20 show=1\n\
-//!             cam camera eye=0,0,300 target=0,0,0 fov=35\n\
+//!             cam camera eye=0,-300,0 target=0,0,0 fov=35\n\
 //!             sun light dir=-2,3,1\n";
 //! let summary = symplect3d::scene_text::check(text.as_bytes()).unwrap();
 //! assert_eq!(summary.cameras, ["cam"]);
@@ -22,8 +22,16 @@
 //! The first line that is not blank is `schema_version 1`. Every other line is blank
 //! or defines one object as `name op key=value ...`, with no spaces inside a value
 //! and `,` between the elements of a list. There are no comments, expressions or
-//! includes. Lengths are in millimetres, angles in degrees and colors linear RGB.
-//! A name can be used before the line that defines it.
+//! includes. A name can be used before the line that defines it.
+//!
+//! Coordinates are right-handed with Z up, and the front of a scene is seen from -Y.
+//! Lengths are in millimetres, angles in degrees and colors linear RGB. Conversion to
+//! metres belongs to the output that needs it, such as the planned `scene evidence`.
+//! The default `up` of a camera is `0,0,1`.
+//!
+//! A name is `[a-z][a-z0-9_]{0,63}`. The name `ground` is reserved for the ground of
+//! the scene, which has to be a shape. The limit on how high the ground may reach is
+//! not checked yet.
 
 use std::fmt;
 

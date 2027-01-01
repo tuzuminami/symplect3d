@@ -110,7 +110,15 @@ pub(super) fn words(
     }))
 }
 
-/// `[A-Za-z_][A-Za-z0-9_]*`
+/// `[a-z][a-z0-9_]*`, the name of an object. Its length is checked apart.
+pub(super) fn is_name(text: &str) -> bool {
+    text.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// `[A-Za-z_][A-Za-z0-9_]*`, a key or a word in a value.
 pub(super) fn is_identifier(text: &str) -> bool {
     text.bytes()
         .next()
