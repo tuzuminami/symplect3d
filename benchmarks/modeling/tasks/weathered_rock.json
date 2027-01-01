@@ -1,0 +1,236 @@
+{
+  "schema_version": 1,
+  "id": "weathered_rock",
+  "title": "Weathered boulder with cracks and chipped faces",
+  "purpose": "benchmark",
+  "brief": [
+    "One boulder lies on the ground, as in the reference views. The front is -y.",
+    "rock: a single closed object, 1.200 wide (x), 0.900 deep (y) and 0.750 high (z). It is sunk 0.040 into the ground, so it spans z = -0.040 to z = 0.710. Its bounding box is centred at x = 0, y = 0.",
+    "The outline follows the reference views: broad and blunt, with flat broken planes that cut a rounded mass. It is neither a ball nor a box.",
+    "At least two long cracks run across the front. They are real cuts in the shape, 0.010 to 0.030 wide and more than 0.015 deep.",
+    "Several corners are chipped off and leave flat faces with sharper borders. Smaller relief covers the rest.",
+    "Look: natural stone with colour that varies over the surface. Small debris may be added as detail_ objects, as long as the silhouettes hold."
+  ],
+  "owner_judges": [
+    "It reads as a natural rock, not as noise on a ball.",
+    "Cracks and chipped faces look broken, not modelled."
+  ],
+  "limits": {"active_s": 3600, "fresh_tokens": 400000, "revisions": 30},
+  "size": {"final": [1280, 960], "preview": [640, 480]},
+  "views": [
+    {
+      "name": "front",
+      "projection": "orthographic",
+      "position": [0, -5, 0.34],
+      "target": [0, 0, 0.34],
+      "up": [0, 0, 1],
+      "height_m": 1.0
+    },
+    {
+      "name": "right",
+      "projection": "orthographic",
+      "position": [5, 0, 0.34],
+      "target": [0, 0, 0.34],
+      "up": [0, 0, 1],
+      "height_m": 1.0
+    },
+    {
+      "name": "top",
+      "projection": "orthographic",
+      "position": [0, 0, 5],
+      "target": [0, 0, 0],
+      "up": [0, 1, 0],
+      "height_m": 1.15
+    },
+    {
+      "name": "hero",
+      "projection": "perspective",
+      "position": [-1.7, -2.9, 1.35],
+      "target": [0, 0, 0.3],
+      "up": [0, 0, 1],
+      "fov_y_deg": 21,
+      "render": true
+    },
+    {
+      "name": "detail",
+      "projection": "perspective",
+      "position": [0.55, -1.6, 0.75],
+      "target": [0.05, -0.3, 0.36],
+      "up": [0, 0, 1],
+      "fov_y_deg": 32,
+      "render": true
+    }
+  ],
+  "parts": [{"part": "rock", "count": [1, 1]}],
+  "checks": [
+    {
+      "id": "rock width",
+      "type": "extent",
+      "part": "rock",
+      "axis": "x",
+      "measure": "size",
+      "value": 1.2,
+      "tol": 0.03
+    },
+    {
+      "id": "rock depth",
+      "type": "extent",
+      "part": "rock",
+      "axis": "y",
+      "measure": "size",
+      "value": 0.9,
+      "tol": 0.03
+    },
+    {
+      "id": "rock height",
+      "type": "extent",
+      "part": "rock",
+      "axis": "z",
+      "measure": "size",
+      "value": 0.75,
+      "tol": 0.03
+    },
+    {
+      "id": "rock sunk into the ground",
+      "type": "extent",
+      "part": "rock",
+      "axis": "z",
+      "measure": "min",
+      "value": -0.04,
+      "tol": 0.015
+    },
+    {
+      "id": "rock centred in x",
+      "type": "extent",
+      "part": "rock",
+      "axis": "x",
+      "measure": "center",
+      "value": 0,
+      "tol": 0.02
+    },
+    {
+      "id": "rock centred in y",
+      "type": "extent",
+      "part": "rock",
+      "axis": "y",
+      "measure": "center",
+      "value": 0,
+      "tol": 0.02
+    },
+    {
+      "id": "mass of the rock",
+      "type": "solid",
+      "parts": ["rock"],
+      "min": [-0.6, -0.45, -0.04],
+      "max": [0.6, 0.45, 0.71],
+      "fill": [0.45, 0.75]
+    },
+    {
+      "id": "cracks on the front",
+      "type": "relief",
+      "parts": ["rock"],
+      "side": "-y",
+      "window": [[-0.4, 0.08], [0.4, 0.55]],
+      "step_m": 0.004,
+      "square_m": 0.08,
+      "depth_m": 0.008,
+      "share": [0.01, 0.15]
+    },
+    {"id": "no intersection", "type": "no_intersection", "tol": 0.0015},
+    {"id": "silhouette front", "type": "silhouette", "view": "front", "min_iou": 0.9},
+    {"id": "silhouette right", "type": "silhouette", "view": "right", "min_iou": 0.9},
+    {"id": "silhouette top", "type": "silhouette", "view": "top", "min_iou": 0.9},
+    {"id": "silhouette hero", "type": "silhouette", "view": "hero", "min_iou": 0.9}
+  ],
+  "reference": {
+    "parts": [
+      {
+        "part": "rock",
+        "bounds": [[-0.62, -0.47, -0.05], [0.62, 0.47, 0.73]],
+        "cell_m": 0.01,
+        "ops": [
+          {
+            "op": "add",
+            "shape": "ellipsoid",
+            "center": [0, 0, 0.235],
+            "radii": [0.655, 0.5, 0.525]
+          },
+          {
+            "op": "noise",
+            "amplitude": 0.075,
+            "scale": 0.42,
+            "seed": 11
+          },
+          {
+            "op": "keep",
+            "shape": "half_space",
+            "normal": [-0.62, -0.5, 0.6],
+            "offset": 0.49
+          },
+          {
+            "op": "keep",
+            "shape": "half_space",
+            "normal": [0.7, -0.5, 0.51],
+            "offset": 0.475
+          },
+          {
+            "op": "keep",
+            "shape": "half_space",
+            "normal": [0.2, 0.6, 0.77],
+            "offset": 0.56
+          },
+          {
+            "op": "keep",
+            "shape": "half_space",
+            "normal": [-0.9, 0.3, 0.3],
+            "offset": 0.555
+          },
+          {
+            "op": "keep",
+            "shape": "half_space",
+            "normal": [0.35, -0.9, -0.25],
+            "offset": 0.37
+          },
+          {
+            "op": "noise",
+            "amplitude": 0.016,
+            "scale": 0.13,
+            "seed": 3
+          },
+          {
+            "op": "noise",
+            "amplitude": 0.006,
+            "scale": 0.05,
+            "seed": 5
+          },
+          {
+            "op": "keep",
+            "shape": "box",
+            "min": [-0.6, -0.45, -0.04],
+            "max": [0.6, 0.45, 0.71]
+          },
+          {
+            "op": "crack",
+            "normal": [0.9, 0.1, 0.42],
+            "offset": 0.11,
+            "width": 0.02,
+            "depth": 0.045,
+            "bend": 0.05,
+            "bend_scale": 0.16,
+            "seed": 7
+          },
+          {
+            "op": "crack",
+            "normal": [-0.3, 0.05, 0.95],
+            "offset": 0.3,
+            "width": 0.016,
+            "depth": 0.035,
+            "bend": 0.05,
+            "bend_scale": 0.19,
+            "seed": 9
+          }
+        ]
+      }
+    ]
+  }
+}

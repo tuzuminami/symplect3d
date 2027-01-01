@@ -1,0 +1,476 @@
+{
+  "schema_version": 1,
+  "id": "sf_housing",
+  "title": "Panelled science-fiction equipment housing",
+  "purpose": "benchmark",
+  "brief": [
+    "A hard-surface equipment housing, seen from the front (-y).",
+    "body: a box 0.480 wide (x), 0.300 deep (y) and 0.240 high (z), centred at x = 0, y = 0, from z = 0.030 to z = 0.270. All its outer edges have a flat 45 degree chamfer of 0.012.",
+    "rail_1 and rail_2: two feet, each 0.400 x 0.040 x 0.030, long side along x, from z = 0 to z = 0.030, centred at y = -0.100 and y = 0.100.",
+    "panel_1 to panel_3: three plates on top of the body, each 0.140 x 0.240 x 0.006, centred at x = -0.150, 0 and 0.150, with seams of 0.010 between them.",
+    "The front face has one rectangular cut-out from x = -0.180 to 0.020 and z = 0.100 to 0.200, with a flat floor 0.060 behind the front face.",
+    "bolt_1 to bolt_8: round bolt heads of radius 0.008 and height 0.005. Each one sits on the floor of its own round recess of radius 0.011 and depth 0.008 in the front face, so its top lies 0.003 behind the front face. Bolt axes run along y at (x, z) = (-0.205, 0.065), (-0.205, 0.235), (0.205, 0.065), (0.205, 0.235), (0.060, 0.100), (0.060, 0.200), (0.160, 0.100) and (0.160, 0.200).",
+    "Look: painted metal with believable wear on edges, darker bolts, and a sense of purpose inside the cut-out. Extra pieces may be added as detail_ objects if they keep every dimension and silhouette."
+  ],
+  "owner_judges": [
+    "Crisp, believable hard-surface shapes at every stage.",
+    "Material reads as painted and worn metal."
+  ],
+  "limits": {"active_s": 3600, "fresh_tokens": 400000, "revisions": 30},
+  "size": {"final": [1280, 960], "preview": [640, 480]},
+  "views": [
+    {
+      "name": "front",
+      "projection": "orthographic",
+      "position": [0, -3, 0.14],
+      "target": [0, 0, 0.14],
+      "up": [0, 0, 1],
+      "height_m": 0.4
+    },
+    {
+      "name": "right",
+      "projection": "orthographic",
+      "position": [3, 0, 0.14],
+      "target": [0, 0, 0.14],
+      "up": [0, 0, 1],
+      "height_m": 0.4
+    },
+    {
+      "name": "top",
+      "projection": "orthographic",
+      "position": [0, 0, 3],
+      "target": [0, 0, 0],
+      "up": [0, 1, 0],
+      "height_m": 0.44
+    },
+    {
+      "name": "hero",
+      "projection": "perspective",
+      "position": [-0.72, -1.18, 0.66],
+      "target": [0, 0, 0.125],
+      "up": [0, 0, 1],
+      "fov_y_deg": 25,
+      "render": true
+    },
+    {
+      "name": "detail",
+      "projection": "perspective",
+      "position": [0.02, -0.62, 0.3],
+      "target": [-0.05, -0.13, 0.15],
+      "up": [0, 0, 1],
+      "fov_y_deg": 30,
+      "render": true
+    }
+  ],
+  "parts": [
+    {"part": "body", "count": [1, 1]},
+    {"part": "rail", "count": [2, 2]},
+    {"part": "panel", "count": [3, 3]},
+    {"part": "bolt", "count": [8, 8]}
+  ],
+  "checks": [
+    {
+      "id": "body width",
+      "type": "extent",
+      "part": "body",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.48,
+      "tol": 0.002
+    },
+    {
+      "id": "body depth",
+      "type": "extent",
+      "part": "body",
+      "axis": "y",
+      "measure": "size",
+      "value": 0.3,
+      "tol": 0.002
+    },
+    {
+      "id": "body height",
+      "type": "extent",
+      "part": "body",
+      "axis": "z",
+      "measure": "size",
+      "value": 0.24,
+      "tol": 0.002
+    },
+    {
+      "id": "body base",
+      "type": "extent",
+      "part": "body",
+      "axis": "z",
+      "measure": "min",
+      "value": 0.03,
+      "tol": 0.002
+    },
+    {
+      "id": "body centred in x",
+      "type": "extent",
+      "part": "body",
+      "axis": "x",
+      "measure": "center",
+      "value": 0,
+      "tol": 0.002
+    },
+    {
+      "id": "body centred in y",
+      "type": "extent",
+      "part": "body",
+      "axis": "y",
+      "measure": "center",
+      "value": 0,
+      "tol": 0.002
+    },
+    {
+      "id": "chamfer cut, right",
+      "type": "solid",
+      "parts": ["body"],
+      "min": [0.2345, -0.12, 0.2645],
+      "max": [0.24, 0.12, 0.27],
+      "fill": [0, 0.15]
+    },
+    {
+      "id": "chamfer cut, left",
+      "type": "solid",
+      "parts": ["body"],
+      "min": [-0.24, -0.12, 0.2645],
+      "max": [-0.2345, 0.12, 0.27],
+      "fill": [0, 0.15]
+    },
+    {
+      "id": "chamfer not too large, right",
+      "type": "solid",
+      "parts": ["body"],
+      "min": [0.229, -0.12, 0.259],
+      "max": [0.233, 0.12, 0.263],
+      "fill": [0.85, 1]
+    },
+    {
+      "id": "chamfer not too large, left",
+      "type": "solid",
+      "parts": ["body"],
+      "min": [-0.233, -0.12, 0.259],
+      "max": [-0.229, 0.12, 0.263],
+      "fill": [0.85, 1]
+    },
+    {
+      "id": "rails on the ground",
+      "type": "extent",
+      "part": "rail",
+      "axis": "z",
+      "measure": "min",
+      "value": 0,
+      "tol": 0.001,
+      "each": true
+    },
+    {
+      "id": "rail height",
+      "type": "extent",
+      "part": "rail",
+      "axis": "z",
+      "measure": "size",
+      "value": 0.03,
+      "tol": 0.002,
+      "each": true
+    },
+    {
+      "id": "rail length",
+      "type": "extent",
+      "part": "rail",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.4,
+      "tol": 0.003,
+      "each": true
+    },
+    {
+      "id": "rail width",
+      "type": "extent",
+      "part": "rail",
+      "axis": "y",
+      "measure": "size",
+      "value": 0.04,
+      "tol": 0.002,
+      "each": true
+    },
+    {
+      "id": "rail places",
+      "type": "positions",
+      "part": "rail",
+      "axes": ["x", "y"],
+      "at": [[0, -0.1], [0, 0.1]],
+      "tol": 0.003
+    },
+    {
+      "id": "panel width",
+      "type": "extent",
+      "part": "panel",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.14,
+      "tol": 0.002,
+      "each": true
+    },
+    {
+      "id": "panel depth",
+      "type": "extent",
+      "part": "panel",
+      "axis": "y",
+      "measure": "size",
+      "value": 0.24,
+      "tol": 0.002,
+      "each": true
+    },
+    {
+      "id": "panel thickness",
+      "type": "extent",
+      "part": "panel",
+      "axis": "z",
+      "measure": "size",
+      "value": 0.006,
+      "tol": 0.0015,
+      "each": true
+    },
+    {
+      "id": "panels on the body",
+      "type": "extent",
+      "part": "panel",
+      "axis": "z",
+      "measure": "min",
+      "value": 0,
+      "tol": 0.0015,
+      "each": true,
+      "relative_to": {"part": "body", "measure": "max"}
+    },
+    {
+      "id": "panel seams",
+      "type": "gap",
+      "part": "panel",
+      "axis": "x",
+      "value": 0.01,
+      "tol": 0.002
+    },
+    {
+      "id": "cut-out floor",
+      "type": "level",
+      "parts": ["body"],
+      "side": "-y",
+      "window": [[-0.172, 0.108], [0.012, 0.192]],
+      "step_m": 0.002,
+      "value": -0.09,
+      "tol": 0.003,
+      "min_share": 0.98
+    },
+    {
+      "id": "front face beside the cut-out",
+      "type": "level",
+      "parts": ["body"],
+      "side": "-y",
+      "window": [[0.03, 0.115], [0.2, 0.185]],
+      "step_m": 0.002,
+      "value": -0.15,
+      "tol": 0.002,
+      "min_share": 0.97
+    },
+    {
+      "id": "front face below the cut-out",
+      "type": "level",
+      "parts": ["body"],
+      "side": "-y",
+      "window": [[-0.18, 0.046], [0.02, 0.092]],
+      "step_m": 0.002,
+      "value": -0.15,
+      "tol": 0.002,
+      "min_share": 0.97
+    },
+    {
+      "id": "bolt tops",
+      "type": "extent",
+      "part": "bolt",
+      "axis": "y",
+      "measure": "min",
+      "value": -0.147,
+      "tol": 0.0015,
+      "each": true
+    },
+    {
+      "id": "bolt diameter",
+      "type": "extent",
+      "part": "bolt",
+      "axis": "x",
+      "measure": "size",
+      "value": 0.016,
+      "tol": 0.0015,
+      "each": true
+    },
+    {
+      "id": "bolt places",
+      "type": "positions",
+      "part": "bolt",
+      "axes": ["x", "z"],
+      "at": [
+        [-0.205, 0.065], [-0.205, 0.235], [0.205, 0.065], [0.205, 0.235],
+        [0.06, 0.1], [0.06, 0.2], [0.16, 0.1], [0.16, 0.2]
+      ],
+      "tol": 0.003
+    },
+    {
+      "id": "bolt recesses",
+      "type": "level",
+      "parts": ["body"],
+      "side": "-y",
+      "at": [
+        [-0.205, 0.065], [-0.205, 0.235], [0.205, 0.065], [0.205, 0.235],
+        [0.06, 0.1], [0.06, 0.2], [0.16, 0.1], [0.16, 0.2]
+      ],
+      "window": [[-0.007, -0.007], [0.007, 0.007]],
+      "step_m": 0.001,
+      "value": -0.142,
+      "tol": 0.0015,
+      "min_share": 0.95
+    },
+    {"id": "no intersection", "type": "no_intersection", "tol": 0.0015},
+    {"id": "silhouette front", "type": "silhouette", "view": "front", "min_iou": 0.97},
+    {"id": "silhouette right", "type": "silhouette", "view": "right", "min_iou": 0.97},
+    {"id": "silhouette top", "type": "silhouette", "view": "top", "min_iou": 0.97},
+    {"id": "silhouette hero", "type": "silhouette", "view": "hero", "min_iou": 0.97}
+  ],
+  "reference": {
+    "parts": [
+      {
+        "part": "body",
+        "bounds": [[-0.24, -0.15, 0.03], [0.24, 0.15, 0.27]],
+        "cell_m": 0.003,
+        "ops": [
+          {
+            "op": "add",
+            "shape": "box",
+            "min": [-0.24, -0.15, 0.03],
+            "max": [0.24, 0.15, 0.27],
+            "chamfer": 0.012
+          },
+          {
+            "op": "cut",
+            "shape": "box",
+            "min": [-0.18, -0.16, 0.1],
+            "max": [0.02, -0.09, 0.2]
+          },
+          {
+            "op": "cut",
+            "shape": "cylinder",
+            "center": [-0.205, -0.151, 0.065],
+            "axis": "y",
+            "radius": 0.011,
+            "length": 0.018
+          },
+          {
+            "op": "cut",
+            "shape": "cylinder",
+            "center": [-0.205, -0.151, 0.235],
+            "axis": "y",
+            "radius": 0.011,
+            "length": 0.018
+          },
+          {
+            "op": "cut",
+            "shape": "cylinder",
+            "center": [0.205, -0.151, 0.065],
+            "axis": "y",
+            "radius": 0.011,
+            "length": 0.018
+          },
+          {
+            "op": "cut",
+            "shape": "cylinder",
+            "center": [0.205, -0.151, 0.235],
+            "axis": "y",
+            "radius": 0.011,
+            "length": 0.018
+          },
+          {
+            "op": "cut",
+            "shape": "cylinder",
+            "center": [0.06, -0.151, 0.1],
+            "axis": "y",
+            "radius": 0.011,
+            "length": 0.018
+          },
+          {
+            "op": "cut",
+            "shape": "cylinder",
+            "center": [0.06, -0.151, 0.2],
+            "axis": "y",
+            "radius": 0.011,
+            "length": 0.018
+          },
+          {
+            "op": "cut",
+            "shape": "cylinder",
+            "center": [0.16, -0.151, 0.1],
+            "axis": "y",
+            "radius": 0.011,
+            "length": 0.018
+          },
+          {
+            "op": "cut",
+            "shape": "cylinder",
+            "center": [0.16, -0.151, 0.2],
+            "axis": "y",
+            "radius": 0.011,
+            "length": 0.018
+          }
+        ]
+      },
+      {
+        "part": "rail",
+        "bounds": [[-0.2, -0.02, 0], [0.2, 0.02, 0.03]],
+        "cell_m": 0.004,
+        "at": [[0, -0.1, 0], [0, 0.1, 0]],
+        "ops": [
+          {
+            "op": "add",
+            "shape": "box",
+            "min": [-0.2, -0.02, 0],
+            "max": [0.2, 0.02, 0.03]
+          }
+        ]
+      },
+      {
+        "part": "panel",
+        "bounds": [[-0.07, -0.12, 0.27], [0.07, 0.12, 0.276]],
+        "cell_m": 0.002,
+        "at": [[-0.15, 0, 0], [0, 0, 0], [0.15, 0, 0]],
+        "ops": [
+          {
+            "op": "add",
+            "shape": "box",
+            "min": [-0.07, -0.12, 0.27],
+            "max": [0.07, 0.12, 0.276]
+          }
+        ]
+      },
+      {
+        "part": "bolt",
+        "bounds": [[-0.008, -0.147, -0.008], [0.008, -0.142, 0.008]],
+        "cell_m": 0.00125,
+        "at": [
+          [-0.205, 0, 0.065], [-0.205, 0, 0.235], [0.205, 0, 0.065],
+          [0.205, 0, 0.235], [0.06, 0, 0.1], [0.06, 0, 0.2],
+          [0.16, 0, 0.1], [0.16, 0, 0.2]
+        ],
+        "ops": [
+          {
+            "op": "add",
+            "shape": "cylinder",
+            "center": [0, -0.1445, 0],
+            "axis": "y",
+            "radius": 0.008,
+            "length": 0.005
+          }
+        ]
+      }
+    ]
+  }
+}
