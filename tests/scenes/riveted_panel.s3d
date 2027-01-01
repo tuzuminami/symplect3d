@@ -1,0 +1,19 @@
+schema_version 1
+iron mat rgb=0.25,0.26,0.27 rough=0.55 metal=0.7
+rust mat rgb=0.4,0.15,0.05 rough=0.9
+sheet box size=80,100,6 bevel=0.8 mat=iron
+base line a=-90,0,0 b=90,0,0
+sheets place part=sheet on=base count=2 seam=3
+bump sphere r=20 pos=30,0,20
+face difference a=sheets b=bump bevel=0.8 show=1
+field patch center=0,0,3 size=150,90
+rivet sphere r=3
+rivets place part=rivet on=field spacing=18,30 seam=12,24 mat=iron show=1
+streak capsule a=10,34,2 b=10,8,2 r=1 mat=rust
+drip capsule a=-10,-16,2 b=-11,-38,2 r=1.2 mat=rust
+marks union a=streak b=drip show=1
+soft smooth_union a=streak b=drip k=0.5
+wrap band center=0,0,-40 r=120 start=60 angle=60 h=20
+ticks place part=rivet on=wrap count=4,1 seam=2,2
+view camera eye=140,90,300 target=0,0,0 fov=33
+sun light dir=-2,3,2

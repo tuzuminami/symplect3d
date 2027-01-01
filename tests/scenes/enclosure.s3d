@@ -1,0 +1,17 @@
+schema_version 1
+alloy mat rgb=0.4,0.42,0.45 rough=0.35 metal=0.8
+hull box size=130,70,36 chamfer=2 mat=alloy
+bay box size=50,30,48 bevel=2
+pocket difference a=hull b=bay chamfer=0.8
+cover box size=60,16,1.5 bevel=0.4 mat=alloy
+hinge line a=-62,18,19 b=62,18,19
+covers place part=cover on=hinge count=2 seam=1.5 show=1
+row line a=-60,-24,17 b=60,-24,17
+drill cylinder r=5 h=10
+drills place part=drill on=row count=3 seam=30
+body difference a=pocket b=drills show=1
+stud cylinder r=3.5 h=5 pos=0,0,-2 mat=alloy
+studs place part=stud on=row count=3 seam=33 show=1
+front camera eye=160,110,260 target=0,0,0 fov=30
+top camera eye=0,320,0 target=0,0,0 fov=30 up=0,0,-1
+sun light dir=1,2,2 rgb=1,0.96,0.9

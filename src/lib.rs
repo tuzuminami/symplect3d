@@ -18,6 +18,7 @@
 //! - [`math`], [`backend`], `gpu`
 //! - [`sdf`], [`bvh`], [`mesh`], [`heightmap`]
 //! - [`camera`], [`render`], [`motion`], [`color`]
+//! - [`scene_text`] (scene files: reading and checking, not yet rendering)
 //!
 //! **2. Appearance and light transport**: what light does at surfaces and between them.
 //! - [`material`], [`surface`], [`subsurface`], [`refraction`], [`caustics`], [`medium`]
@@ -87,6 +88,7 @@ pub mod render;
 pub mod rigid;
 pub mod rope;
 pub mod sampling;
+pub mod scene_text;
 pub mod scenes;
 pub mod sdf;
 pub mod sea;

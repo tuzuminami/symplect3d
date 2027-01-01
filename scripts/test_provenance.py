@@ -230,6 +230,12 @@ class ProvenanceTest(unittest.TestCase):
         self.write("addon.whl", "synthetic")
         self.cli("prohibited archive")
 
+    def test_scene_text_is_source_and_is_still_inspected(self):
+        self.write("tests/scenes/part.s3d", "schema_version 1\n")
+        self.cli()
+        (self.root / "tests/scenes/part.s3d").write_bytes(b"data\0")
+        self.cli("unexpected binary")
+
     def test_disguised_media(self):
         self.write("image.rs", "<svg/>")
         self.cli("unexpected SVG")

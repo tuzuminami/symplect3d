@@ -38,7 +38,8 @@ RSW_PIN = ("https://github.com/rin-23/RobustSkinWeightsTransferCode",
            "ef28f6af6e830f49b3e1c3bf175446448f1497d57b5b3b0eabcf7bd4923aecf5")
 # Every file here belongs to the NatuPy port, so a new one needs its own entry.
 NAT_PATHS = ("scripts/convert_natupy.py", "src/soft_tissue.rs", "src/soft_tissue/")
-SOURCE_TYPES = {".rs", ".py", ".cpp", ".h", ".ispc", ".md", ".toml", ".lock", ".yml", ".ipynb"}
+SOURCE_TYPES = {".rs", ".py", ".cpp", ".h", ".ispc", ".md", ".toml", ".lock", ".yml", ".ipynb",
+                ".s3d"}  # Scene files of symplect3d, written by hand.
 ASSET_TYPES = {".jpg", ".webp", ".svg", ".csv", ".json", ".wgsl"}
 LOCAL_DIRS = {".git", ".serena", "out", "target", "tmp", "benchmarks/languages/target"}
 LOCAL_PATH = re.compile(r"/(?:Users|home)/[^/\s]+", re.I)

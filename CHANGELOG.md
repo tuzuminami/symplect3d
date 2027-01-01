@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+### Added
+
+- `scene_text::check` and `symplect3d scene check <file>` read a scene file, a text format that names every object, and check its syntax, names, keys, numbers, value ranges, references, cycles and limits. A fault is reported with its line, column and reason, and the command exits with 2 (`invalid_scene` with `--errors json`). This is the first part of #189: nothing is built or rendered from a scene file yet. (#189)
+
 ## [0.6.1] - 2027-01-02
 
 This release makes the agreement of a GPU with the CPU a file to share and to compare, and CI now runs the GPU code. The images of the built-in scenes and the WAV files of `audio` have the same bytes as in v0.6.0. The default build gains no dependency. No breaking changes.
