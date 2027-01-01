@@ -46,13 +46,15 @@ use crate::sdf::{sd_box, sd_sphere, Hit, SdfSample};
 
 mod crossing;
 
-/// Largest coordinate in m of a point, a ray origin or any place that a solid reaches.
+/// Largest coordinate in m of a point, a ray origin or any place that a solid reaches. It counts
+/// from the origin to either side, so the edges of a box may be twice as long.
 pub const MAX_COORDINATE: f32 = 1_048_576.0;
 /// Smallest edge of a box and smallest radius in m.
 pub const MIN_SIZE: f32 = 1e-6;
 /// A hit is at most this far in m along the ray from the crossing, before its distance is
-/// rounded to `f32`.
-pub const DEPTH_TOLERANCE: f64 = 1e-6;
+/// rounded to `f32`. Nearly all hits are closer by many orders of magnitude. Only a ray along the
+/// top of a ball comes near this, far from the origin.
+pub const DEPTH_TOLERANCE: f64 = 1e-8;
 
 /// Largest number of nested parts. It bounds the recursion and the rounding errors.
 const MAX_DEPTH: u8 = 64;
@@ -85,10 +87,6 @@ pub enum SolidError {
     /// The origin lies beyond [MAX_COORDINATE], the direction is not a unit vector, or the
     /// range is not `0 <= t_min <= t_max`.
     Ray,
-    /// Surfaces follow each other so closely from `t` on that rounding hides their order over
-    /// more than [DEPTH_TOLERANCE]. This takes hundreds of surfaces a few nm apart, far from
-    /// the origin. `surface_id` is one of them. Never treat this as a miss.
-    Unresolved { t: f32, surface_id: u16 },
 }
 
 impl fmt::Display for SolidError {
@@ -102,9 +100,6 @@ impl fmt::Display for SolidError {
             Self::Surfaces => f.write_str("more than 65535 surfaces"),
             Self::Point => write!(f, "point beyond {MAX_COORDINATE} m"),
             Self::Ray => f.write_str("invalid ray or range"),
-            Self::Unresolved { t, surface_id } => {
-                write!(f, "ray unresolved at {t} m near surface {surface_id}")
-            }
         }
     }
 }
@@ -299,7 +294,8 @@ impl Parts {
         Ok(PartId { index, stamp })
     }
 
-    /// A box with its center at the origin and edges of the lengths `size`.
+    /// A box with its center at the origin and edges of the lengths `size`. Half of an edge, which
+    /// is the largest coordinate of the box, may be up to [MAX_COORDINATE].
     pub fn cuboid(&mut self, name: &str, size: Vec3) -> Result<PartId, SolidError> {
         let half = size * 0.5;
         if !(size.cmpge(Vec3::splat(MIN_SIZE)).all() && half.max_element() <= MAX_COORDINATE) {
@@ -585,19 +581,36 @@ impl<'a> Solid<'a> {
     /// The first place where `ray` enters the solid between `t_min` and `t_max`, or leaves it
     /// if it starts inside. The normal points out of the solid in both cases.
     ///
-    /// This holds for every solid and every ray that is not refused, so with coordinates and
-    /// sizes up to [MAX_COORDINATE] and sizes from [MIN_SIZE]. Coordinates of the origin below
-    /// 2^-60 m count as 0. `t` is within [DEPTH_TOLERANCE] of the crossing, apart from its
-    /// rounding to `f32`. A single place is off by less than 0.01 µm. Surfaces that are met so
-    /// close together that rounding could swap them count as met at once, and then the left part
-    /// of a boolean gives the surface, as in [Self::field].
+    /// This holds for every solid and every ray that is not refused, so with coordinates up to
+    /// [MAX_COORDINATE] on either side of the origin and sizes from [MIN_SIZE]. Coordinates of the
+    /// origin below 2^-60 m count as 0. `t` is within [DEPTH_TOLERANCE] of the crossing, apart from
+    /// its rounding to `f32`. Surfaces that are met at once belong to the left part of a boolean,
+    /// as in [Self::field]. A part that does not change the solid on the ray does not change the
+    /// hit either.
     ///
     /// A ray that only touches the solid or runs along a face of it misses it. Where two parts
-    /// share that face and fill both sides, the ray is inside. A start on the surface is outside.
-    /// A way through the solid or through a gap does not count if rounding hides it: below about
-    /// 0.1 pm in a scene of 10 m, or 0.02 µm at the largest coordinates.
+    /// share that face, the ray is inside as long as the solid fills both sides. A ray along the
+    /// top of a ball may miss a way through it, or through the gap next to it, that is shorter
+    /// than about 0.1 pm in a scene of 10 m, or 0.02 µm at the largest coordinates.
     ///
-    /// The time grows with n log n for n shapes on the way of the ray.
+    /// # Ends of the range
+    ///
+    /// Both ends belong to the range. But a start on the surface is outside, so a ray that leaves
+    /// the solid right there goes on. A crossing farther than [DEPTH_TOLERANCE] from both ends is
+    /// surely found if it lies between them, and surely not if it does not. Closer to an end, its
+    /// error decides, and then `t` is that end. Ranges side by side, from a to b and from b to c,
+    /// never lose a crossing between them, but both may return it.
+    ///
+    /// A new ray from a hit needs a distance to the surface, since `position` and `t` are rounded:
+    ///
+    /// - For a shadow, a reflection or any other direction, move `position` along the normal, or
+    ///   against it to go on inside of the solid. The least distance is the largest absolute
+    ///   coordinate of `position` times 2^-22, plus [DEPTH_TOLERANCE]. That is 0.24 µm per meter.
+    /// - To go on along the same ray, start at `t + t * 2^-22 + DEPTH_TOLERANCE` or later.
+    ///
+    /// Such a step leaves out whatever is thinner.
+    ///
+    /// The time grows with the number of shapes on the way of the ray, times their nesting.
     pub fn trace(&self, ray: &Ray, t_min: f32, t_max: f32) -> Result<Option<Hit>, SolidError> {
         self.trace_with::<true>(ray, t_min, t_max)
     }
@@ -616,7 +629,9 @@ impl<'a> Solid<'a> {
         if !valid {
             return Err(SolidError::Ray);
         }
-        crossing::trace::<PRUNE>(self.parts, self.root, ray, t_min, t_max)
+        Ok(crossing::trace::<PRUNE>(
+            self.parts, self.root, ray, t_min, t_max,
+        ))
     }
 }
 

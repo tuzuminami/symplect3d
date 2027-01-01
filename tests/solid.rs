@@ -696,38 +696,247 @@ fn a_ray_past_the_edges_of_many_blocks_is_a_miss() {
 }
 
 #[test]
-fn faces_too_close_to_put_in_order_are_an_error() {
-    // At this distance a place is known to about 2 nm, which is also the step of the faces. So
-    // the rounding hides the order of all of them, over more than the depth tolerance.
+fn a_thousand_faces_a_few_nm_apart_keep_their_order() {
+    // Plain f64 knows a place to about 2 nm here, which is also the step of the faces.
     let end = MAX_COORDINATE - 2.0;
     let step = 1.0 / (1_u32 << 29) as f32;
-    let trace = |count: u32, from: f32| {
-        let mut parts = Parts::new();
-        let block = parts.cuboid("block", Vec3::ONE).unwrap();
-        let row = (0..count).map(|i| {
+    let mut parts = Parts::new();
+    let block = parts.cuboid("block", Vec3::ONE).unwrap();
+    let mut row = |joins: fn(&mut Parts, Vec<PartId>) -> PartId| {
+        // The last one comes first.
+        let row = (0..1000).rev().map(|i| {
             let part = parts.moved("step", block, Vec3::X * (i as f32 * step));
             parts.moved("far", part.unwrap(), Vec3::X * end).unwrap()
         });
         let row = row.collect();
-        let root = joined(&mut parts, row);
-        let ray = Ray::new(Vec3::X * from, Vec3::X);
-        parts.solid(root).unwrap().trace(&ray, 0.0, 1e7)
+        joins(&mut parts, row)
     };
-    let t = f64::from(end) - 0.5;
-    match trace(1000, -MAX_COORDINATE) {
-        Err(SolidError::Unresolved {
-            t: near,
-            surface_id,
-        }) => {
-            assert!((f64::from(near) - t - f64::from(MAX_COORDINATE)).abs() < 1.0);
-            assert!((1..=1000).contains(&surface_id));
+    let all = row(joined);
+    let common = row(|parts, mut row| {
+        while row.len() > 1 {
+            let pairs = row.chunks(2);
+            let both = |pair: &[PartId]| parts.intersection("row", pair[0], pair[pair.len() - 1]);
+            row = pairs.map(both).map(Result::unwrap).collect();
         }
-        other => panic!("{other:?}"),
+        row[0]
+    });
+    for from in [-MAX_COORDINATE, end - 2.0] {
+        let hit = |part: PartId, start: f32| {
+            let ray = Ray::new(Vec3::X * from, Vec3::X);
+            let hit = parts.solid(part).unwrap().trace(&ray, start, 1e7);
+            let hit = hit.unwrap().unwrap();
+            (hit.t, hit.surface_id, hit.normal)
+        };
+        let place = |offset: f32, i: u32| {
+            let exact = f64::from(end) + f64::from(offset) - f64::from(from);
+            (exact + f64::from(i) * f64::from(step)) as f32
+        };
+        let middle = place(0.0, 0);
+        assert_eq!(hit(all, 0.0), (place(-0.5, 0), 1000, Vec3::NEG_X));
+        assert_eq!(hit(all, middle), (place(0.5, 999), 1, Vec3::X));
+        // All of them overlap from the front of the last one to the back of the first one.
+        assert_eq!(hit(common, 0.0), (place(-0.5, 999), 1, Vec3::NEG_X));
+        assert_eq!(hit(common, middle), (place(0.5, 0), 1000, Vec3::X));
     }
-    // Over less than the tolerance, any of the faces is right. From nearby, the order is clear.
-    assert!(trace(100, -MAX_COORDINATE).unwrap().is_some());
-    let hit = trace(1000, end - 2.0).unwrap().unwrap();
-    assert_eq!((hit.t, hit.surface_id), (1.5, 1));
+}
+
+#[test]
+fn a_start_far_along_the_ray_knows_what_is_behind_it() {
+    // The ray starts 0.2 nm behind the front face, half a million meters along.
+    let mut parts = Parts::new();
+    let block = parts.cuboid("block", Vec3::splat(2.0)).unwrap();
+    let step = 1.0 / (1_u64 << 32) as f32;
+    let mut trace = |offset: f32, t_min: f32, t_max: f32| {
+        let part = parts.moved("moved", block, Vec3::X).unwrap();
+        let part = parts.moved("moved", part, Vec3::X * offset).unwrap();
+        let ray = Ray::new(Vec3::X * -524_288.0, Vec3::X);
+        let hit = parts.solid(part).unwrap().trace(&ray, t_min, t_max);
+        hit.unwrap().map(|hit| (hit.t, hit.normal))
+    };
+    let (front, back) = ((524_288.0, Vec3::NEG_X), (524_290.0, Vec3::X));
+    assert_eq!(trace(-step, 524_288.0, 6e5), Some(back));
+    assert_eq!(trace(-step, 0.0, 524_288.0), Some(front));
+    assert_eq!(trace(step, 524_288.0, 6e5), Some(front));
+    assert_eq!(trace(step, 0.0, 524_288.0), None);
+}
+
+#[test]
+fn a_ball_met_at_the_end_of_the_range_counts() {
+    // The ray ends at the origin, a point of the ball, whatever its direction.
+    let mut parts = Parts::new();
+    let ball = parts.sphere("ball", 1.0).unwrap();
+    let ball = parts.moved("moved", ball, Vec3::X).unwrap();
+    let solid = parts.solid(ball).unwrap();
+    let found = Vec3::new(-0.8192096, 0.0073802667, 0.5734467);
+    let mut random = Random(17);
+    let ways = (0..20_000).map(|_| random.direction());
+    for dir in [found].into_iter().chain(ways) {
+        if dir.x.abs() < 0.1 {
+            continue;
+        }
+        let ray = Ray { origin: -dir, dir };
+        let hit = solid.trace(&ray, 0.0, 1.0).unwrap();
+        // Into the ball there, or from inside of it, or out of it after a way through it.
+        let first = (1.0 - 2.0 * f64::from(dir.x.abs())).max(0.0);
+        match hit {
+            Some(hit) if dir.x > 0.0 || first == 0.0 => assert_eq!(hit.t, 1.0, "{dir}"),
+            Some(hit) => assert!((f64::from(hit.t) - first).abs() < 1e-6, "{dir}"),
+            None => panic!("{dir}"),
+        }
+    }
+}
+
+#[test]
+fn places_closer_than_f64_can_tell_keep_their_order() {
+    // The ray comes to the origin at a whole power of two, which is exact. The parts have faces
+    // there, or off by 15 pm.
+    let mut random = Random(23);
+    for case in 0..6000 {
+        let dir = random.direction();
+        if dir.x.abs() < 0.1 || dir.y.abs() < 0.1 {
+            continue;
+        }
+        let t = (1_u32 << (case % 20)) as f32;
+        let ray = Ray {
+            origin: dir * -t,
+            dir,
+        };
+        let (x, y) = (Vec3::X * dir.x.signum(), Vec3::Y * dir.y.signum());
+        let step = [-1.0, 0.0, 1.0][case / 20 % 3] / (1_u64 << 36) as f32;
+        let mut parts = Parts::new();
+        let block = parts.cuboid("block", Vec3::new(2.0, 2.0, 4.0)).unwrap();
+        let wall = parts.cuboid("wall", Vec3::new(2.0, 4.0, 4.0)).unwrap();
+        let mut at = |part, place, off| {
+            let part = parts.moved("at", part, place).unwrap();
+            parts.moved("off", part, off).unwrap()
+        };
+        let edge = at(block, x + y, y * step);
+        let corner = at(block, x - y, y * step);
+        let end = at(block, -x - y, y * step);
+        let (near, other) = (at(wall, x, x * step), at(wall, x, Vec3::ZERO));
+        let behind = at(wall, -x, Vec3::ZERO);
+        let size = 1.0 / (1_u64 << 36) as f32;
+        let (low, high) = (at(wall, x, x * -2.0 * size), at(wall, -x, -x * size));
+        // Each with the normal and the surface at the origin.
+        let mut check = |part, start: f32, expected: Option<(Vec3, u16)>| {
+            let hit = parts.solid(part).unwrap().trace(&ray, start, t + 0.5);
+            let hit = hit.unwrap();
+            if let Some(hit) = &hit {
+                assert_eq!(hit.t, t, "{dir} {step}");
+            }
+            let hit = hit.map(|hit| (hit.normal, hit.surface_id));
+            assert_eq!(hit, expected, "{dir} {t} {step}");
+        };
+        // The later face of an edge lets the ray in. If both are met at once, X comes first.
+        check(edge, 0.0, Some((if step > 0.0 { -y } else { -x }, 1)));
+        // The ray cuts an edge off, or passes it.
+        check(corner, 0.0, (step > 0.0).then_some((-x, 1)));
+        // The earlier face lets it out.
+        check(end, t - 0.5, Some((if step < 0.0 { y } else { x }, 1)));
+
+        let both = parts.union("both", near, other).unwrap();
+        let first = if step > 0.0 { 2 } else { 1 };
+        let hit = parts.solid(both).unwrap().trace(&ray, 0.0, t + 0.5);
+        let hit = hit.unwrap().unwrap();
+        assert_eq!(
+            (hit.normal, hit.surface_id),
+            (-x, first),
+            "{dir} {t} {step}"
+        );
+
+        // A thin piece just before the end of a wall changes nothing.
+        let piece = parts.intersection("piece", low, high).unwrap();
+        for (a, b, surface) in [(behind, piece, 1), (piece, behind, 3)] {
+            let all = parts.union("all", a, b).unwrap();
+            let hit = parts.solid(all).unwrap().trace(&ray, t - 0.5, t + 0.5);
+            let hit = hit.unwrap().unwrap();
+            assert_eq!((hit.normal, hit.surface_id), (x, surface), "{dir} {t}");
+        }
+    }
+}
+
+#[test]
+fn a_ball_and_a_wall_met_at_once_are_a_tie_in_any_direction() {
+    // Whole numbers of which the sum of the squares is a square. So the origin, which the ray
+    // reaches at a power of two, is a point of the ball, but the root in its formula has more
+    // digits than an f64.
+    let whole = [[1, 2, 2, 3], [2, 3, 6, 7], [1, 4, 8, 9], [2, 6, 9, 11]];
+    let mut random = Random(29);
+    let mut count = 0;
+    for case in 0..6000 {
+        let dir = random.direction();
+        // The coordinates use up to all 24 bits of an f32.
+        let factor = 2 * (random.next() % 762_600) as i32 + 1;
+        let [x, y, z, radius] = whole[case % 4].map(|x| (x * factor) as f32 / 32.0);
+        let center = Vec3::new(x, y, z) * dir.signum();
+        if dir.x.abs() < 0.1 {
+            continue;
+        }
+        let t = (1_u32 << (case % 20)) as f32;
+        let ray = Ray {
+            origin: dir * -t,
+            dir,
+        };
+        let mut parts = Parts::new();
+        let ball = parts.sphere("ball", radius).unwrap();
+        let ball = parts.moved("moved", ball, center).unwrap();
+        let wall = parts.cuboid("wall", Vec3::new(2.0, 4.0, 4.0)).unwrap();
+        let wall = parts.moved("moved", wall, Vec3::X * dir.x.signum());
+        let wall = wall.unwrap();
+        for (a, b) in [(ball, wall), (wall, ball)] {
+            let both = parts.union("both", a, b).unwrap();
+            let solid = parts.solid(both).unwrap();
+            // The origin also counts as the end of a range and as the start of one.
+            for (start, end) in [(0.0, 2.0 * t), (0.0, t), (t, 2.0 * t)] {
+                let hit = solid.trace(&ray, start, end).unwrap().unwrap();
+                assert_eq!((hit.t, hit.surface_id), (t, 1), "{dir} {center}");
+            }
+        }
+        count += 1;
+    }
+    assert!(count > 5000, "{count}");
+}
+
+#[test]
+fn places_apart_do_not_join_through_others_between_them() {
+    // A gap of 22 nm between two blocks. The places of 31 other ones lie in it, although the ray
+    // does not meet what they stand for. The last parts are far from the gap too.
+    let mut parts = Parts::new();
+    let size = Vec3::new(2.0, 4.0, 2.0);
+    let block = parts.cuboid("block", size).unwrap();
+    let step = 3.0 / (1_u64 << 32) as f32;
+    let mut row: Vec<PartId> = (1..=32)
+        .map(|i| {
+            let part = parts.moved("moved", block, Vec3::X).unwrap();
+            let offset = Vec3::X * (i as f32 * step);
+            parts.moved("moved", part, offset).unwrap()
+        })
+        .collect();
+    let last = row.pop().unwrap();
+    let row = joined(&mut parts, row);
+    let low = parts.moved("low", block, Vec3::Y * -2.25).unwrap();
+    let high = parts.moved("high", block, Vec3::Y * 4.25).unwrap();
+    let wide = parts.union("wide", low, high).unwrap();
+    let left = parts.moved("left", block, Vec3::NEG_X).unwrap();
+    let both = parts.union("both", left, last).unwrap();
+    let dir = Vec3::new(1.0, 1.0, 0.0);
+    let mut roots = vec![both];
+    for cutter in [low, wide] {
+        let other = parts.intersection("other", row, cutter).unwrap();
+        roots.push(parts.union("root", both, other).unwrap());
+    }
+    for root in roots {
+        let solid = parts.solid(root).unwrap();
+        let ray = Ray::new(dir * -524_288.0, dir);
+        let hit = solid.trace(&ray, 741_454.0, 1e6).unwrap().unwrap();
+        let found = (hit.position.round(), hit.normal, hit.surface_id);
+        assert_eq!(found, (Vec3::ZERO, Vec3::X, 1));
+        assert!(hit.position.length() < 1e-6, "{hit:?}");
+        // Behind the gap comes the other block.
+        let after = Ray::new(Vec3::new(1e-8, 0.0, 0.0), Vec3::X);
+        let hit = solid.trace(&after, 0.0, 1.0).unwrap().unwrap();
+        assert_eq!((hit.normal, hit.surface_id), (Vec3::NEG_X, 2));
+    }
 }
 
 #[test]
@@ -1307,12 +1516,12 @@ fn first_change(cells: &Cells, origin: DVec3, dir: DVec3) -> Result<Option<f64>,
     if places.windows(2).any(|pair| pair[1] - pair[0] < 1e-5) {
         return Err(());
     }
-    // All of the cells around the middle of a piece are filled, or all are empty.
-    let state = |from: f64, to: f64| {
+    // All of the cells around the middle of a piece are filled.
+    let filled = |from: f64, to: f64| {
         let p = origin + dir * (0.5 * (from + to));
         let low = [0, 1, 2].map(|i| (p[i].ceil() - 1.0) as i32);
         let high = [0, 1, 2].map(|i| p[i].floor() as i32);
-        let around = (0..8).map(|bits: usize| {
+        (0..8).all(|bits: usize| {
             let pick = |i: usize| {
                 if (bits >> i) & 1 == 0 {
                     low[i]
@@ -1321,22 +1530,13 @@ fn first_change(cells: &Cells, origin: DVec3, dir: DVec3) -> Result<Option<f64>,
                 }
             };
             cell(cells, [pick(0), pick(1), pick(2)])
-        });
-        let filled = around.filter(|&filled| filled).count();
-        (filled == 8, filled == 0)
+        })
     };
     let start = places.iter().position(|t| t.abs() < 1e-13).unwrap();
-    let around = [start - 1, start].map(|i| state(places[i], places[i + 1]).0);
-    let inside = around == [true, true];
-    let change = |pair: &&[f64]| {
-        let (filled, empty) = state(pair[0], pair[1]);
-        if inside {
-            empty
-        } else {
-            filled
-        }
-    };
-    let changed = places[start..].windows(2).find(change);
+    let states: Vec<bool> = places.windows(2).map(|p| filled(p[0], p[1])).collect();
+    let inside = states[start - 1] && states[start];
+    let changed = (start..states.len()).find(|&i| states[i] != inside);
+    let changed = changed.map(|i| &places[i..]);
     Ok(changed.map(|pair| pair[0]))
 }
 
@@ -1542,10 +1742,160 @@ fn rays_from_far_away_graze_balls_at_the_right_place() {
         let half = (depth * (f64::from(radius) + nearest)).sqrt() / length;
         let place = o.as_dvec3() + d.as_dvec3() * (middle - half);
         let error = (hit.position.as_dvec3() - place).length();
-        assert!(error < DEPTH_TOLERANCE, "{error} at {depth}");
+        let rounding = place.length() * f64::from(f32::EPSILON);
+        assert!(error < DEPTH_TOLERANCE + rounding, "{error} at {depth}");
         hits += 1;
     }
     assert!(hits > 1000 && misses > 1000, "{hits} {misses}");
+}
+
+/// A start on the same ray from which it does not meet the last surface again, as documented.
+fn behind(t: f32) -> f32 {
+    t * (1.0 + 2.0 * f32::EPSILON) + DEPTH_TOLERANCE as f32
+}
+
+/// A new origin on one side of a surface, as documented.
+fn beside(hit: &Hit, side: f32) -> Vec3 {
+    let largest = hit.position.abs().max_element();
+    let step = largest * 2.0 * f32::EPSILON + DEPTH_TOLERANCE as f32;
+    hit.position + hit.normal * (side * step)
+}
+
+/// A random solid in one of several sizes and places.
+fn placed(parts: &mut Parts, random: &mut Random, case: usize) -> (PartId, Vec3) {
+    let center = random.vector([1.0, 2000.0, 60_000.0, 700_000.0][case % 4]);
+    let (part, _) = tangle(parts, random, Vec3::ZERO, 1 + case as u32 % 8);
+    (parts.moved("placed", part, center).unwrap(), center)
+}
+
+/// Whether two rays have met the same crossing. At an end of a range, its place is that end.
+fn same(a: Option<&Hit>, b: Option<&Hit>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            let apart = (f64::from(a.t) - f64::from(b.t)).abs();
+            let limit = DEPTH_TOLERANCE + f64::from(b.t) * f64::from(f32::EPSILON);
+            apart <= limit && (a.normal, a.surface_id) == (b.normal, b.surface_id)
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn ranges_side_by_side_lose_no_crossing() {
+    let mut random = Random(21);
+    let (mut splits, mut at_ends) = (0, 0);
+    for case in 0..160 {
+        let mut parts = Parts::new();
+        let (part, center) = placed(&mut parts, &mut random, case);
+        let solid = parts.solid(part).unwrap();
+        for _ in 0..80 {
+            let origin = center + random.vector(6.0);
+            let ray = Ray::new(origin, center + random.vector(1.0) - origin);
+            let trace = |a: f32, b: f32| solid.trace(&ray, a, b).unwrap();
+            // Every crossing in order.
+            let mut all: Vec<Hit> = Vec::new();
+            let mut start = 0.0;
+            while let Some(hit) = trace(start, 50.0) {
+                // In turn into the solid and out of it.
+                if let Some(last) = all.last() {
+                    assert!(hit.t > last.t, "{hit:?} after {last:?}");
+                    let ways = [last, &hit].map(|hit| hit.normal.dot(ray.dir) > 0.0);
+                    assert!(ways[0] != ways[1], "{hit:?} after {last:?}");
+                }
+                start = behind(hit.t);
+                all.push(hit);
+            }
+            let Some(first) = all.first() else {
+                continue;
+            };
+            for hit in &all {
+                for off in -3..=3 {
+                    let end = f32::from_bits((hit.t.to_bits() as i32 + off).max(0) as u32);
+                    splits += 1;
+                    // The first crossing is before the end, behind it, or at it.
+                    let found = trace(0.0, end).or_else(|| trace(end, 50.0));
+                    assert!(same(found.as_ref(), Some(first)), "{ray:?} cut at {end}");
+                    // The same from the last crossing on.
+                    let from = all.iter().rev().find(|other| other.t < hit.t);
+                    let from = from.map_or(0.0, |other| behind(other.t));
+                    if from > end {
+                        continue;
+                    }
+                    let found = trace(from, end).or_else(|| trace(end, 50.0));
+                    assert!(
+                        same(found.as_ref(), Some(hit)),
+                        "{ray:?} from {from} cut at {end}"
+                    );
+                    // Farther from the end than the tolerance, there is no choice.
+                    let limit = DEPTH_TOLERANCE + f64::from(hit.t) * f64::from(f32::EPSILON) * 0.5;
+                    let gap = f64::from(end) - f64::from(hit.t);
+                    if gap.abs() > limit {
+                        let before = trace(from, end);
+                        assert!(
+                            same(before.as_ref(), (gap > 0.0).then_some(hit)),
+                            "{ray:?} to {end}"
+                        );
+                    } else {
+                        at_ends += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(splits > 50_000 && at_ends > 8000, "{splits} {at_ends}");
+}
+
+#[test]
+fn rays_from_beside_a_surface_do_not_meet_it_again() {
+    let mut random = Random(22);
+    let (mut shadows, mut blocked) = (0, 0);
+    for case in 0..240 {
+        // One convex shape: from its outside, no ray away from it meets it. From its inside,
+        // every ray leaves it once.
+        let mut parts = Parts::new();
+        let center = random.vector([1.0, 2000.0, 60_000.0, 700_000.0][case % 4]);
+        // Large enough for the steps of an f32 at this place.
+        let size = [1.0, 1.0, 10.0, 100.0][case % 4];
+        let (part, _) = if case % 8 < 4 {
+            ball(&mut parts, "ball", center, size)
+        } else {
+            cuboid(&mut parts, "box", center, Vec3::new(1.0, 2.0, 1.5) * size)
+        };
+        let solid = parts.solid(part).unwrap();
+        for _ in 0..40 {
+            let origin = center + random.direction() * size * random.range(3.0, 9.0);
+            let target = center + random.vector(0.5) * size;
+            let hit = solid.trace(&Ray::new(origin, target - origin), 0.0, 1e5);
+            let hit = hit.unwrap().unwrap();
+            for _ in 0..10 {
+                let mut dir = random.direction();
+                if dir.dot(hit.normal) < 0.0 {
+                    dir = -dir;
+                }
+                // Often along the surface.
+                if random.next() % 2 == 0 {
+                    let flat = dir - hit.normal * dir.dot(hit.normal);
+                    dir = (flat + hit.normal * 1e-4).normalize();
+                }
+                let out = Ray::new(beside(&hit, 1.0), dir);
+                let again = solid.trace(&out, 0.0, 1e5).unwrap();
+                assert!(again.is_none(), "{hit:?}, {out:?}: {again:?}");
+                shadows += 1;
+                let back = Ray::new(beside(&hit, -1.0), -dir);
+                if hit.normal.dot(dir) > 0.1 {
+                    let far = solid.trace(&back, 0.0, 1e5).unwrap();
+                    let far = far.unwrap_or_else(|| panic!("{hit:?}, {back:?}"));
+                    assert!(far.normal.dot(back.dir) > 0.0, "{hit:?}, {back:?}: {far:?}");
+                    let least = 0.05 * size;
+                    let corner = far.normal.dot(hit.normal).abs() < 0.9 && case % 8 >= 4;
+                    assert!(far.t > least || corner, "{hit:?}, {back:?}: {far:?}");
+                    blocked += 1;
+                }
+            }
+        }
+    }
+    assert!(shadows > 90_000 && blocked > 30_000, "{shadows} {blocked}");
 }
 
 #[test]
@@ -1624,6 +1974,6 @@ fn thread_count_does_not_change_a_bit() {
         crc32fast::hash(&bytes)
     };
     for threads in [1, 2, 4, 8] {
-        assert_eq!(hash(threads), 2_493_707_135, "{threads} threads");
+        assert_eq!(hash(threads), 3_672_774_316, "{threads} threads");
     }
 }

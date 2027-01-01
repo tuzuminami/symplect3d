@@ -290,6 +290,234 @@ fn pruning_keeps_hits_on_faces_that_share_a_place() {
     assert!(hits > 1500, "{hits}");
 }
 
+/// Something to add to a boolean that changes nothing.
+#[derive(Clone, Copy, Debug)]
+enum Padding {
+    /// More of the right part, where the left one is not. A ray may meet it.
+    Right,
+    /// A part behind the end of every ray, before or after the solid.
+    Before,
+    After,
+    /// A cutter there.
+    Cutter,
+    /// A box around everything.
+    Within,
+    /// A piece of the solid itself.
+    Piece,
+}
+
+const PADDINGS: [Padding; 6] = [
+    Padding::Right,
+    Padding::Before,
+    Padding::After,
+    Padding::Cutter,
+    Padding::Within,
+    Padding::Piece,
+];
+
+/// A tree with padding.
+struct Padded<'a> {
+    parts: Parts,
+    seed: u64,
+    shapes: u16,
+    choose: &'a mut dyn FnMut() -> Option<Padding>,
+}
+
+/// A part with padding, the same part without any, and for each surface of the first one its
+/// number in the second one, or 0.
+struct Twin {
+    part: PartId,
+    plain: PartId,
+    surfaces: Vec<u16>,
+}
+
+impl Padded<'_> {
+    /// A block across all rays at this height.
+    fn block(&mut self, height: f32) -> PartId {
+        let size = Vec3::new(30.0, 2.0, 30.0);
+        let block = self.parts.cuboid("other", size).unwrap();
+        let place = Vec3::Y * height;
+        self.parts.moved("other", block, place).unwrap()
+    }
+
+    /// Boxes with faces at all of the places where a shape near the center may have one, and a
+    /// cutter that leaves nothing of them.
+    fn nothing(&mut self) -> PartId {
+        let parts = &mut self.parts;
+        let mut all = Vec::new();
+        for axis in 0..3 {
+            let mut size = Vec3::splat(20.0);
+            size[axis] = 2.0;
+            let wall = parts.cuboid("wall", size).unwrap();
+            for place in 0..2 {
+                let (mut far, mut off) = (Vec3::ZERO, Vec3::ZERO);
+                far[axis] = place as f32;
+                let wall = parts.moved("wall", wall, far).unwrap();
+                for step in 0..9 {
+                    off[axis] = step as f32 / (1_u64 << 32) as f32;
+                    all.push(parts.moved("wall", wall, off).unwrap());
+                }
+            }
+        }
+        let walls = join(parts, &all);
+        let cutter = parts.cuboid("other", Vec3::splat(26.0)).unwrap();
+        parts.difference("nothing", walls, cutter).unwrap()
+    }
+
+    /// Whole coordinates, off by a few steps of 0.23 nm along one axis.
+    fn shape(&mut self) -> Twin {
+        let (parts, seed) = (&mut self.parts, &mut self.seed);
+        let mut whole = |count: u64| (random(seed) % count) as f32;
+        let shape = if whole(4) == 0.0 {
+            parts.sphere("ball", 5.0)
+        } else {
+            let size = Vec3::new(whole(3), whole(3), whole(3)) + Vec3::ONE;
+            parts.cuboid("block", 2.0 * size)
+        };
+        let place = Vec3::new(whole(6), whole(6), whole(6)) - Vec3::splat(3.0);
+        let mut off = Vec3::ZERO;
+        off[whole(3) as usize] = whole(9) / (1_u64 << 32) as f32;
+        let part = parts.moved("moved", shape.unwrap(), place).unwrap();
+        self.shapes += 1;
+        let part = parts.moved("moved", part, off).unwrap();
+        Twin {
+            part,
+            plain: part,
+            surfaces: vec![self.shapes],
+        }
+    }
+
+    fn tree(&mut self, count: u32) -> Twin {
+        if count == 1 {
+            return self.shape();
+        }
+        let a = self.tree(count - count / 2);
+        let mut b = self.tree(count / 2);
+        let mut surfaces = a.surfaces;
+        surfaces.append(&mut b.surfaces);
+        let way = random(&mut self.seed) % 5;
+        let padding = (self.choose)();
+        let other = match padding {
+            Some(Padding::Right) => self.block(12.0),
+            _ => self.block(40.0),
+        };
+        let parts = &mut self.parts;
+        let both = parts.intersection("both", a.plain, b.plain);
+        let (plain, part) = if let (true, Ok(both)) = (way < 2, both) {
+            if let Some(Padding::Right) = padding {
+                b.part = parts.union("padded", b.part, other).unwrap();
+                surfaces.push(0);
+            }
+            (both, parts.intersection("both", a.part, b.part))
+        } else if way == 2 {
+            if let Some(Padding::Right) = padding {
+                b.part = parts.union("padded", b.part, other).unwrap();
+                surfaces.push(0);
+            }
+            let rest = parts.difference("rest", a.plain, b.plain).unwrap();
+            (rest, parts.difference("rest", a.part, b.part))
+        } else {
+            let all = parts.union("all", a.plain, b.plain).unwrap();
+            (all, parts.union("all", a.part, b.part))
+        };
+        let part = part.unwrap();
+        let part = match padding {
+            None | Some(Padding::Right) => Ok(part),
+            Some(Padding::Before) => {
+                surfaces.insert(0, 0);
+                parts.union("padded", other, part)
+            }
+            Some(Padding::After) => parts.union("padded", part, other),
+            Some(Padding::Cutter) => parts.difference("padded", part, other),
+            Some(Padding::Within) => {
+                let all = parts.cuboid("other", Vec3::splat(26.0)).unwrap();
+                parts.intersection("padded", part, all)
+            }
+            Some(Padding::Piece) => {
+                let small = parts.cuboid("other", Vec3::splat(3.0)).unwrap();
+                let piece = parts.intersection("other", part, small);
+                piece.map_or(Ok(part), |piece| parts.union("padded", part, piece))
+            }
+        };
+        let part = part.unwrap();
+        surfaces.resize(usize::from(parts.node(part).surfaces), 0);
+        Twin {
+            part,
+            plain,
+            surfaces,
+        }
+    }
+}
+
+#[test]
+fn what_changes_nothing_does_not_change_a_bit() {
+    let (mut hits, mut close) = (0, 0);
+    for case in 0..160 {
+        let mut mix = 1000 + case;
+        let mut some = || PADDINGS.get((random(&mut mix) % 9) as usize).copied();
+        let mut choices: Vec<Box<dyn FnMut() -> Option<Padding> + '_>> = vec![Box::new(|| None)];
+        for padding in PADDINGS {
+            choices.push(Box::new(move || Some(padding)));
+        }
+        choices.push(Box::new(&mut some));
+        let last = choices.len();
+        if case % 4 == 0 {
+            choices.push(Box::new(|| None));
+        }
+        let shift = Vec3::new(0.0, -4096.0, 262_144.0) * [0.0, 1.0][case as usize % 2];
+        let solids = choices.iter_mut().enumerate().map(|(i, choose)| {
+            let mut padded = Padded {
+                parts: Parts::new(),
+                seed: case,
+                shapes: 0,
+                choose,
+            };
+            let Twin {
+                mut part,
+                mut surfaces,
+                ..
+            } = padded.tree(2 + case as u32 % 15);
+            if i == last {
+                let nothing = padded.nothing();
+                part = padded.parts.union("padded", part, nothing).unwrap();
+                surfaces.resize(usize::from(padded.parts.node(part).surfaces), 0);
+            }
+            let root = padded.parts.moved("shift", part, shift).unwrap();
+            (padded.parts, root, surfaces)
+        });
+        let solids: Vec<(Parts, PartId, Vec<u16>)> = solids.collect();
+        let mut seed = 5000 + case;
+        for _ in 0..100 {
+            let mut whole =
+                |low: i32, count: u64| (low + (random(&mut seed) % count) as i32) as f32;
+            let way = Vec3::new(whole(-2, 5), whole(-2, 5), whole(-2, 5));
+            if way == Vec3::ZERO {
+                continue;
+            }
+            let target = Vec3::new(whole(-4, 9), whole(-4, 9), whole(-4, 9));
+            // Near or far away, always with a range of 30 m around the solid.
+            let back = [6.0, 131_072.0][whole(0, 2) as usize];
+            let ray = Ray::new(shift + target - way * back, way);
+            let start = back * way.length() - 12.0;
+            let range = (start.max(0.0), start.max(0.0) + 30.0);
+            let mut answers = solids.iter().flat_map(|(parts, root, surfaces)| {
+                let solid = parts.solid(*root).unwrap();
+                let on = bits(solid.trace_with::<true>(&ray, range.0, range.1));
+                let off = bits(solid.trace_with::<false>(&ray, range.0, range.1));
+                let source = |(hit, id): ([u32; 7], u16)| (hit, surfaces[usize::from(id) - 1]);
+                [on.map(source), off.map(source)]
+            });
+            let first = answers.next().unwrap();
+            for (i, answer) in answers.enumerate() {
+                assert_eq!(answer, first, "case {case}, {ray:?}, {}", i + 1);
+            }
+            hits += u32::from(first.is_some());
+            close += u32::from(back > 6.0 && first.is_some());
+        }
+    }
+    assert!(hits > 5000 && close > 2500, "{hits} {close}");
+}
+
 #[test]
 fn boxes_hold_the_solid_and_bound_its_values() {
     let mut seed = 4;
@@ -350,8 +578,8 @@ fn the_work_of_a_ray_grows_with_its_shapes_and_not_their_square() {
     for from in [-1.0, 0.0] {
         let counts = [64, 128, 256, 512, 1024, 2048].map(|count| (count, steps(count, from)));
         for (count, steps) in counts {
-            // Two shapes, a boolean and a move for each plate, a union, and four changes of the
-            // boolean of the plate. At most two of these go on into the unions.
+            // For each plate two shapes, a boolean, a move, a union and the four changes that the
+            // boolean merges. At most two of these go on into the unions above it.
             let most = count as usize * (5 + 4 + 2 * (count.ilog2() as usize + 1));
             assert!(steps > 2 * count as usize, "{steps} steps");
             assert!(steps <= most, "{count} plates: {steps} steps above {most}");

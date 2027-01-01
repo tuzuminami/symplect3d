@@ -197,19 +197,19 @@ impl Scene {
             let chords = &chords;
             move |i: usize| chords[i][side].is_some_and(|(near, far)| near <= t && t < far)
         };
+        // Along a face, the line is inside where the solid fills both sides of it.
         let filled_before = |t| (0..8).all(|side| self.tree.holds(&before(t, side)));
         let filled = |t| (0..8).all(|side| self.tree.holds(&after(t, side)));
-        let empty = |t| !(0..8).any(|side| self.tree.holds(&after(t, side)));
         let [start, end] = range;
-        let inside = filled_before(start) && filled(start);
         for t in places {
             if t < start || t > end {
                 continue;
             }
-            let changes = if inside {
-                empty(t)
-            } else {
-                filled(t) && !filled_before(t)
+            // A start on the surface is outside.
+            let changes = match (filled_before(t), filled(t)) {
+                (false, true) => true,
+                (true, false) => t > start,
+                _ => false,
             };
             if changes {
                 let sides = (0..8).filter(|&side| {
@@ -495,11 +495,14 @@ fn check(case: usize, rays: usize) -> Count {
             dir: floats(line.dir),
         };
         let what = || format!("case {case}, {kind:?}, {ray:?}, {limits:?}");
-        // The documented limit: a ray does not tell apart what is closer than this.
+        // The reference is sure to 2 pm. A ray along the top of a ball does not tell apart what
+        // is closer than the documented limit.
         let reach = f64::from(ray.origin.abs().max_element());
         let bounds = solid.bounds();
         let extent = f64::from(bounds.min.abs().max(bounds.max.abs()).max_element());
-        let close = 1e-11 + (reach + extent) / (1_u64 << 46) as f64;
+        let balls = scene.shapes.iter().any(|s| matches!(s.form, Form::Ball(_)));
+        let limit = (reach + extent) / (1_u64 << 47) as f64;
+        let close = 1e-11 + if balls { limit } else { 0.0 };
         let exact = |t: f32| (f64::from(t) * (1_u64 << PLACE) as f64) as i128;
         let close = (close * (1_u64 << PLACE) as f64) as i128;
         let range = limits.map(exact);
@@ -585,7 +588,7 @@ impl Scene {
     /// Whether the line leaves the solid at `t`.
     fn leaves(&self, line: &Line, t: i128) -> bool {
         let chords: Vec<Chords> = self.shapes.iter().map(|s| s.chords(line)).collect();
-        !(0..8).any(|side| {
+        !(0..8).all(|side| {
             let holds = |i: usize| {
                 let chord: Option<(i128, i128)> = chords[i][side];
                 chord.is_some_and(|(near, far)| near <= t && t < far)
