@@ -45,7 +45,7 @@ cargo build --release
 ライブラリとして使う場合は、ご自身のプロジェクトで次を実行します。symplect3d は crates.io に公開していないため、Cargo は Git のタグから取得します。
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.5.0
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0
 ```
 
 既定のビルドが直接依存するのは `crc32fast`、`glam`、`png`、`rayon` の 4 つで、`wgpu` と `adult-motion` は無効です。symplect3d は、3D メッシュのファイル、画像テクスチャ、モーションのファイルを同梱していません。独自コードは MIT で、Arm Optimized Routines から移植した部分も MIT です（[表示](LICENSES/Arm-MIT.txt)）。直接・間接の依存ライブラリは MIT、Apache-2.0、Zlib、0BSD のいずれかの条件を宣言しており、[LICENSES/dependencies.txt](LICENSES/dependencies.txt) に一覧があります。
@@ -74,7 +74,7 @@ cargo build --release --features adult-motion   # 二次的な揺れ
 二次的な揺れをご自身のプロジェクトで使う場合は、次を実行します。
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.5.0 --features adult-motion
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0 --features adult-motion
 ```
 
 `symplect3d::soft_tissue` が加わります。成人であることを明示的に確認したアバター専用です。`mino-minomushi` 氏の [NatuPy](https://github.com/mino-minomushi/NatuPy) の `400_bra` を移植したもので、MIT、Copyright (c) 2026 るー (`@ru__ru__ru__ru`) です。全文は [LICENSES/NatuPy-MIT.txt](LICENSES/NatuPy-MIT.txt) にあります。第三者の検証用 CSV は同梱していません。係数ファイル `src/soft_tissue/400_bra.bin` はどちらの場合も取得するソースに含まれますが、ビルドに組み込まれるのはこの feature を有効にしたときだけです。
@@ -107,7 +107,7 @@ symplect3d には `.blend` を読む機能がありません。ご自身のコ�
 | ナメクジと、その通り道を見る | `cargo run --release --example garden_slug -- 1 960 540 4 out/slug` |
 | レンズのぼけ、ブルーム、HDR のファイルを試す | `cargo run --release --example lens_and_light` |
 | 骨格に合わせて動く服を見る | `cargo run --release --example dressed_mannequin` |
-| 石が落ちて転がる映像と、それに合った音を作る | `cargo run --release --example falling_stones -- out/falling_stones` |
+| 石が落ちる映像と、衝突に合わせた音を作る | `cargo run --release --example falling_stones -- out/falling_stones` |
 | 自分のパソコンで描画にかかる時間を知る | `cargo run --release -- benchmark` |
 
 ## 1 回の計算から、2 枚の絵
@@ -263,13 +263,13 @@ cargo run --release --example dressed_mannequin -- 1280 480 4 out/dressed_manneq
 
 <p><img src="docs/images/examples/falling-stones.jpg" width="100%" alt="平らな面へなだらかにつながる石灰岩の舗装の坂。その下で角ばった灰色の石が 4 つ転がり、大きい 2 つが触れ合っている。"></p>
 
-6 個の石が坂に落ち、転がり、互いにぶつかります。シミュレーションの衝突 1 回ごとに音を 1 つ置きます。速い衝突ほど大きく、大きな石ほど低く鳴り、左右はカメラから見た位置で決まります。音も計算で作っています。録音に合わせた調整はしておらず、人の耳による確認もまだ行っていません。
+6 個の石が坂に落ち、転がり、互いにぶつかります。シミュレーションの衝突 1 回ごとに音を 1 つ置きます。速い衝突ほど大きく、大きな石ほど低く鳴り、左右はカメラから見た位置で決まります。音が出るのは衝突だけで、弾まずに転がる石は音を立てません。音も計算で作っています。録音に合わせた調整はしておらず、人の耳による確認もまだ行っていません。
 
 ```bash
 cargo run --release --example falling_stones -- out/falling_stones 960 540 4
 ```
 
-映像、`mix.wav`、`events.json` を書き出します。動画にまとめる方法と、図で時刻を確かめる方法は[ガイド](docs/guide.ja.md#石が落ちて転がる音を聴く)にあります。
+映像、`mix.wav`、`events.json` を書き出します。動画にまとめる方法と、図で時刻を確かめる方法は[ガイド](docs/guide.ja.md#石が落ちる音を聴く)にあります。
 
 ## 絵の裏側にある考え方
 
@@ -375,16 +375,15 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 
 `out/pole/` に Beauty と Clay の画像ができます。`--scene shore` にすると雪の海岸になります。動画、音、検査の方法は、[詳しいガイド](docs/guide.ja.md#3-導入手順と使い方クイックスタート)に続きます。
 
-### バージョン 0.5.0 で増えたもの
+### バージョン 0.6.0 で増えたもの
 
-- **GPU での下見** — cargo feature `wgpu` を有効にしたビルドは、2 つの組み込みシーンを GPU で描き（`render --gpu`）、CPU の絵と比較できます（`parity`）。基準は引き続き CPU です。[GPU 検証の手引き](docs/gpu-verification.ja.md)を参照してください。NVIDIA GPU で実行する場合は、[Google Colab の手順書](examples/colab/README.ja.md)に沿って進めてください。
-- **レンダリングの証明** — `render --proof` は設定、ビルド、すべての出力の SHA-256 を記録し、`verify` はもう一度描いてビット単位で照合します。
-- **雪、海水、濡れた石** — `snow::Snowfall` と `SnowCover`、澄んだ海水の 2 色、濡れた材質と乾いた石灰岩を、自分の場面で使えます。
-- **近くで聞く音** — `audio --profile asmr-snow` と `asmr-surf` は、降る雪と岩場の波の静かな環境音を合成します。
-- **歩き方と表面** — `gait::Gait` は合成した歩行と軽いジョギングの動きを、`surface::Surface` はコンクリート、石、雪、漆喰、布の手続き的な表面を与えます。
-- **ガイド** — [制作のコツ](docs/craft-tips.ja.md)と、[着衣ソフトボディ映像の制作 Tips](prompts/dressed-softbody-tips.ja.md) を追加しました。リリース後に、[ASMR 映像 2 本の制作ワークフロー](prompts/v050-snow-crab-asmr-tips.ja.md)と[画像生成を併用する Tips](prompts/ai-image-prompt-workflow.ja.md) も追加しました。
+- **骨格** — `skinning::Skeleton` と `SkinWeights` は線形ブレンドスキニングでメッシュにポーズを付けます。`SkinWeights::transfer` は、体の重みを上に重なる衣類へ移します。どちらも自分の場面で使えます。
+- **体に追従する衣類** — `cloth::SkinnedClothWorld` は重ね着した衣類を骨格と一緒に動かします。サンプル `dressed_mannequin` は、服を着たマネキンを、腕を上げた姿勢と脚を開いた姿勢で描きます。
+- **手続き的な効果音** — `sfx list` は計測済みの音の一覧（衝突、足音、水、布、環境音）を表示し、`sfx render` はその 1 つを WAV ファイルに書き出します。Rust からは `audio::Sound::save_wav` で書き出せます。
+- **出来事の時刻に合わせた音** — `audio::SoundTimeline` は、衝突（`rigid::impacts`）や着地（`Gait::strikes`）の時刻に、聞く人の位置に応じて音を重ねます。サンプル `falling_stones` と `scripts/sound_sheet.py` で確認できます。
+- **ラウドネス** — `audio::measure_loudness` は ITU-R BS.1770 に基づくラウドネスとトゥルーピークを測ります。WAV ファイルは信号のレベルを保ったまま書き出せるようになりました。
 
-CPU の既定の画像と音は、0.4.0 と 1 バイトも変わりません。今回のリリースに使った Mac では、既定のビルドで Rust のテスト 1078 件（ほかに ignored 11 件）と Python のテスト 242 件が成功しています（[実測値](docs/guide.ja.md#macos-での実測--2026-12-31-jst)）。すべての変更と制約は[変更履歴](CHANGELOG.md)にあります（英語）。
+新しい音を耳で確認した人は、まだいません。組み込みシーンの画像と `audio` の音は、0.5.0 と 1 バイトも変わりません。今回のリリースに使った Mac では、既定のビルドで Rust のテスト 1221 件（ほかに ignored 11 件）と Python のテスト 256 件が成功しています（[実測値](docs/guide.ja.md#macos-での実測--2027-01-01-jst)）。すべての変更と制約は[変更履歴](CHANGELOG.md)にあります（英語）。
 
 ## オーナーの作品
 
@@ -419,9 +418,9 @@ CPU の既定の画像と音は、0.4.0 と 1 バイトも変わりません。�
 ## クレジット
 
 - **移植したコードとデータ** — `adult-motion` のモデルは、mino-minomushi 氏（るー、`@ru__ru__ru__ru`）の [NatuPy](https://github.com/mino-minomushi/NatuPy)（MIT）を Rust に移したものです。sin、cos、指数、べき乗は [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）に基づきます。
-- **設計の着想元**（コード、データ、素材は含みません） — 白波は Yong Su 氏の [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、ベイクと再生は voyager-so の [Physika](https://github.com/voyager-so/physika)（Nullframe, Inc.、MIT または Apache-2.0）、重ね着の布は Jingyu Zhou 氏らの [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）です。
+- **設計の着想元**（コード、データ、素材は含みません） — 白波は Yong Su 氏の [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、ベイクと再生は voyager-so の [Physika](https://github.com/voyager-so/physika)（Nullframe, Inc.、MIT または Apache-2.0）、重ね着の布は Jingyu Zhou 氏らの [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）です。効果音の構成の着想は Wyzowl の [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）から得ました。スキンウェイトの転送は、Rinat Abdrashitov 氏の [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）の手法に従っています。コードは含まず、1 つのテストが同実装の計算値と比較します。
 - **コミュニティによる検証** — `@kininarunote34` さん（きになるノート LAB）は Linux の Ryzen 9 5950X（32 スレッド）で検証し、`--motion` と `audio` への指摘を寄せてくださいました。`@proxyhikaru` さんは Windows 11 の Core i7-13620H で、CPU のみと独自の場面で検証してくださいました。JukaStudio さんは、Rust 1.85.1 と CPU を使い、Linux（4 スレッド）と Windows の Ryzen 7 9700X（16 スレッド）で v0.3.0 を検証し、Blender 4.5.9 LTS の Cycles（CPU）とも比較してくださいました（[#132](https://github.com/tuzuminami/symplect3d/issues/132)）。
-- **AI ワークフロー** — バージョン 0.5.0 は、オーナーの指揮のもと、Codex Astra、Claude Opus 5.6、Claude Sonnet 5.6、Gemini 4 Neon を使って開発しました。
+- **AI ワークフロー** — バージョン 0.6.0 は、オーナーの指揮のもと、Codex Astra、Codex Sol、Claude Opus 5.6、Claude Sonnet 5.6 を使って開発しました。
 
 著作権表示、ライセンス、参照したリビジョンは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。
 

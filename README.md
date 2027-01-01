@@ -45,7 +45,7 @@ cargo build --release
 To use it as a library, run this in your own project. symplect3d is not published on crates.io, so Cargo takes it from the Git tag.
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.5.0
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0
 ```
 
 The default build has four direct dependencies, `crc32fast`, `glam`, `png` and `rayon`, and leaves `wgpu` and `adult-motion` off. symplect3d bundles no 3D mesh files, image textures or motion files. Its own code is MIT, and so are the parts ported from Arm Optimized Routines ([notice](LICENSES/Arm-MIT.txt)). The dependencies, direct and indirect, declare MIT, Apache-2.0, Zlib or 0BSD terms, listed in [LICENSES/dependencies.txt](LICENSES/dependencies.txt).
@@ -74,7 +74,7 @@ cargo build --release --features adult-motion   # secondary motion
 Secondary motion in your own project:
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.5.0 --features adult-motion
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0 --features adult-motion
 ```
 
 This adds `symplect3d::soft_tissue`, for explicitly confirmed adult avatars only. It is adapted from the `400_bra` case of [NatuPy](https://github.com/mino-minomushi/NatuPy) by `mino-minomushi`, MIT, Copyright (c) 2026 るー (`@ru__ru__ru__ru`); the full notice is in [LICENSES/NatuPy-MIT.txt](LICENSES/NatuPy-MIT.txt). No third-party validation CSV is bundled. The coefficient file `src/soft_tissue/400_bra.bin` is part of the source you download either way, but only this feature compiles it in.
@@ -107,7 +107,7 @@ Run these in a clone of the repository ([how to get one](#draw-your-first-pictur
 | See a slug and the trail it leaves | `cargo run --release --example garden_slug -- 1 960 540 4 out/slug` |
 | Try a lens with depth of field, bloom and HDR files | `cargo run --release --example lens_and_light` |
 | See clothes follow a skeleton | `cargo run --release --example dressed_mannequin` |
-| Hear stones fall and roll, in time with the picture | `cargo run --release --example falling_stones -- out/falling_stones` |
+| Hear falling stones collide, in time with the picture | `cargo run --release --example falling_stones -- out/falling_stones` |
 | Learn how long a render takes on your computer | `cargo run --release -- benchmark` |
 
 ## One calculation, two pictures
@@ -263,7 +263,7 @@ cargo run --release --example dressed_mannequin -- 1280 480 4 out/dressed_manneq
 
 <p><img src="docs/images/examples/falling-stones.jpg" width="100%" alt="A paved limestone ramp that levels out. Four gray angular stones roll at its foot, and the two largest touch."></p>
 
-Six stones fall onto a ramp, roll and hit each other. Each collision of the simulation places its own sound: fast blows are louder, large stones are lower, and the camera decides the side. The sounds are computed too, with no recording as a model, and no person has judged them by ear yet.
+Six stones fall onto a ramp, roll and hit each other. Each collision of the simulation places its own sound: fast blows are louder, large stones are lower, and the camera decides the side. Only impacts make a sound: a stone that rolls without bouncing is silent. The sounds are computed too, with no recording as a model, and no person has judged them by ear yet.
 
 ```bash
 cargo run --release --example falling_stones -- out/falling_stones 960 540 4
@@ -375,16 +375,15 @@ cargo run --release -- render --scene pole --samples 4 --out out/pole
 
 `out/pole/` now holds a Beauty and a Clay image. Use `--scene shore` for a snowy beach. The [guide](docs/guide.md#3-installation--quick-start) continues from here with films, sound and checks.
 
-### New in version 0.5.0
+### New in version 0.6.0
 
-- **GPU preview.** A build with the cargo feature `wgpu` can draw the two built-in scenes on a GPU (`render --gpu`) and compare them with the CPU (`parity`). The CPU stays the reference; see the [GPU verification guide](docs/gpu-verification.md). To run it on an NVIDIA GPU, follow the [Google Colab guide](examples/colab/README.md).
-- **Render proofs.** `render --proof` records the settings, the build and the SHA-256 of every output, and `verify` renders them again and compares bit for bit.
-- **Snow, sea water and wet stone.** `snow::Snowfall` and `SnowCover`, two colors of clear sea water, wet materials and dry limestone, for your own scenes.
-- **Close sounds.** `audio --profile asmr-snow` and `asmr-surf` synthesize quiet ambiences of falling snow and a rocky shore.
-- **Gait and surfaces.** `gait::Gait` gives synthetic walking and jogging motion, and `surface::Surface` gives procedural concrete, stone, snow, plaster and fabric.
-- **Guides.** [Craft tips](docs/craft-tips.md) and [production tips for dressed soft-body shots](prompts/dressed-softbody-tips.md). Added after the release: [workflows for two ASMR films](prompts/v050-snow-crab-asmr-tips.md) and [image generation with a coding agent](prompts/ai-image-prompt-workflow.md).
+- **Skeletons.** `skinning::Skeleton` and `SkinWeights` pose a mesh with linear blend skinning, and `SkinWeights::transfer` gives a garment the weights of the body it covers, for your own scenes.
+- **Garments that follow the body.** `cloth::SkinnedClothWorld` moves layered garments with the skeleton, and the `dressed_mannequin` example draws a dressed mannequin with raised arms and with the legs apart.
+- **Procedural sound effects.** `sfx list` shows a catalog of measured sounds (impacts, footsteps, water, cloth and ambiences), and `sfx render` writes one as a WAV file. In Rust, `audio::Sound::save_wav` does the same.
+- **Sound at the times of events.** `audio::SoundTimeline` mixes sounds for a listener at the times of collisions (`rigid::impacts`) and steps (`Gait::strikes`). The `falling_stones` example and `scripts/sound_sheet.py` show it.
+- **Loudness.** `audio::measure_loudness` measures loudness and true peak after ITU-R BS.1770, and a WAV file can now keep the level of the signal.
 
-The default images and sound of the CPU have the same bytes as those of 0.4.0. On the Mac used for this release, 1078 Rust tests pass in the default build (11 ignored) and 242 Python tests pass ([measurements](docs/guide.md#measured-on-macos--2026-12-31-jst)). The [changelog](CHANGELOG.md) lists every change with its limits.
+Nobody has judged the new sounds by ear yet. The images of the built-in scenes and the sound of `audio` have the same bytes as those of 0.5.0. On the Mac used for this release, 1221 Rust tests pass in the default build (11 ignored) and 256 Python tests pass ([measurements](docs/guide.md#measured-on-macos--2027-01-01-jst)). The [changelog](CHANGELOG.md) lists every change with its limits.
 
 ## Works by the owner
 
@@ -419,9 +418,9 @@ Refraction in water, the sea, clouds and smoke, air flow, rocks, meshes of trian
 ## Credits
 
 - **Ported code and data.** The `adult-motion` model is a Rust translation of [NatuPy](https://github.com/mino-minomushi/NatuPy) by mino-minomushi (るー, `@ru__ru__ru__ru`, MIT). Sines, cosines, exponentials and powers follow [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines) (MIT).
-- **Design inspiration, without code, data or assets.** [Intertidal](https://github.com/jeantimex/Intertidal) by Yong Su (MIT) for whitewater, [Physika](https://github.com/voyager-so/physika) by voyager-so (Nullframe, Inc., MIT or Apache-2.0) for baking and replay, and [NeDO](https://github.com/zhojyu/nedo) by Jingyu Zhou and co-authors (Apache-2.0) for layered cloth.
+- **Design inspiration, without code, data or assets.** [Intertidal](https://github.com/jeantimex/Intertidal) by Yong Su (MIT) for whitewater, [Physika](https://github.com/voyager-so/physika) by voyager-so (Nullframe, Inc., MIT or Apache-2.0) for baking and replay, [NeDO](https://github.com/zhojyu/nedo) by Jingyu Zhou and co-authors (Apache-2.0) for layered cloth, and the [SFX Kit](https://github.com/wyzowl/sfx-kit) by Wyzowl (CC0 1.0) for the set of sound effects. The transfer of skin weights follows the method of [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode) by Rinat Abdrashitov (MIT), without its code; one test compares with values that it computed.
 - **Community verification.** `@kininarunote34` (きになるノート LAB) verified symplect3d on Linux with a Ryzen 9 5950X (32 threads) and reported on `--motion` and `audio`. `@proxyhikaru` verified it on Windows 11 with a Core i7-13620H, CPU only, and a custom scene. JukaStudio verified v0.3.0 with Rust 1.85.1 on the CPU, on Linux with 4 threads and on Windows with a Ryzen 7 9700X (16 threads), and compared it with Blender 4.5.9 LTS Cycles on the CPU ([#132](https://github.com/tuzuminami/symplect3d/issues/132)).
-- **AI workflow.** Version 0.5.0 was developed under the owner's direction with Codex Astra, Claude Opus 5.6, Claude Sonnet 5.6 and Gemini 4 Neon.
+- **AI workflow.** Version 0.6.0 was developed under the owner's direction with Codex Astra, Codex Sol, Claude Opus 5.6 and Claude Sonnet 5.6.
 
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) has the copyright lines, licenses and pinned revisions.
 

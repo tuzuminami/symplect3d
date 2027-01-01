@@ -1,6 +1,6 @@
 ---
 name: symplect3d
-description: Render and verify paired Beauty and Clay images with symplect3d, inspect motion or QA failures, or build a reproducible physics shot with its Rust scene API.
+description: Render and verify paired Beauty and Clay images with symplect3d, inspect motion or QA failures, build a reproducible physics shot with its Rust scene API, add computed sound effects and mix them, or dress a skinned body.
 license: MIT
 ---
 
@@ -33,7 +33,7 @@ mkdir -p out && mkdir out/first-pair &&
   --qa-json out/first-pair/qa.json --errors json
 ```
 
-- v0.5.0 accepts `sunset_pole_clouds` (`pole`) and `snow_shore_macro` (`shore`).
+- v0.6.0 accepts `sunset_pole_clouds` (`pole`) and `snow_shore_macro` (`shore`).
   For custom geometry, use a Rust example or implement `render::Scene`.
   Stop on unsupported input. There is no `--scene hands` or `--mesh`.
 - Check the exit status before reading files. Exit 2 means invalid arguments,

@@ -1,6 +1,6 @@
 [English](guide.md) | 日本語 | [简体中文](guide.zh-CN.md) | [入口へ戻る](../README.ja.md)
 
-# symplect3d 詳しいガイド (v0.5.0)
+# symplect3d 詳しいガイド (v0.6.0)
 
 > **symplect3d** は、プロシージャル 3D シーンの構築、Beauty と Clay の同時レンダリング、自然環境音の合成を行う CUDA 非依存の Rust ライブラリと CLI です。
 
@@ -10,7 +10,7 @@
 
 - [1. 概要と設計思想](#1-概要と設計思想)
 - [2. 前提環境と動作検証済み環境](#2-前提環境と動作検証済み環境)
-  <br>[macOS での実測 · 2026-12-31 JST](#macos-での実測--2026-12-31-jst) · [Linux と Windows](#linux-と-windows) · [スモークレンダリング · 640×360](#スモークレンダリング--640360)
+  <br>[macOS での実測 · 2027-01-01 JST](#macos-での実測--2027-01-01-jst) · [Linux と Windows](#linux-と-windows) · [スモークレンダリング · 640×360](#スモークレンダリング--640360)
 - [3. 導入手順と使い方（クイックスタート）](#3-導入手順と使い方クイックスタート)
   <br>[ビルドと組み込みシーンの確認](#ビルドと組み込みシーンの確認) · [1 枚の絵を 7 段階で描く](#1-枚の絵を-7-段階で描く) · [両シーンのレンダリングと QA JSON の出力](#両シーンのレンダリングと-qa-json-の出力) · [OpenCV で 2 組の画像を検証](#opencv-で-2-組の画像を検証) · [ベンチマークと再現性の確認](#ベンチマークと再現性の確認) · [1 フレームのハードカットを確認](#1-フレームのハードカットを確認) · [布のシミュレーション](#布のシミュレーション) · [衝突を保存して好きなステップを描く](#衝突を保存して好きなステップを描く) · [糸のシミュレーション](#糸のシミュレーション) · [皮膚のシェーディング](#皮膚のシェーディング) · [成人アバターに二次的な揺れを加える](#成人アバターに二次的な揺れを加える) · [肌を流れる液体](#肌を流れる液体) · [台風に舞う葉](#台風に舞う葉) · [ししおどしの動きと打音](#ししおどしの動きと打音) · [水平線まで水面を描く](#水平線まで水面を描く) · [澄んだ水をのぞく](#澄んだ水をのぞく) · [潮だまりに波を打ち込む](#潮だまりに波を打ち込む) · [地面に雲を置く](#地面に雲を置く) · [斜面に粉の雲を流す](#斜面に粉の雲を流す) · [斜面に岩を転がす](#斜面に岩を転がす) · [動くものをぶれさせる](#動くものをぶれさせる) · [水平線をかすませる](#水平線をかすませる) · [何万個もの岩を置く](#何万個もの岩を置く) · [垂れた布をなめらかに描く](#垂れた布をなめらかに描く) · [マネキンに服を着せる](#マネキンに服を着せる) · [泡を壁に滑らせる](#泡を壁に滑らせる) · [2 フレーム間の動きを追う](#2-フレーム間の動きを追う) · [水風船のシミュレーション](#水風船のシミュレーション) · [ナメクジを這わせる](#ナメクジを這わせる) · [液を滴らせて糸を引く](#液を滴らせて糸を引く) · [縄をよる](#縄をよる) · [落ち葉を降らせる](#落ち葉を降らせる) · [レンズを通して見る](#レンズを通して見る) · [保存した状態から描く](#保存した状態から描く) · [GPU でのカーネル実行](#gpu-でのカーネル実行) · [自然環境音の合成とプレビュー動画の作成](#自然環境音の合成とプレビュー動画の作成) · [CLI リファレンス](#cli-リファレンス) · [Rust ライブラリとしての利用例](#rust-ライブラリとしての利用例) · [領域、追加の画像、状態の保存](#領域追加の画像状態の保存)
 - [4. 数式と実装の対応](#4-数式と実装の対応)
@@ -41,23 +41,23 @@
 
 ## 2. 前提環境と動作検証済み環境
 
-ライブラリと CLI のビルドには Rust と Cargo **1.85 以上**（Edition 2021）が必要です。診断には Python **3.10 以上**、OpenCV、NumPy を、動画化には libx265 対応の FFmpeg と FFprobe を任意で使用します。
+ライブラリと CLI のビルドには Rust と Cargo **1.85 以上**（Edition 2021）が必要です。診断には Python **3.10 以上**、OpenCV、NumPy を、動画化には libx264 と libx265 に対応した FFmpeg と FFprobe を任意で使用します。
 
-### macOS での実測 · 2026-12-31 JST
+### macOS での実測 · 2027-01-01 JST
 
-この章の数値は、すべて 1 台の Mac で得たものです。テスト件数とツールのバージョンは v0.5.0 のものです。音声の時間は v0.4.0 のコードで、スモークレンダリングの所要時間は v0.3.0 と v0.2.0 で測定した値で、どちらも測り直していません。音声の時間を計測したときの load average は約 4 でした。
+この章の数値は、すべて 1 台の Mac で得たものです。テスト件数とツールのバージョンは v0.6.0 のものです。音声の時間は v0.4.0 のコードで、スモークレンダリングの所要時間は v0.3.0 と v0.2.0 で測定した値で、どちらも測り直していません。音声の時間を計測したときの load average は約 4 でした。
 
 | 項目 | この Mac での実測値 |
 | --- | --- |
 | OS / Kernel | macOS 27.2.1 · `Darwin 27.2.0 arm64` |
 | CPU / GPU / RAM | Apple M3 Pro · 高性能 5 コア + 高効率 6 コア · 14 コア GPU · 18 GB RAM |
-| Rust / Cargo | `1.101.0` · `1.85.1` でも Clippy とテストが成功 |
+| Rust / Cargo | `1.101.0` · Clippy、rustdoc、テストは `1.85.0` でも成功 |
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
-| `cargo test --locked` | **1078 passed, 0 failed**、11 ignored · ライブラリ 335 + コマンドライン 38 + 統合 631 + サンプル 7 + ドキュメント 67 · コンパイラ警告 0 |
-| `cargo test --locked --features adult-motion` | **1086 passed, 0 failed**、11 ignored |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1118 passed, 0 failed**、11 ignored · Apple M3 Pro（Metal）で実行する `tests/gpu.rs` の 13 件と `tests/gpu_render.rs` の 6 件を含む |
+| `cargo test --locked` | **1221 passed, 0 failed**、11 ignored · ライブラリ 344 + コマンドライン 38 + 統合 741 + サンプル 19 + ドキュメント 79 · コンパイラ警告 0 |
+| `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**、11 ignored |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1261 passed, 0 failed**、11 ignored · Apple M3 Pro（Metal）で実行する `tests/gpu.rs` の 13 件と `tests/gpu_render.rs` の 6 件を含む |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy は `--features wgpu`、`--features adult-motion`、`--all-features` でも、rustdoc は `--features wgpu` と `--all-features` でも同じ |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **256 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` も同じ |
 | 風の音 · `sunset_pole_clouds` · 3.00 秒 | `9.7 ms`（9 回の中央値） · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | 風の音 · `snow_shore_macro` · 3.00 秒 | `7.9 ms`（9 回の中央値） · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |
@@ -267,7 +267,7 @@ v0.1.2 の Linux 仮想マシンでは、テーブルの計算は皮膚 1 種類
 cargo test --locked --features adult-motion --lib soft_tissue
 ```
 
-cargo の feature `adult-motion`（既定では無効）は、[NatuPy](https://github.com/mino-minomushi/NatuPy) のケース `400_bra` を Rust に移植した `soft_tissue::SwayModel` を追加します。**成人のアバター専用**で、呼び出し側が成人であることを確認する必要があります。医学的な正確さや衣類の性能は保証しません。上のコマンドはこのモデルのテストを実行します。自分のクレートで使う場合は `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.5.0 --features adult-motion` を実行してください。
+cargo の feature `adult-motion`（既定では無効）は、[NatuPy](https://github.com/mino-minomushi/NatuPy) のケース `400_bra` を Rust に移植した `soft_tissue::SwayModel` を追加します。**成人のアバター専用**で、呼び出し側が成人であることを確認する必要があります。医学的な正確さや衣類の性能は保証しません。上のコマンドはこのモデルのテストを実行します。自分のクレートで使う場合は `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0 --features adult-motion` を実行してください。
 
 ### 肌を流れる液体
 
@@ -408,7 +408,7 @@ cargo run --release --example dressed_mannequin -- 1280 480 4 ./out/dressed_mann
 - 縫い目の頂点は結合しておく必要があります。結合していないと、別々の部品として扱われます。
 - ウェイトが良いだけでは、衣服が体に入り込むのを防げません。それには布のソルバーが必要です。ソルバーは交差のない状態から始める必要があり、計算時間もずっと長くなります。
 
-### 石が落ちて転がる音を聴く
+### 石が落ちる音を聴く
 
 <p><img src="images/examples/falling-stones.jpg" width="100%" alt="平らな面へなだらかにつながる石灰岩の舗装の坂。その下で角ばった灰色の石が 4 つ転がり、大きい 2 つが触れ合っている。"></p>
 
@@ -420,9 +420,9 @@ ffmpeg -n -framerate 30 -i ./out/falling_stones/beauty_%04d.png -i ./out/falling
   -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart ./out/falling_stones/falling_stones.mp4
 ```
 
-6 個の石が石灰岩の舗装の坂に落ち、転がり、互いにぶつかります。音の位置と時刻は、すべてシミュレーションの接触から決まります。`rigid::impacts` が 8 秒間に 83 回の衝突を見つけ、`Impact::sound` がそれぞれを石の打撃音に変え、`audio::SoundTimeline` が静かな波の音に重ねて、カメラの位置で聞こえる音にミックスします。衝突の速さが音の強さを、石の長さが音の大きさ（`size`）を決めるため、大きな石ほど低く鳴ります。この例で音が出るのは衝突だけで、弾まずに転がる石は音を立てません。
+6 個の石が石灰岩の舗装の坂に落ち、転がり、互いにぶつかります。音の位置と時刻は、すべてシミュレーションの接触から決まります。`rigid::impacts` が 8 秒間に 83 回の衝突を見つけ、`Impact::sound` がそれぞれを石の打撃音に変え、`audio::SoundTimeline` が静かな波の音に重ねて、カメラの位置で聞こえる音にミックスします。衝突の速さが音の強さを、石の長さが大きさ（`size`）を決めるため、大きな石ほど低く鳴ります。この例で音が出るのは衝突だけで、弾まずに転がる石は音を立てません。
 
-引数は出力先、幅、高さ、画素あたりのサンプル数、描画するフレームの間隔です。間隔を 0 にすると音と一覧だけを書き出し、ビルド後は 1 秒もかかりません。それ以外では、Beauty と Clay も 30 fps の連番 PNG で書き出します。`mix.wav` は 48 kHz、24 ビット、−28 LUFS です。`events.json` は `schema_version` を持ち、出来事ごとに時刻、音声のフレーム、映像のフレーム、音の種類と強さ・大きさ・シード、ぶつかった物体、速さ、位置、左右のゲイン、状態を記録します。これらのファイルは、どのスレッド数でもバイト単位で一致します。もう一度実行すると、新しいファイルが完成してから、同じアクセス権で前回のファイルと入れ替えます。そのため、書き出しに失敗しても前回のファイルは残り、そのファイルへのハードリンクの内容も変わりません。書き出し先がシンボリックリンクの場合や、書き込む権限がない場合は、何も書き込まずにエラーで終了します。
+引数は出力先、幅、高さ、画素あたりのサンプル数、描画するフレームの間隔です。間隔を 0 にすると音と一覧だけを書き出し、ビルド後は 1 秒もかかりません。それ以外では、Beauty と Clay も 30 fps の連番 PNG で書き出します。描画できない画像サイズやサンプル数は、何かを書き込む前に拒否します。`mix.wav` は 48 kHz、24 ビット、−28 LUFS です。`events.json` は `schema_version` を持ち、出来事ごとに時刻、音声のフレーム、映像のフレーム、音の種類と強さ・大きさ・シード、ぶつかった物体、速さ、位置、左右のゲイン、状態を記録します。これらのファイルは、どのスレッド数でもバイト単位で一致します。もう一度実行すると、新しいファイルが完成してから、同じアクセス権で前回のファイルと入れ替えます。そのため、書き出しに失敗しても前回のファイルは残り、そのファイルへのハードリンクの内容も変わりません。書き出し先がシンボリックリンクの場合や、書き込む権限がない場合は、何も書き込まずにエラーで終了します。
 
 <p><img src="images/examples/falling-stones-sound.webp" width="100%" alt="ミックスの確認図。上から順に、83 件の出来事の強さ、左右のチャンネルの波形、スペクトログラム、特に大きく鳴る 4 件の拡大図。どの出来事の線も、音の立ち上がりと重なっている。"></p>
 
@@ -640,7 +640,7 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 ### Rust ライブラリとしての利用例
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.5.0
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0
 ```
 
 Cargo は依存クレートの release プロファイルを無視します。上記の速度を得るには、利用する側のワークスペースの `[profile.release]` に `codegen-units = 1` と `lto = "fat"` を設定してください。出力はこの設定に左右されません。
@@ -1272,7 +1272,7 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 
 `audio::save_wav` はどの音も同じ音量にそろえます。複数の音の大小関係を保つには `audio::save_wav_unscaled` で保存します。ゲインをかけず、クリップしたサンプルの数を返します。`audio::save_wav_at_loudness` は音全体に 1 つのゲインをかけ、dBTP で指定したトゥルーピークの上限を超えない範囲で `LoudnessTarget` の LUFS 値に合わせます。上限を優先し、圧縮はしません。トゥルーピークは勧告の短いフィルタで求めるため、20 kHz より上の成分が強い音では低い値になります。そのような音では上限を低めに指定してください。長いフィルタとの差は音によって変わり、一般的な上限はありません。24 ビットへの丸めで静かな部分が勧告のゲートをまたぐことがあるため、ラウドネスは丸めた後の値で確認しています。`audio::measure_loudness` は ITU-R BS.1770-4 の積分ラウドネス、3 秒と 400 ms の最大ラウドネス、トゥルーピークを返します。400 ms より短い打音やクリック音には積分ラウドネスがありません。その場合は、最も大きい 100 ms を測る `LoudnessMeasure::Brief` を使います。これは勧告にはない、本ライブラリ独自の尺度です。計算は 1 スレッドで行い、どの環境でも同じビットになります。
 
-`audio::synthesize_sfx` は、シミュレーションなしで 1 つの出来事の音を作ります。石・木・金属・ガラスへの衝突、コンクリート・石灰岩・玄武岩・雪の上の足音、水滴と小さな水しぶき、衣擦れの音です。`SfxParams` で強さ、大きさ、シードを指定します。強いほど音が大きく、大きいほど音が低くなり、シードを変えると少しずつ違う音になります。`FootstepGround::from_surface` は `surface::SurfaceKind` に対応する地面を返します。出来事は先頭のサンプルで起こるので、そのサンプルを映像で接触が起こる時刻に合わせてください。音量も結果に含まれるため、保存には `save_wav_unscaled` を使います。`cargo run --release --example sfx_audition` は全種類の効果音を 1 つの WAV に書き出し、それぞれの開始時刻を表示します。どの音もモデルによる合成で、録音に合わせた調整はしていません。人の耳による確認もまだ行っていません。
+`audio::synthesize_sfx` は、シミュレーションなしで 1 つの出来事の音を作ります。石・木・金属・ガラスへの衝突、コンクリート・石灰岩・玄武岩・雪の上の足音、水滴と小さな水しぶき、衣擦れの音です。`SfxParams` で強さ、大きさ、シードを指定します。強いほど音が大きく、大きいほど音が低くなり、シードを変えると少しずつ違う音になります。`FootstepGround::from_surface` は `surface::SurfaceKind` に対応する地面を返します。漆喰と布には `None` を返します。出来事は先頭のサンプルで起こるので、そのサンプルを映像で接触が起こる時刻に合わせてください。音量も結果に含まれるため、保存には `save_wav_unscaled` を使います。`cargo run --release --example sfx_audition` は全種類の効果音を 1 つの WAV に書き出し、それぞれの開始時刻を表示します。どの音もモデルによる合成で、録音に合わせた調整はしていません。人の耳による確認もまだ行っていません。
 
 `symplect3d sfx` は、これらの効果音と `audio` コマンドの環境音をカタログとして提供します。`sfx list` は全体の一覧、`sfx inspect` は 1 つの音の用途・設定・測定値を表示し、`sfx render` は WAV も書き出します。
 
@@ -1283,7 +1283,7 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 ./target/release/symplect3d sfx list --json > ./out/sounds.json
 ```
 
-`--json` を付けると、`schema_version` を持つ 1 つの JSON 文書を出力します。各項目の意味は [`sound-catalog.schema.json`](sound-catalog.schema.json) にあります。`good_for`、`avoid`、`tags`、`layers` などの説明文は固定です。`measured` の値は、同じ設定で `sfx render` が書き出すファイルのサンプルから求めます。長さ、立ち上がり、ピーク、減衰の終わり、ラウドネス、トゥルーピーク、スペクトルが含まれます。例外は出来事の時刻 `sync_s` で、これは合成の定義から決まります。効果音ではすべて 0、環境音では `null` です。`start_s` は音そのものが始まる時刻で、水の音では数ミリ秒遅れます。ライブラリからは `audio::SoundEntry::all`、`Sound::measure`、`Sound::save_wav`、`audio::measure_catalog` を使います。数値だけでは聞こえ方は分からないため、選ぶ前に実際に聴いて確かめてください。
+`--json` を付けると、`schema_version` を持つ 1 つの JSON 文書を出力します。各項目の意味は [`sound-catalog.schema.json`](sound-catalog.schema.json) にあります。`sfx render` の出力には、WAV ファイルの `path` も含まれます。`category` など、スキーマが既知の値を列挙している項目には、今後の版で新しい値が加わることがあります。未知の値も受け付けるようにしてください。`good_for`、`avoid`、`tags`、`layers` などの説明文は固定で、人が耳で確かめたものではありません。`measured` の値は、同じ設定で `sfx render` が書き出すファイルのサンプルから求めます。長さ、立ち上がり、ピーク、減衰の終わり、ラウドネス、トゥルーピーク、スペクトルが含まれます。例外は出来事の時刻 `sync_s` で、これは合成の定義から決まります。効果音ではすべて 0、環境音では `null` です。`start_s` は音そのものが始まる時刻で、水の音では数ミリ秒遅れます。ライブラリからは `audio::SoundEntry::all`、`Sound::measure`、`Sound::save_wav`、`audio::measure_catalog` を使います。数値だけでは聞こえ方は分からないため、選ぶ前に実際に聴いて確かめてください。
 
 `audio::SoundTimeline` は、出来事の時刻に効果音を置き、環境音と重ねてステレオにミックスします。`SoundEvent` は時刻、`Sound`、ゲインと、必要ならワールド内の位置をもちます。`SoundBed` は全体を通して流れる環境音です。`mix` は各出来事の時刻での `Listener` を呼び出し側に尋ねます。カメラからは `Listener::from(&camera)` で作れます。音量は、`reference_distance` より遠くでは距離が 2 倍になるごとに 6 dB 下がります。方向は、パワーを一定に保った左右の音量差で表します。残響、空気中を伝わる時間の遅れ、前後の聞こえ方の違いは扱いません。どの音も、出来事の時刻に最も近いフレームから始まります。`SoundMix::events` は、各出来事のフレーム、左右のゲイン、状態を示します。状態は、全体が入った、ミックスの端で切れた、範囲外だった、同時に鳴る数が `max_voices` を超えるため省かれた、のいずれかです。ミックスはフルスケールを超えることがあるため、トゥルーピークを制限する `save_wav_at_loudness` で書き出してください。
 
@@ -1292,7 +1292,7 @@ $`\mathbf p`$: 画素の中心。$`\mathbf X_{t'}`$: その画素に今写って
 音は、何と何が触れるかから選びます。
 
 1. ぶつかる物の材質は `impact_*`、足元の地面は `footstep_*` から選びます。決める前に、`sfx inspect` の `good_for` と `avoid` を読んでください。たとえば、雪の上に落ちる石に `impact_stone` は合いません。
-2. 強さは、速さや落下の高さを、シーンで最も激しい出来事と比べて決めます。大きさは、物の長さを標準的な物と比べて決めます。こうすると、音の違いが出来事の違いを反映します。
+2. 強さは、速さや落下の高さを、シーンで最も激しい出来事と比べて決めます。大きさは、物の長さを標準的な物と比べて決めます。こうすると、音の違いが出来事の違いを反映します。強さは 0 より大きく 1 以下、大きさは 0.25 から 4 までです。範囲外の値は範囲内に丸めて指定してください。そのまま指定するとエラーになります。
 3. 繰り返す出来事には、それぞれ別のシードを与えます。`Impact::sound` は自動でそうします。
 
 音を置く時刻には、映像のフレームの時刻ではなく、シミュレーションで接触した時刻を使います。フレームの時刻では、30 fps で最大 33 ms ずれます。出来事にワールド内の位置を与えると、カメラとの位置関係から音量と左右が決まります。環境音は 1 つだけ、元の音量より 20〜30 dB 下げて敷き、`save_wav_at_loudness` で書き出します。`scripts/sound_sheet.py` の図で時刻を確かめてから、実際に聴いてください。[`examples/falling_stones.rs`](../examples/falling_stones.rs) は、この手順をすべて含む例です。
@@ -1472,15 +1472,16 @@ Claude Opus 5.6 などのマルチモーダルモデルに、元の 2 枚、診�
 - **v0.3.0** では、水風船、ナメクジ、滴と糸を引く液、縄、触れ合う葉、環境マップに対応したパストレーサー、層を重ねた材質、適応サンプリング、デノイズ、HDR 出力、機械が読める CLI、複数マシンでの描画を追加しました。Beauty のライティングも変わります（[CHANGELOG](../CHANGELOG.md)）。
 - **v0.4.0** では、岩に当たる水のしぶき、泡、気泡と濡れた岩、動く体が貫通しない重ね着の布、前のフレームと背景の動きおよび有効性のマスク、balanced の音声プロファイル、衝突の保存、エージェント用スキル、`adult-motion` を有効にした場合の成人アバターの二次的な揺れを追加しました。既定の画像と音は v0.3.0 とバイト単位で同じです。
 - **v0.5.0** では、`wgpu` を有効にした場合の組み込みシーンの GPU 下見と比較、`verify` で照合できるレンダリングの証明、降る雪と積もる雪、澄んだ海水、濡れた石、近くで聞く 2 つの環境音、手続き的な歩き方と表面、制作のコツを追加しました。CPU の既定の出力は v0.4.0 とバイト単位で同じです。
+- **v0.6.0** では、線形ブレンドスキニングによる骨格と重みの転送、骨格で動く重ね着の衣類、BS.1770 のラウドネス、計測済みの一覧と `sfx` コマンドを備えた手続き的な効果音、出来事の時刻に合わせたミキシングを追加しました。組み込みシーンの画像と `audio` の音は v0.5.0 とバイト単位で同じです。
 - **作業中:** 1 ビットも変えない高速化（[#1](https://github.com/tuzuminami/symplect3d/issues/1)）。
 - **今後の検討:** 流体として解く砕ける波。方向性であり、時期は決めていません。
 
 ## クレジットと謝辞
 
 - **移植したコードとデータ。** `soft_tissue`（feature `adult-motion`）は、mino-minomushi（るー、`@ru__ru__ru__ru`）による [NatuPy](https://github.com/mino-minomushi/NatuPy)（MIT）の Rust 移植です。正弦、余弦、指数関数、べき乗は [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）に従います。
-- **設計の着想のみ（コードと素材は含みません）。** Yong Su 氏の [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、Nullframe, Inc. の [Physika](https://github.com/voyager-so/physika)（MIT OR Apache-2.0）、Jingyu Zhou、Chenyang Zhou、Junjie Cao、Miles Macklin、Anka He Chen の各氏による [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。
+- **設計の着想のみ（コードと素材は含みません）。** Yong Su 氏の [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、Nullframe, Inc. の [Physika](https://github.com/voyager-so/physika)（MIT OR Apache-2.0）、Jingyu Zhou、Chenyang Zhou、Junjie Cao、Miles Macklin、Anka He Chen の各氏による [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。効果音の構成の着想は Wyzowl の [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）から得ました。スキンウェイトの転送は、Rinat Abdrashitov 氏の [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）の手法に従っています。コードは含まず、1 つのテストが同実装の計算値と比較します。
 - **コミュニティによる検証。** `@kininarunote34`（きになるノート LAB）さんには、Linux の Ryzen 9 5950X（32 スレッド）で検証し、`--motion` と `audio` への意見をいただきました。`@proxyhikaru` さんには、Windows 11 の Core i7-13620H で CPU のみの描画と独自シーンを検証していただきました。JukaStudio さんは、Rust 1.85.1 と CPU を使い、Linux（4 スレッド）と Windows の Ryzen 7 9700X（16 スレッド）で v0.3.0 を検証し、Blender 4.5.9 LTS の Cycles（CPU）とも比較してくださいました（[#132](https://github.com/tuzuminami/symplect3d/issues/132)）。
-- **AI ワークフロー。** このプロジェクトの開発には、Codex Astra、Claude Opus 5.6、Claude Sonnet 5.6、Gemini 4 Neon が参加しています。
+- **AI ワークフロー。** このプロジェクトの開発には、Codex Astra、Codex Sol、Claude Opus 5.6、Claude Sonnet 5.6、Gemini 4 Neon が参加しています。
 
 固定したコミットとライセンスは [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) にまとめています。
 

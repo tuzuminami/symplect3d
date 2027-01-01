@@ -1,6 +1,6 @@
 English | [日本語](guide.ja.md) | [简体中文](guide.zh-CN.md) | [Back to the introduction](../README.md)
 
-# symplect3d guide (v0.5.0)
+# symplect3d guide (v0.6.0)
 
 > **symplect3d** is a CUDA-independent Rust library and CLI for procedural 3D scenes, paired Beauty and Clay renders, and synthesized natural ambience.
 
@@ -10,7 +10,7 @@ The details behind the [introduction](../README.md): measured environments, ever
 
 - [1. Overview & Philosophy](#1-overview--philosophy)
 - [2. Prerequisites & Verified Environments](#2-prerequisites--verified-environments)
-  <br>[Measured on macOS · 2026-12-31 JST](#measured-on-macos--2026-12-31-jst) · [Linux and Windows](#linux-and-windows) · [Smoke renders · 640×360](#smoke-renders--640360)
+  <br>[Measured on macOS · 2027-01-01 JST](#measured-on-macos--2027-01-01-jst) · [Linux and Windows](#linux-and-windows) · [Smoke renders · 640×360](#smoke-renders--640360)
 - [3. Installation & Quick Start](#3-installation--quick-start)
   <br>[Build and inspect the scenes](#build-and-inspect-the-scenes) · [Draw one picture in seven stages](#draw-one-picture-in-seven-stages) · [Render both scenes and export QA JSON](#render-both-scenes-and-export-qa-json) · [Check both pairs with OpenCV](#check-both-pairs-with-opencv) · [Benchmark and check reproducibility](#benchmark-and-check-reproducibility) · [Preview a one-frame cut](#preview-a-one-frame-cut) · [Simulate cloth](#simulate-cloth) · [Bake a collision and draw any step](#bake-a-collision-and-draw-any-step) · [Swing threads in the wind](#swing-threads-in-the-wind) · [Shade skin](#shade-skin) · [Add secondary motion to adult avatars](#add-secondary-motion-to-adult-avatars) · [Pour liquids down skin](#pour-liquids-down-skin) · [Blow leaves through a typhoon](#blow-leaves-through-a-typhoon) · [Simulate a shishi-odoshi and hear the knocks](#simulate-a-shishi-odoshi-and-hear-the-knocks) · [Draw water to the horizon](#draw-water-to-the-horizon) · [Look into clear water](#look-into-clear-water) · [Break a wave into a rock pool](#break-a-wave-into-a-rock-pool) · [Lay a cloud on the ground](#lay-a-cloud-on-the-ground) · [Send a powder cloud down a slope](#send-a-powder-cloud-down-a-slope) · [Roll rocks down a slope](#roll-rocks-down-a-slope) · [Blur what moves](#blur-what-moves) · [Haze the horizon](#haze-the-horizon) · [Place tens of thousands of rocks](#place-tens-of-thousands-of-rocks) · [Draw a draped sheet smoothly](#draw-a-draped-sheet-smoothly) · [Dress a mannequin](#dress-a-mannequin) · [Slide lather down a wall](#slide-lather-down-a-wall) · [Follow the motion between two frames](#follow-the-motion-between-two-frames) · [Simulate water balloons](#simulate-water-balloons) · [Let a slug crawl](#let-a-slug-crawl) · [Let liquid drip and pull threads](#let-liquid-drip-and-pull-threads) · [Twist a rope](#twist-a-rope) · [Let autumn leaves fall](#let-autumn-leaves-fall) · [Look through a lens](#look-through-a-lens) · [Render from saved states](#render-from-saved-states) · [Run a kernel on the GPU](#run-a-kernel-on-the-gpu) · [Synthesize natural ambience and encode a preview](#synthesize-natural-ambience-and-encode-a-preview) · [CLI reference](#cli-reference) · [Rust library usage](#rust-library-usage) · [Regions, layers and saved states](#regions-layers-and-saved-states)
 - [4. The Math and Where It Lives in the Code](#4-the-math-and-where-it-lives-in-the-code)
@@ -41,23 +41,23 @@ The whole path of a frame:
 
 ## 2. Prerequisites & Verified Environments
 
-Rust and Cargo **1.85+** (Edition 2021) build the library and CLI. Optional tools include Python **3.10+** with OpenCV and NumPy for diagnostics, plus FFmpeg with libx265 and FFprobe for video.
+Rust and Cargo **1.85+** (Edition 2021) build the library and CLI. Optional tools include Python **3.10+** with OpenCV and NumPy for diagnostics, plus FFmpeg with libx264 and libx265, and FFprobe, for video.
 
-### Measured on macOS · 2026-12-31 JST
+### Measured on macOS · 2027-01-01 JST
 
-All numbers in this chapter come from one Mac. The test counts and tool versions are those of v0.5.0. The audio timings were measured with the code of v0.4.0 and the smoke-render timings for v0.3.0 and v0.2.0, and neither was measured again. The load average was about 4 when the audio was timed.
+All numbers in this chapter come from one Mac. The test counts and tool versions are those of v0.6.0. The audio timings were measured with the code of v0.4.0 and the smoke-render timings for v0.3.0 and v0.2.0, and neither was measured again. The load average was about 4 when the audio was timed.
 
 | Item | Measured on this Mac |
 | --- | --- |
 | OS / Kernel | macOS 27.2.1 · `Darwin 27.2.0 arm64` |
 | CPU / GPU / RAM | Apple M3 Pro · 5 performance + 6 efficiency cores · 14-core GPU · 18 GB RAM |
-| Rust / Cargo | `1.101.0` · Clippy and the tests also pass on `1.85.1` |
+| Rust / Cargo | `1.101.0` · Clippy, rustdoc and the tests also pass on `1.85.0` |
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
-| `cargo test --locked` | **1078 passed, 0 failed**, 11 ignored · 335 library + 38 command line + 631 integration + 7 examples + 67 documentation · 0 compiler warnings |
-| `cargo test --locked --features adult-motion` | **1086 passed, 0 failed**, 11 ignored |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1118 passed, 0 failed**, 11 ignored · includes the 13 tests of `tests/gpu.rs` and the 6 of `tests/gpu_render.rs` on the Apple M3 Pro through Metal |
+| `cargo test --locked` | **1221 passed, 0 failed**, 11 ignored · 344 library + 38 command line + 741 integration + 19 examples + 79 documentation · 0 compiler warnings |
+| `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**, 11 ignored |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1261 passed, 0 failed**, 11 ignored · includes the 13 tests of `tests/gpu.rs` and the 6 of `tests/gpu_render.rs` on the Apple M3 Pro through Metal |
 | `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy also with `--features wgpu`, `--features adult-motion` and `--all-features`; rustdoc also with `--features wgpu` and `--all-features` |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **256 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · also `--check-deps` |
 | Wind audio · `sunset_pole_clouds` · 3.00 s | `9.7 ms` (median of 9 runs) · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | Wind audio · `snow_shore_macro` · 3.00 s | `7.9 ms` (median of 9 runs) · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |
@@ -267,7 +267,7 @@ On the v0.1.2 Linux VM, solving the tables took about 5 ms per skin. A 640×360 
 cargo test --locked --features adult-motion --lib soft_tissue
 ```
 
-The cargo feature `adult-motion`, off by default, adds `soft_tissue::SwayModel`, a Rust translation of one case, `400_bra`, of [NatuPy](https://github.com/mino-minomushi/NatuPy). It is for **adult avatars only**, and the caller has to confirm adulthood. It claims no medical accuracy and no garment performance. The command runs the tests of the model. To use it from your own crate, run `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.5.0 --features adult-motion`.
+The cargo feature `adult-motion`, off by default, adds `soft_tissue::SwayModel`, a Rust translation of one case, `400_bra`, of [NatuPy](https://github.com/mino-minomushi/NatuPy). It is for **adult avatars only**, and the caller has to confirm adulthood. It claims no medical accuracy and no garment performance. The command runs the tests of the model. To use it from your own crate, run `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0 --features adult-motion`.
 
 ### Pour liquids down skin
 
@@ -422,7 +422,7 @@ ffmpeg -n -framerate 30 -i ./out/falling_stones/beauty_%04d.png -i ./out/falling
 
 Six stones fall onto a ramp of limestone slabs, roll down and hit each other. The contacts of the simulation place every sound: `rigid::impacts` finds 83 collisions in 8 seconds, `Impact::sound` turns each one into a blow on stone, and `audio::SoundTimeline` mixes them over a quiet surf, as heard from the camera. The speed of a collision sets the strength, and the length of the stone sets the size, so the largest stones sound lowest. Only collisions make a sound here, so a stone that rolls without bouncing is silent.
 
-The arguments are the directory, width, height, samples per pixel and the step between frames. With a step of 0 the program writes only the sound and the list, which takes less than a second after the build. Otherwise it also writes Beauty and Clay as PNG sequences at 30 fps. `mix.wav` has 48 kHz, 24 bits and −28 LUFS. `events.json` has a `schema_version` and lists for each event the time, the audio frame, the video frame, the sound with its strength, size and seed, the bodies, their speed, the place, the gains of both channels and the status. All of these bytes are the same at any number of threads. A second run puts new files in the place of the old ones, each when it is complete and with the same permissions. So an old file survives a failed write, and hard links to it keep their contents. The program refuses an output that is a symbolic link or that you may not write to.
+The arguments are the directory, width, height, samples per pixel and the step between frames. With a step of 0 the program writes only the sound and the list, which takes less than a second after the build. Otherwise it also writes Beauty and Clay as PNG sequences at 30 fps, and it refuses an image size or a sample count that cannot be rendered before it writes anything. `mix.wav` has 48 kHz, 24 bits and −28 LUFS. `events.json` has a `schema_version` and lists for each event the time, the audio frame, the video frame, the sound with its strength, size and seed, the bodies, their speed, the place, the gains of both channels and the status. All of these bytes are the same at any number of threads. A second run puts new files in the place of the old ones, each when it is complete and with the same permissions. So an old file survives a failed write, and hard links to it keep their contents. The program refuses an output that is a symbolic link or that you may not write to.
 
 <p><img src="images/examples/falling-stones-sound.webp" width="100%" alt="The sheet of the mix. From top to bottom: the strength of 83 events, the waveforms of the left and right channels, the spectrogram, and four of the loudest events from close by. Each event line stands where the sound begins."></p>
 
@@ -640,7 +640,7 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 ### Rust library usage
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.5.0
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0
 ```
 
 Cargo ignores the release profile of a dependency. For the timings above, set `codegen-units = 1` and `lto = "fat"` under `[profile.release]` in your own workspace. The output does not depend on them.
@@ -1272,7 +1272,7 @@ Use `angle()`, `water_level()` and `outflow()` for drawing. `poured()` counts th
 
 `audio::save_wav` brings every sound to the same level. To keep the levels of several sounds relative to each other, write them with `audio::save_wav_unscaled`, which applies no gain and counts the samples that it had to clip. `audio::save_wav_at_loudness` applies one gain that reaches a `LoudnessTarget` in LUFS without exceeding a true peak in dBTP. The limit takes priority, and nothing is compressed. The true peak comes from the short filter of the recommendation, which reads low for sound that is strong above 20 kHz, so set a lower limit there. The difference from a longer filter depends on the sound and has no general bound. The loudness is checked after rounding to 24 bits, because rounding can move a quiet part across a gate of the recommendation. `audio::measure_loudness` returns the integrated loudness of ITU-R BS.1770-4, the greatest loudness over 3 s and 400 ms and the true peak. Knocks and clicks shorter than 400 ms have no integrated loudness. For them use `LoudnessMeasure::Brief`, the loudest 100 ms, which is a measure of this library and not of the recommendation. All of this runs on one thread and gives the same bits on every platform.
 
-`audio::synthesize_sfx` makes the sound of a single event without a simulation: a blow on stone, wood, metal or glass, a step on concrete, limestone, basalt or snow, a drop or a splash of water, or cloth that rustles. `SfxParams` holds the strength, the size and the seed. Harder events are louder, larger ones are lower, and each seed gives a slightly different sound. `FootstepGround::from_surface` finds the ground for a `surface::SurfaceKind`. The event is at the first sample, so put that sample at the time of the contact in the picture. The level is part of the result, so save it with `save_wav_unscaled`. `cargo run --release --example sfx_audition` writes every effect into one WAV and prints when each one starts. The effects are models that were fitted to no recording, and no person has judged them by ear yet.
+`audio::synthesize_sfx` makes the sound of a single event without a simulation: a blow on stone, wood, metal or glass, a step on concrete, limestone, basalt or snow, a drop or a splash of water, or cloth that rustles. `SfxParams` holds the strength, the size and the seed. Harder events are louder, larger ones are lower, and each seed gives a slightly different sound. `FootstepGround::from_surface` finds the ground for a `surface::SurfaceKind` and returns `None` for plaster and fabric. The event is at the first sample, so put that sample at the time of the contact in the picture. The level is part of the result, so save it with `save_wav_unscaled`. `cargo run --release --example sfx_audition` writes every effect into one WAV and prints when each one starts. The effects are models that were fitted to no recording, and no person has judged them by ear yet.
 
 `symplect3d sfx` offers these effects and the ambiences of the `audio` command as a catalog. `sfx list` shows all of them, `sfx inspect` shows one with its uses, its settings and its values, and `sfx render` also writes the WAV.
 
@@ -1283,7 +1283,7 @@ Use `angle()`, `water_level()` and `outflow()` for drawing. `poured()` counts th
 ./target/release/symplect3d sfx list --json > ./out/sounds.json
 ```
 
-With `--json` the output is one JSON document with a `schema_version`. [`sound-catalog.schema.json`](sound-catalog.schema.json) describes its fields. The words, such as `good_for`, `avoid`, `tags` and `layers`, are fixed. Everything under `measured` comes from the samples of the file that `sfx render` writes with the same settings: the length, the onset, the peak, the end of the decay, the loudness, the true peak and the spectrum. The exception is `sync_s`, the time of the event, which is known from the synthesis. It is 0 for every effect and `null` for the ambiences. `start_s` is where the sound itself begins, which for water is some milliseconds later. In a library use `audio::SoundEntry::all`, `Sound::measure`, `Sound::save_wav` and `audio::measure_catalog`. The numbers do not show how a sound is heard: listen before you choose.
+With `--json` the output is one JSON document with a `schema_version`. [`sound-catalog.schema.json`](sound-catalog.schema.json) describes its fields. `sfx render` also gives the `path` of the WAV file. Later releases may add new values where the schema lists the known ones, such as `category`, so accept unknown values there. The words, such as `good_for`, `avoid`, `tags` and `layers`, are fixed, and no person has checked them by ear. Everything under `measured` comes from the samples of the file that `sfx render` writes with the same settings: the length, the onset, the peak, the end of the decay, the loudness, the true peak and the spectrum. The exception is `sync_s`, the time of the event, which is known from the synthesis. It is 0 for every effect and `null` for the ambiences. `start_s` is where the sound itself begins, which for water is some milliseconds later. In a library use `audio::SoundEntry::all`, `Sound::measure`, `Sound::save_wav` and `audio::measure_catalog`. The numbers do not show how a sound is heard: listen before you choose.
 
 `audio::SoundTimeline` puts effects at the times of events over ambiences and mixes them in stereo. A `SoundEvent` has a time, a `Sound`, a gain and, if it has one, a place in the world. A `SoundBed` is an ambience for the whole length. `mix` asks for a `Listener` at the time of each event, which `Listener::from(&camera)` makes from a camera. The level falls by 6 dB for each doubling of the distance beyond `reference_distance`, and the direction sets the levels of both channels at constant power. Echoes, the delay of sound in air and a difference between front and back are left out. Each sound starts at the frame closest to its event. `SoundMix::events` lists the frame, the gains and the status of each one: whole, cut by an end of the mix, outside of it, or left out because more than `max_voices` would sound at once. The mix can exceed full scale, so write it with `save_wav_at_loudness`, which limits the true peak.
 
@@ -1292,7 +1292,7 @@ With `--json` the output is one JSON document with a `schema_version`. [`sound-c
 To choose a sound, start from what touches what:
 
 1. Take the material of the struck object from the `impact_*` sounds and the ground from the `footstep_*` sounds. Read `good_for` and `avoid` in `sfx inspect` before you decide. Stone that lands on snow, for example, is not `impact_stone`.
-2. Take the strength from the speed or the height of the fall, relative to the hardest event of the scene, and the size from the length of the object, relative to an ordinary one. Then the sounds of a scene differ for the same reasons as its events.
+2. Take the strength from the speed or the height of the fall, relative to the hardest event of the scene, and the size from the length of the object, relative to an ordinary one. Then the sounds of a scene differ for the same reasons as its events. The strength has to be above 0 and at most 1, and the size from 0.25 to 4. Bring a value outside these ranges to the nearest value inside them, or the call fails.
 3. Give every repeated event its own seed. `Impact::sound` does this for you.
 
 To place it, use the time of the contact in the simulation and not the time of the video frame, which can be up to 33 ms off at 30 fps. Give the event its place in the world, so that the camera sets the level and the side. Lay one ambience below it, about 20 to 30 dB quieter than its own level, and write the mix with `save_wav_at_loudness`. Draw it with `scripts/sound_sheet.py`, and then listen to it. [`examples/falling_stones.rs`](../examples/falling_stones.rs) shows all of these steps.
@@ -1472,15 +1472,16 @@ The idea of a small set of sound effects, each with a clear use, a moment to ali
 - **v0.3.0** adds water balloons, a slug, drops and threads, ropes, leaves in contact, a path tracer with environment maps, layered materials, adaptive sampling, denoising, HDR output, a command line that machines can read and rendering on several machines. It also changes how Beauty is lit ([CHANGELOG](../CHANGELOG.md)).
 - **v0.4.0** adds whitewater at rocks (spray, foam, bubbles and wet rock), layered cloth that a moving body does not cross, motion to the previous frame and of the background with validity masks, a balanced audio profile, saved collisions, an agent skill and, behind `adult-motion`, secondary motion for adult avatars. The default pictures and sounds have the bytes of v0.3.0.
 - **v0.5.0** adds GPU previews of the built-in scenes with a parity check behind `wgpu`, render proofs with `verify`, falling and lying snow, clear sea water, wet stone, two close ambiences, procedural gait and surfaces, and craft tips. The default output of the CPU has the bytes of v0.4.0.
+- **v0.6.0** adds skeletons with linear blend skinning and transfer of skin weights, layered garments moved by a skeleton, BS.1770 loudness, procedural sound effects with a measured catalog and the `sfx` command, and mixing at the times of events. The images of the built-in scenes and the sound of `audio` have the bytes of v0.5.0.
 - **Under way:** speedups that change no bit ([#1](https://github.com/tuzuminami/symplect3d/issues/1)).
 - **Considered later:** breaking waves solved as a fluid. These are intentions, without a date.
 
 ## Credits and acknowledgements
 
 - **Ported code and data.** `soft_tissue` (feature `adult-motion`) is a Rust translation of [NatuPy](https://github.com/mino-minomushi/NatuPy) by mino-minomushi (るー, `@ru__ru__ru__ru`, MIT). Sines, cosines, exponentials and powers follow [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines) (MIT).
-- **Design inspiration only, with no code or assets included.** [Intertidal](https://github.com/jeantimex/Intertidal) by Yong Su (MIT), [Physika](https://github.com/voyager-so/physika) by Nullframe, Inc. (MIT OR Apache-2.0) and [NeDO](https://github.com/zhojyu/nedo) by Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin and Anka He Chen (Apache-2.0).
+- **Design inspiration only, with no code or assets included.** [Intertidal](https://github.com/jeantimex/Intertidal) by Yong Su (MIT), [Physika](https://github.com/voyager-so/physika) by Nullframe, Inc. (MIT OR Apache-2.0) and [NeDO](https://github.com/zhojyu/nedo) by Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin and Anka He Chen (Apache-2.0). The set of sound effects was also inspired by the [SFX Kit](https://github.com/wyzowl/sfx-kit) by Wyzowl (CC0 1.0). The transfer of skin weights follows the method of [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode) by Rinat Abdrashitov (MIT), without its code; one test compares with values that it computed.
 - **Community verification.** `@kininarunote34` (きになるノート LAB) verified on Linux with a Ryzen 9 5950X (32 threads) and gave feedback on `--motion` and `audio`. `@proxyhikaru` verified CPU-only rendering on Windows 11 with a Core i7-13620H, with a custom scene. JukaStudio verified v0.3.0 with Rust 1.85.1 on the CPU, on Linux with 4 threads and on Windows with a Ryzen 7 9700X (16 threads), and compared it with Blender 4.5.9 LTS Cycles on the CPU ([#132](https://github.com/tuzuminami/symplect3d/issues/132)).
-- **AI workflow.** Codex Astra, Claude Opus 5.6, Claude Sonnet 5.6 and Gemini 4 Neon took part in the development of this project.
+- **AI workflow.** Codex Astra, Codex Sol, Claude Opus 5.6, Claude Sonnet 5.6 and Gemini 4 Neon took part in the development of this project.
 
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) lists the pinned commits and licenses.
 

@@ -1,6 +1,6 @@
 [English](guide.md) | [日本語](guide.ja.md) | 简体中文 | [返回入门页](../README.zh-CN.md)
 
-# symplect3d 详细指南 (v0.5.0)
+# symplect3d 详细指南 (v0.6.0)
 
 > **symplect3d** 是一套独立于 CUDA 的 Rust 库和命令行工具，用于构建程序化 3D 场景、同步渲染 Beauty 与 Clay，并合成自然环境音。
 
@@ -10,7 +10,7 @@
 
 - [1. 概述与设计理念](#1-概述与设计理念)
 - [2. 前置环境与已验证运行环境](#2-前置环境与已验证运行环境)
-  <br>[macOS 实测 · 2026-12-31 JST](#macos-实测--2026-12-31-jst) · [Linux 与 Windows](#linux-与-windows) · [冒烟渲染 · 640×360](#冒烟渲染--640360)
+  <br>[macOS 实测 · 2027-01-01 JST](#macos-实测--2027-01-01-jst) · [Linux 与 Windows](#linux-与-windows) · [冒烟渲染 · 640×360](#冒烟渲染--640360)
 - [3. 安装与快速开始](#3-安装与快速开始)
   <br>[构建并查看内置场景](#构建并查看内置场景) · [分七个阶段绘制一张画面](#分七个阶段绘制一张画面) · [渲染两个场景并导出 QA JSON](#渲染两个场景并导出-qa-json) · [用 OpenCV 检查两组图像](#用-opencv-检查两组图像) · [性能测试与可复现性检查](#性能测试与可复现性检查) · [预览单帧硬切](#预览单帧硬切) · [布料模拟](#布料模拟) · [保存碰撞过程并绘制任意一步](#保存碰撞过程并绘制任意一步) · [线绳模拟](#线绳模拟) · [皮肤着色](#皮肤着色) · [为成人虚拟形象添加次级运动](#为成人虚拟形象添加次级运动) · [皮肤上流淌的液体](#皮肤上流淌的液体) · [台风中的飞叶](#台风中的飞叶) · [模拟惊鹿并听取敲击声](#模拟惊鹿并听取敲击声) · [把水面画到地平线](#把水面画到地平线) · [看进清水](#看进清水) · [让海浪冲进岩石潮池](#让海浪冲进岩石潮池) · [在地面上铺一团云](#在地面上铺一团云) · [让粉尘云沿斜坡流下](#让粉尘云沿斜坡流下) · [让岩石滚下斜坡](#让岩石滚下斜坡) · [让运动的物体模糊](#让运动的物体模糊) · [让地平线蒙上雾气](#让地平线蒙上雾气) · [放置数万块岩石](#放置数万块岩石) · [平滑地绘制垂落的布](#平滑地绘制垂落的布) · [给人体模型穿上衣服](#给人体模型穿上衣服) · [让泡沫沿墙滑落](#让泡沫沿墙滑落) · [追踪两帧之间的运动](#追踪两帧之间的运动) · [水气球模拟](#水气球模拟) · [让蛞蝓爬行](#让蛞蝓爬行) · [让液体滴落并拉丝](#让液体滴落并拉丝) · [捻一根绳](#捻一根绳) · [让秋叶飘落](#让秋叶飘落) · [透过镜头观看](#透过镜头观看) · [从保存的状态渲染](#从保存的状态渲染) · [在 GPU 上运行内核](#在-gpu-上运行内核) · [合成自然环境音并编码预览视频](#合成自然环境音并编码预览视频) · [CLI 命令参考](#cli-命令参考) · [Rust 库调用示例](#rust-库调用示例) · [区域、附加图像与状态保存](#区域附加图像与状态保存)
 - [4. 数学公式与代码的对应关系](#4-数学公式与代码的对应关系)
@@ -41,23 +41,23 @@
 
 ## 2. 前置环境与已验证运行环境
 
-构建库和 CLI 需要 Rust 与 Cargo **1.85 或更高版本**（Edition 2021）。可选工具包括用于诊断的 Python **3.10 或更高版本**、OpenCV 和 NumPy，以及用于视频的 FFmpeg（含 libx265）和 FFprobe。
+构建库和 CLI 需要 Rust 与 Cargo **1.85 或更高版本**（Edition 2021）。可选工具包括用于诊断的 Python **3.10 或更高版本**、OpenCV 和 NumPy，以及用于视频的 FFmpeg（含 libx264 和 libx265）和 FFprobe。
 
-### macOS 实测 · 2026-12-31 JST
+### macOS 实测 · 2027-01-01 JST
 
-本章的数值都来自一台 Mac。测试数量和工具版本对应 v0.5.0。音频耗时用 v0.4.0 的代码测得，冒烟渲染耗时在 v0.3.0 和 v0.2.0 上测得，两者都没有重新测量。音频计时期间的 load average 约为 4。
+本章的数值都来自一台 Mac。测试数量和工具版本对应 v0.6.0。音频耗时用 v0.4.0 的代码测得，冒烟渲染耗时在 v0.3.0 和 v0.2.0 上测得，两者都没有重新测量。音频计时期间的 load average 约为 4。
 
 | 项目 | 本机实测结果 |
 | --- | --- |
 | OS / Kernel | macOS 27.2.1 · `Darwin 27.2.0 arm64` |
 | CPU / GPU / RAM | Apple M3 Pro · 5 个性能核心 + 6 个能效核心 · 14 核 GPU · 18 GB RAM |
-| Rust / Cargo | `1.101.0` · Clippy 和测试在 `1.85.1` 上同样通过 |
+| Rust / Cargo | `1.101.0` · Clippy、rustdoc 和测试在 `1.85.0` 上同样通过 |
 | Python / OpenCV / NumPy | `Python 3.10.11` / `OpenCV 5.1.0` / `NumPy 2.2.6` |
-| `cargo test --locked` | **1078 passed, 0 failed**，11 ignored · 库 335 + 命令行 38 + 集成 631 + 示例 7 + 文档 67 · 编译器警告 0 |
-| `cargo test --locked --features adult-motion` | **1086 passed, 0 failed**，11 ignored |
-| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1118 passed, 0 failed**，11 ignored · 包含在 Apple M3 Pro 上通过 Metal 运行的 `tests/gpu.rs` 中 13 项和 `tests/gpu_render.rs` 中 6 项测试 |
-| `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy 在 `--features wgpu`、`--features adult-motion`、`--all-features` 下同样通过，rustdoc 在 `--features wgpu` 和 `--all-features` 下同样通过 |
-| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **242 passed, 0 failed** |
+| `cargo test --locked` | **1221 passed, 0 failed**，11 ignored · 库 344 + 命令行 38 + 集成 741 + 示例 19 + 文档 79 · 编译器警告 0 |
+| `cargo test --locked --features adult-motion` | **1229 passed, 0 failed**，11 ignored |
+| `SYMPLECT3D_REQUIRE_GPU=1 cargo test --locked --features wgpu` | **1261 passed, 0 failed**，11 ignored · 包含在 Apple M3 Pro 上通过 Metal 运行的 `tests/gpu.rs` 中 13 项和 `tests/gpu_render.rs` 中 6 项测试 |
+| `cargo fmt` / `cargo clippy` / `cargo doc` | **PASS** · `-D warnings` · Clippy 在 `--features wgpu`、`--features adult-motion` 和 `--all-features` 下同样通过，rustdoc 在 `--features wgpu` 和 `--all-features` 下同样通过 |
+| `python3 -m unittest scripts/test_qa_diagnostics.py scripts/test_bench.py scripts/test_release_check.py scripts/test_pgo.py scripts/test_farm.py scripts/test_review_sheet.py scripts/test_sound_sheet.py scripts/test_provenance.py scripts/test_compare_artifacts.py scripts/test_check_gpu_env.py` | **256 passed, 0 failed** |
 | `python3 scripts/check_provenance.py --check` | **PASS** · `--check-deps` 同样通过 |
 | 风声 · `sunset_pole_clouds` · 3.00 秒 | `9.7 ms`（9 次的中位数） · 48 kHz / 24-bit / stereo PCM WAV · RMS `-17.00 dBFS` · Peak `-4.02 dBFS` |
 | 风声 · `snow_shore_macro` · 3.00 秒 | `7.9 ms`（9 次的中位数） · RMS `-17.27 dBFS` · Peak `-3.00 dBFS` |
@@ -267,7 +267,7 @@ RAYON_NUM_THREADS=2 cargo run --release --example skin_fingers -- 960 540 4 ./ou
 cargo test --locked --features adult-motion --lib soft_tissue
 ```
 
-cargo 特性 `adult-motion` 默认关闭，它提供 `soft_tissue::SwayModel`，即 [NatuPy](https://github.com/mino-minomushi/NatuPy) 中 `400_bra` 这一个算例的 Rust 移植。它**仅用于成人虚拟形象**，调用方必须确认对象为成年人。它不保证医学准确性，也不评价服装性能。上面的命令运行该模型的测试。在自己的 crate 中使用时，请运行 `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.5.0 --features adult-motion`。
+cargo 特性 `adult-motion` 默认关闭，它提供 `soft_tissue::SwayModel`，即 [NatuPy](https://github.com/mino-minomushi/NatuPy) 中 `400_bra` 这一个算例的 Rust 移植。它**仅用于成人虚拟形象**，调用方必须确认对象为成年人。它不保证医学准确性，也不评价服装性能。上面的命令运行该模型的测试。在自己的 crate 中使用时，请运行 `cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0 --features adult-motion`。
 
 ### 皮肤上流淌的液体
 
@@ -408,7 +408,7 @@ cargo run --release --example dressed_mannequin -- 1280 480 4 ./out/dressed_mann
 - 接缝处的顶点必须合并，否则服装会被当作多个部件。
 - 仅有好的权重并不能防止服装进入身体。这需要布料求解器，而它要求初始状态没有相交，计算时间也长得多。
 
-### 聆听石头落下和滚动的声音
+### 聆听石头落下的声音
 
 <p><img src="images/examples/falling-stones.jpg" width="100%" alt="石灰岩铺成的斜坡平缓地过渡到平地。四块有棱角的灰色石头在坡底滚动，其中最大的两块相互接触。"></p>
 
@@ -422,9 +422,9 @@ ffmpeg -n -framerate 30 -i ./out/falling_stones/beauty_%04d.png -i ./out/falling
 
 六块石头落到石灰岩铺成的斜坡上，滚下来并互相碰撞。每个声音的时刻和位置都来自模拟中的接触：`rigid::impacts` 在 8 秒内找到 83 次碰撞，`Impact::sound` 把每次碰撞变成敲击石头的声音，`audio::SoundTimeline` 再把它们叠加在轻柔的海浪声上，混合成在相机位置听到的声音。碰撞速度决定强度，石头的长度决定大小（`size`），因此石头越大，声音越低。本例中只有碰撞会发声，只滚动而不弹跳的石头没有声音。
 
-参数依次是输出目录、宽、高、每像素采样数和渲染帧的间隔。间隔为 0 时只写出声音和事件列表，编译后不到一秒即可完成；否则还会以 30 fps 的 PNG 序列写出 Beauty 和 Clay。`mix.wav` 为 48 kHz、24 位、−28 LUFS。`events.json` 带有 `schema_version`，为每个事件记录时刻、音频帧、视频帧、声音及其强度、大小和种子、相撞的物体、速度、位置、左右声道的增益和状态。无论使用多少线程，这些文件都逐字节相同。再次运行时，新文件写完整之后才会替换上一次的文件，并沿用其访问权限。因此即使写入失败，旧文件也会保留，指向它的硬链接内容也保持不变。如果输出路径是符号链接，或者您没有写入权限，程序不会写入任何内容，并报错退出。
+参数依次是输出目录、宽、高、每像素采样数和渲染帧的间隔。间隔为 0 时只写出声音和事件列表，编译后不到一秒即可完成；否则还会以 30 fps 的 PNG 序列写出 Beauty 和 Clay；无法渲染的图像尺寸或采样数会在写入任何内容之前被拒绝。`mix.wav` 为 48 kHz、24 位、−28 LUFS。`events.json` 带有 `schema_version`，为每个事件记录时刻、音频帧、视频帧、声音及其强度、大小和种子、相撞的物体、速度、位置、左右声道的增益和状态。无论使用多少线程，这些文件都逐字节相同。再次运行时，新文件写完整之后才会替换上一次的文件，并沿用其访问权限。因此即使写入失败，旧文件也会保留，指向它的硬链接内容也保持不变。如果输出路径是符号链接，或者您没有写入权限，程序不会写入任何内容，并报错退出。
 
-<p><img src="images/examples/falling-stones-sound.webp" width="100%" alt="混音的检查图。从上到下依次是 83 个事件的强度、左右声道的波形、频谱图，以及声音最响的四个事件的放大图。每条事件线都与声音的起点重合。"></p>
+<p><img src="images/examples/falling-stones-sound.webp" width="100%" alt="混音的检查图。从上到下依次是 83 个事件的强度、左右声道的波形、频谱图，以及四个响度较大事件的放大图。每条事件线都与声音的起点重合。"></p>
 
 `scripts/sound_sheet.py` 根据 WAV 和事件列表绘制这张图，便于用眼睛检查声音与事件的时刻是否一致。下方的小图放大了声音最响的几个事件，范围从事件前 10 ms 到事件后 40 ms。只要提供相同格式的列表，也可以用于您自己场景的 WAV。如果列表与文件不符，或者输出就是两个输入文件之一，工具会报错退出。图中能看出声音何时开始，但看不出实际听感。这些声音由模型合成，没有根据任何录音进行拟合，这个混音也尚未经过人耳评判。
 
@@ -640,7 +640,7 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 ### Rust 库调用示例
 
 ```bash
-cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.5.0
+cargo add symplect3d --git https://github.com/tuzuminami/symplect3d --tag v0.6.0
 ```
 
 Cargo 会忽略依赖包的 release 配置。要达到上述速度，请在自己工作区的 `[profile.release]` 中设置 `codegen-units = 1` 和 `lto = "fat"`。输出不受这些设置影响。
@@ -1272,7 +1272,7 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 
 `audio::save_wav` 会把所有声音调整到同一电平。若要保留多个声音之间的响度关系，请使用 `audio::save_wav_unscaled` 保存：它不施加增益，并返回被削波的采样数。`audio::save_wav_at_loudness` 对整个声音施加单一增益，在不超过以 dBTP 指定的真峰值上限的前提下，达到 `LoudnessTarget` 中的 LUFS 值。上限优先，且不做压缩。真峰值由建议书中的短滤波器求得，对 20 kHz 以上成分较强的声音，读数会偏低，此时请设置更低的上限。与长滤波器的差异因声音而异，没有普遍的上限。舍入到 24 位可能使较安静的部分越过建议书的门限，因此响度按舍入后的采样进行核对。`audio::measure_loudness` 返回 ITU-R BS.1770-4 的综合响度、3 秒和 400 ms 窗口的最大响度以及真峰值。短于 400 ms 的敲击声和咔嗒声没有综合响度，请改用 `LoudnessMeasure::Brief`，即最响的 100 ms；这是本库自定的尺度，不属于该建议书。计算在单个线程上进行，在任何平台上结果的每一位都相同。
 
-`audio::synthesize_sfx` 无需模拟即可生成单个事件的声音：撞击石头、木头、金属或玻璃，踩在混凝土、石灰岩、玄武岩或雪地上的脚步，水滴和小水花，以及布料的摩擦声。`SfxParams` 指定强度、大小和种子。强度越大声音越响，尺寸越大声音越低，不同的种子会得到略有差异的声音。`FootstepGround::from_surface` 返回与 `surface::SurfaceKind` 对应的地面。事件发生在第一个采样处，请将该采样对准画面中接触发生的时刻。电平也是结果的一部分，因此请用 `save_wav_unscaled` 保存。`cargo run --release --example sfx_audition` 把所有音效写入一个 WAV，并打印每个音效的开始时间。这些音效均由模型合成，没有根据任何录音进行拟合，也尚未经过人耳评判。
+`audio::synthesize_sfx` 无需模拟即可生成单个事件的声音：撞击石头、木头、金属或玻璃，踩在混凝土、石灰岩、玄武岩或雪地上的脚步，水滴和小水花，以及布料的摩擦声。`SfxParams` 指定强度、大小和种子。强度越大声音越响，尺寸越大声音越低，不同的种子会得到略有差异的声音。`FootstepGround::from_surface` 返回与 `surface::SurfaceKind` 对应的地面，对灰泥和织物返回 `None`。事件发生在第一个采样处，请将该采样对准画面中接触发生的时刻。电平也是结果的一部分，因此请用 `save_wav_unscaled` 保存。`cargo run --release --example sfx_audition` 把所有音效写入一个 WAV，并打印每个音效的开始时间。这些音效均由模型合成，没有根据任何录音进行拟合，也尚未经过人耳评判。
 
 `symplect3d sfx` 把这些音效和 `audio` 命令的环境音作为目录提供。`sfx list` 列出全部声音，`sfx inspect` 显示某个声音的用途、设置和测量值，`sfx render` 还会写出 WAV。
 
@@ -1283,7 +1283,7 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 ./target/release/symplect3d sfx list --json > ./out/sounds.json
 ```
 
-加上 `--json` 后，输出为一个带有 `schema_version` 的 JSON 文档，各字段的说明见 [`sound-catalog.schema.json`](sound-catalog.schema.json)。`good_for`、`avoid`、`tags`、`layers` 等说明文字是固定的。`measured` 下的值都取自 `sfx render` 以相同设置写出的文件中的采样：时长、起音、峰值、衰减结束时刻、响度、真峰值和频谱。唯一的例外是事件时刻 `sync_s`，它由合成方式决定：音效一律为 0，环境音为 `null`。`start_s` 是声音本身开始的时刻，对水声来说会晚几毫秒。在库中可使用 `audio::SoundEntry::all`、`Sound::measure`、`Sound::save_wav` 和 `audio::measure_catalog`。仅凭数值无法得知实际听感，选用前请先试听。
+加上 `--json` 后，输出为一个带有 `schema_version` 的 JSON 文档，各字段的说明见 [`sound-catalog.schema.json`](sound-catalog.schema.json)。`sfx render` 的输出还包含 WAV 文件的 `path`。对于 `category` 等由模式列出已知值的字段，以后的版本可能增加新值，读取时请接受未知值。`good_for`、`avoid`、`tags`、`layers` 等说明文字是固定的，并未经过人耳核对。`measured` 下的值都取自 `sfx render` 以相同设置写出的文件中的采样：时长、起音、峰值、衰减结束时刻、响度、真峰值和频谱。唯一的例外是事件时刻 `sync_s`，它由合成方式决定：音效一律为 0，环境音为 `null`。`start_s` 是声音本身开始的时刻，对水声来说会晚几毫秒。在库中可使用 `audio::SoundEntry::all`、`Sound::measure`、`Sound::save_wav` 和 `audio::measure_catalog`。仅凭数值无法得知实际听感，选用前请先试听。
 
 `audio::SoundTimeline` 把音效放在事件发生的时刻，叠加在环境音之上，并混合成立体声。`SoundEvent` 包含时刻、`Sound`、增益，以及可选的世界坐标位置。`SoundBed` 是贯穿全长的环境音。`mix` 会向调用方询问每个事件时刻的 `Listener`，可以用 `Listener::from(&camera)` 从相机得到。超过 `reference_distance` 后，距离每增加一倍，电平下降 6 dB。方向由总功率不变的左右声道电平差表示。混响、声音在空气中传播的延迟以及前后方向的听感差异均不处理。每个声音都从最接近事件时刻的帧开始。`SoundMix::events` 给出每个事件的帧、左右增益和状态：完整、被混音的端点截断、位于范围之外，或因同时发声数会超过 `max_voices` 而被省略。混音可能超过满刻度，因此请用会限制真峰值的 `save_wav_at_loudness` 写出。
 
@@ -1292,7 +1292,7 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 选择声音时，先看是什么与什么接触：
 
 1. 被撞物体的材质从 `impact_*` 中选，脚下的地面从 `footstep_*` 中选。决定之前，请阅读 `sfx inspect` 中的 `good_for` 和 `avoid`。例如，石头落在雪地上时不适合用 `impact_stone`。
-2. 强度取自速度或下落高度，以场景中最剧烈的事件为基准；大小取自物体的长度，以普通大小的物体为基准。这样，声音之间的差异就与事件之间的差异一致。
+2. 强度取自速度或下落高度，以场景中最剧烈的事件为基准；大小取自物体的长度，以普通大小的物体为基准。这样，声音之间的差异就与事件之间的差异一致。强度必须大于 0 且不超过 1，大小必须在 0.25 到 4 之间。超出范围的值请先限制到范围内，否则调用会出错。
 3. 为每个重复的事件指定不同的种子。`Impact::sound` 会自动完成这一步。
 
 放置声音时，请使用模拟中发生接触的时刻，而不是视频帧的时刻；在 30 fps 下，后者的偏差可达 33 ms。为事件指定世界坐标位置，音量和左右方向就会由相机决定。下面只铺一种环境音，比其原始电平低约 20 至 30 dB，并用 `save_wav_at_loudness` 写出混音。先用 `scripts/sound_sheet.py` 绘图检查时刻，再实际试听。[`examples/falling_stones.rs`](../examples/falling_stones.rs) 包含上述全部步骤。
@@ -1472,15 +1472,16 @@ npx skills add tuzuminami/symplect3d
 - **v0.3.0** 增加了水气球、蛞蝓、液滴与拉丝、绳索、相互接触的树叶、支持环境贴图的路径追踪器、分层材质、自适应采样、降噪、HDR 输出、机器可读的命令行和多机渲染。Beauty 的光照也有变化（[CHANGELOG](../CHANGELOG.md)）。
 - **v0.4.0** 增加了水冲击岩石处的飞沫、泡沫、气泡和湿润岩面、运动的身体无法穿透的多层布料、指向前一帧的运动和背景运动及有效性掩码、balanced 音频配置、碰撞过程的保存、智能体技能，以及启用 `adult-motion` 时的成人虚拟形象次级运动。默认的图像和声音与 v0.3.0 逐字节一致。
 - **v0.5.0** 增加了启用 `wgpu` 时内置场景的 GPU 预览与比对、可用 `verify` 核对的渲染证明、飘落与堆积的雪、清澈的海水、湿润的岩石、两种近距离环境音、程序化步态与表面，以及制作技巧。CPU 的默认输出与 v0.4.0 逐字节一致。
+- **v0.6.0** 增加了线性混合蒙皮的骨骼与权重传递、随骨骼运动的分层衣物、BS.1770 响度、带实测目录和 `sfx` 命令的程序化音效，以及按事件时间混音。内置场景的图像和 `audio` 的声音与 v0.5.0 逐字节一致。
 - **进行中：** 不改变任何比特的加速（[#1](https://github.com/tuzuminami/symplect3d/issues/1)）。
 - **后续考虑：** 以流体方式求解的破碎浪。以上仅为方向，没有时间表。
 
 ## 致谢
 
 - **移植的代码与数据。** `soft_tissue`（特性 `adult-motion`）是 mino-minomushi（るー，`@ru__ru__ru__ru`）的 [NatuPy](https://github.com/mino-minomushi/NatuPy)（MIT）的 Rust 移植。正弦、余弦、指数和幂函数遵循 [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）。
-- **仅借鉴设计思路，未包含任何代码或素材。** Yong Su 的 [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、Nullframe, Inc. 的 [Physika](https://github.com/voyager-so/physika)（MIT OR Apache-2.0），以及 Jingyu Zhou、Chenyang Zhou、Junjie Cao、Miles Macklin、Anka He Chen 的 [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。
+- **仅借鉴设计思路，未包含任何代码或素材。** Yong Su 的 [Intertidal](https://github.com/jeantimex/Intertidal)（MIT）、Nullframe, Inc. 的 [Physika](https://github.com/voyager-so/physika)（MIT OR Apache-2.0），以及 Jingyu Zhou、Chenyang Zhou、Junjie Cao、Miles Macklin、Anka He Chen 的 [NeDO](https://github.com/zhojyu/nedo)（Apache-2.0）。音效的组合思路受到 Wyzowl 的 [SFX Kit](https://github.com/wyzowl/sfx-kit)（CC0 1.0）启发。蒙皮权重传递采用 Rinat Abdrashitov 的 [Robust Skin Weights Transfer](https://github.com/rin-23/RobustSkinWeightsTransferCode)（MIT）的方法，不包含其代码；有一项测试与其计算出的数值进行比较。
 - **社区验证。** `@kininarunote34`（きになるノート LAB）在 Linux 的 Ryzen 9 5950X（32 线程）上做了验证，并对 `--motion` 和 `audio` 提出了反馈。`@proxyhikaru` 在 Windows 11 的 Core i7-13620H 上验证了纯 CPU 渲染和自定义场景。JukaStudio 使用 Rust 1.85.1 仅在 CPU 上验证了 v0.3.0：Linux（4 线程）和搭载 Ryzen 7 9700X 的 Windows（16 线程），并与 Blender 4.5.9 LTS 的 Cycles（CPU）做了对比（[#132](https://github.com/tuzuminami/symplect3d/issues/132)）。
-- **AI 工作流。** 本项目的开发有 Codex Astra、Claude Opus 5.6、Claude Sonnet 5.6 和 Gemini 4 Neon 参与。
+- **AI 工作流。** 本项目的开发有 Codex Astra、Codex Sol、Claude Opus 5.6、Claude Sonnet 5.6 和 Gemini 4 Neon 参与。
 
 固定的提交和许可证见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
 
