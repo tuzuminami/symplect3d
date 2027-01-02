@@ -52,8 +52,8 @@ pub const MAX_COORDINATE: f32 = 1_048_576.0;
 /// Smallest edge of a box and smallest radius in m.
 pub const MIN_SIZE: f32 = 1e-6;
 /// A hit is at most this far in m along the ray from the crossing, before its distance is
-/// rounded to `f32`. Nearly all hits are closer by many orders of magnitude. Only a ray along the
-/// top of a ball comes near this, far from the origin.
+/// rounded to `f32`. The distance itself is closer than 1 pm. The rest is for what one computes
+/// from it, like the position of a hit far from the origin of its ray.
 pub const DEPTH_TOLERANCE: f64 = 1e-8;
 
 /// Largest number of nested parts. It bounds the recursion and the rounding errors.
@@ -69,7 +69,8 @@ const UNDERFLOW: f32 = f32::from_bits(0x1c80_0000); // 2^-70
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum SolidError {
-    /// A size is not finite, below [MIN_SIZE] or reaches beyond [MAX_COORDINATE].
+    /// A size is not finite, an edge or a radius is below [MIN_SIZE], or the shape reaches beyond
+    /// [MAX_COORDINATE]. That limit holds for a radius and for half of an edge.
     Size,
     /// An offset is not finite or moves the part beyond [MAX_COORDINATE].
     Offset,
@@ -92,7 +93,10 @@ pub enum SolidError {
 impl fmt::Display for SolidError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Size => write!(f, "size outside {MIN_SIZE} to {MAX_COORDINATE} m"),
+            Self::Size => write!(
+                f,
+                "size below {MIN_SIZE} m, or radius or half edge beyond {MAX_COORDINATE} m"
+            ),
             Self::Offset => write!(f, "offset beyond {MAX_COORDINATE} m"),
             Self::UnknownPart => f.write_str("unknown part"),
             Self::Empty => f.write_str("the boolean leaves no volume"),
@@ -584,22 +588,31 @@ impl<'a> Solid<'a> {
     /// This holds for every solid and every ray that is not refused, so with coordinates up to
     /// [MAX_COORDINATE] on either side of the origin and sizes from [MIN_SIZE]. Coordinates of the
     /// origin below 2^-60 m count as 0. `t` is within [DEPTH_TOLERANCE] of the crossing, apart from
-    /// its rounding to `f32`. Surfaces that are met at once belong to the left part of a boolean,
-    /// as in [Self::field]. A part that does not change the solid on the ray does not change the
-    /// hit either.
+    /// its rounding to `f32`.
     ///
     /// A ray that only touches the solid or runs along a face of it misses it. Where two parts
-    /// share that face, the ray is inside as long as the solid fills both sides. A ray along the
-    /// top of a ball may miss a way through it, or through the gap next to it, that is shorter
-    /// than about 0.1 pm in a scene of 10 m, or 0.02 µm at the largest coordinates.
+    /// share that face, the ray is inside as long as the solid fills both sides.
+    ///
+    /// # Surfaces close together
+    ///
+    /// A ray is looked at in places that are 2^-40 m (0.9 pm) apart and the same for every solid.
+    /// The booleans work on each place alone. This gives three rules:
+    ///
+    /// - A piece or a gap shorter than 2 pm along the ray may not count. All others do, whatever
+    ///   else is close to them.
+    /// - Two surfaces are met at once only if none of the places lies between them. The hit then
+    ///   has the identifier and the normal of the left part of a boolean, as in [Self::field].
+    /// - The order and the nesting of equal booleans, and parts that do not change the solid on
+    ///   the ray, have no influence on whether and where there is a hit. They only change its
+    ///   surface if several are met at once there.
     ///
     /// # Ends of the range
     ///
     /// Both ends belong to the range. But a start on the surface is outside, so a ray that leaves
-    /// the solid right there goes on. A crossing farther than [DEPTH_TOLERANCE] from both ends is
-    /// surely found if it lies between them, and surely not if it does not. Closer to an end, its
-    /// error decides, and then `t` is that end. Ranges side by side, from a to b and from b to c,
-    /// never lose a crossing between them, but both may return it.
+    /// the solid right there goes on. A crossing farther than 1 pm from both ends is surely found
+    /// if it lies between them, and surely not if it does not. Closer to an end, it may count as at
+    /// that end or as on the other side of it. `t` is never out of the range. Ranges side by side,
+    /// from a to b and from b to c, never lose a crossing between them, but both may return it.
     ///
     /// A new ray from a hit needs a distance to the surface, since `position` and `t` are rounded:
     ///
@@ -608,7 +621,12 @@ impl<'a> Solid<'a> {
     ///   coordinate of `position` times 2^-22, plus [DEPTH_TOLERANCE]. That is 0.24 µm per meter.
     /// - To go on along the same ray, start at `t + t * 2^-22 + DEPTH_TOLERANCE` or later.
     ///
-    /// Such a step leaves out whatever is thinner.
+    /// The first step is only enough for the surface that the hit names, and only where that is
+    /// smooth. At an edge or a corner, `position` is on other faces too, and the new ray may meet
+    /// one of them at once. There, move it until it has the least distance to each of these
+    /// faces, on the side where the ray goes on. [Hit] does not list them.
+    ///
+    /// Either step leaves out whatever is thinner.
     ///
     /// The time grows with the number of shapes on the way of the ray, times their nesting.
     pub fn trace(&self, ray: &Ray, t_min: f32, t_max: f32) -> Result<Option<Hit>, SolidError> {

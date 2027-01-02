@@ -518,6 +518,573 @@ fn what_changes_nothing_does_not_change_a_bit() {
     assert!(hits > 5000 && close > 2500, "{hits} {close}");
 }
 
+/// Trees of shapes with faces a few steps apart, and the same trees written in other ways.
+mod close_places {
+    use super::*;
+    use crossing::crossings;
+
+    /// Places of the reference per meter.
+    const FINE: f64 = (1_u128 << 80) as f64;
+    /// Places of [crossing] in those of the reference.
+    const PLACE: i128 = 1 << 40;
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Way {
+        Or,
+        And,
+        Not,
+    }
+
+    #[derive(Clone)]
+    enum Tree {
+        Leaf(usize),
+        Node(Way, Box<Tree>, Box<Tree>),
+    }
+
+    use Way::{And, Not, Or};
+
+    fn node(way: Way, a: Tree, b: Tree) -> Tree {
+        Tree::Node(way, Box::new(a), Box::new(b))
+    }
+
+    /// A tree of the leaves from `first` on.
+    fn plant(seed: &mut u64, first: usize, count: usize) -> Tree {
+        if count == 1 {
+            return Tree::Leaf(first);
+        }
+        // Half of the trees are balanced, and the others lists that lean to either side.
+        let left = [count / 2, count / 2, 1, count - 1][(random(seed) % 4) as usize];
+        let way = [Or, Or, And, And, Not][(random(seed) % 5) as usize];
+        let (a, b) = (
+            plant(seed, first, left),
+            plant(seed, first + left, count - left),
+        );
+        node(way, a, b)
+    }
+
+    /// The same way over and over, in any order.
+    fn chain(seed: &mut u64, way: Way, first: usize, count: usize) -> Tree {
+        if count == 1 {
+            return Tree::Leaf(first);
+        }
+        let left = [1, count / 2, count - 1][(random(seed) % 3) as usize];
+        let a = chain(seed, way, first, left);
+        node(way, a, chain(seed, way, first + left, count - left))
+    }
+
+    impl Tree {
+        fn size(&self) -> usize {
+            match self {
+                Self::Leaf(_) => 1,
+                Self::Node(_, a, b) => a.size() + b.size(),
+            }
+        }
+
+        fn holds(&self, leaf: &dyn Fn(usize) -> bool) -> bool {
+            match self {
+                Self::Leaf(i) => leaf(*i),
+                Self::Node(Or, a, b) => a.holds(leaf) || b.holds(leaf),
+                Self::Node(And, a, b) => a.holds(leaf) && b.holds(leaf),
+                Self::Node(Not, a, b) => a.holds(leaf) && !b.holds(leaf),
+            }
+        }
+
+        /// The same set by the laws of sets, with the leaves in another order and with parts that
+        /// change nothing. There are `count` leaves to choose from.
+        fn rewritten(self, seed: &mut u64, count: usize) -> Self {
+            let Self::Node(way, a, b) = self else {
+                return self;
+            };
+            let (a, b) = (a.rewritten(seed, count), b.rewritten(seed, count));
+            let mut any = || {
+                let size = 1 + random(seed) as usize % 3;
+                let first = random(seed) as usize % count;
+                plant(seed, first, size.min(count - first))
+            };
+            let (x, y) = (any(), any());
+            let small = a.size() + b.size() < 9;
+            match (random(seed) % 12, way, a, b) {
+                (0..=2, Or | And, a, b) => node(way, b, a),
+                (3 | 4, Or | And, Self::Node(other, a, b), c) if other == way => {
+                    node(way, *a, node(way, *b, c))
+                }
+                (3 | 4, Or | And, a, Self::Node(other, b, c)) if other == way => {
+                    node(way, node(way, a, *b), *c)
+                }
+                (3 | 4, Not, Self::Node(Not, a, b), c) => node(Not, *a, node(Or, *b, c)),
+                (3 | 4, Not, a, Self::Node(Or, b, c)) => node(Not, node(Not, a, *b), *c),
+                (5, And, a, Self::Node(Or, b, c)) if small => {
+                    node(Or, node(And, a.clone(), *b), node(And, a, *c))
+                }
+                (5, Not, a, Self::Node(And, b, c)) if small => {
+                    node(Or, node(Not, a.clone(), *b), node(Not, a, *c))
+                }
+                (6, _, a, b) if small => {
+                    let all = node(way, a, b);
+                    node(Or, all.clone(), node(And, all, x))
+                }
+                (7, _, a, b) if small => {
+                    let all = node(way, a, b);
+                    node(And, all.clone(), node(Or, x, all))
+                }
+                (8, _, a, b) => {
+                    let nothing = node(Not, x.clone(), node(Or, y, x));
+                    node(Or, nothing, node(way, a, b))
+                }
+                (9, _, a, b) => {
+                    let nothing = node(Not, x.clone(), node(Or, x, y));
+                    node(Not, node(way, a, b), nothing)
+                }
+                (_, _, a, b) => node(way, a, b),
+            }
+        }
+    }
+
+    /// A tree as a solid, and the leaf of every surface.
+    struct Built {
+        parts: Parts,
+        root: PartId,
+        leaves: Vec<usize>,
+    }
+
+    impl Built {
+        fn new(parts: &Parts, shapes: &[PartId], tree: &Tree, shift: Vec3) -> Option<Self> {
+            let mut built = Self {
+                parts: parts.clone(),
+                root: shapes[0],
+                leaves: Vec::new(),
+            };
+            let root = built.grow(shapes, tree).and_then(|root| {
+                let parts = &mut built.parts;
+                parts.moved("shift", root, shift)
+            });
+            match root {
+                Ok(root) => Some(Self { root, ..built }),
+                Err(SolidError::Depth) => None,
+                Err(error) => panic!("{error}"),
+            }
+        }
+
+        fn grow(&mut self, shapes: &[PartId], tree: &Tree) -> Result<PartId, SolidError> {
+            match tree {
+                Tree::Leaf(i) => {
+                    let surfaces = self.parts.node(shapes[*i]).surfaces;
+                    self.leaves.extend((0..surfaces).map(|_| *i));
+                    // A new part each time, since a part without itself is refused.
+                    self.parts.moved("leaf", shapes[*i], Vec3::ZERO)
+                }
+                Tree::Node(way, a, b) => {
+                    let (a, b) = (self.grow(shapes, a)?, self.grow(shapes, b)?);
+                    match way {
+                        Or => self.parts.union("or", a, b),
+                        And => self.parts.intersection("and", a, b),
+                        Not => self.parts.difference("not", a, b),
+                    }
+                }
+            }
+        }
+
+        fn trace(&self, ray: &Ray, a: f32, b: f32) -> Option<Hit> {
+            let solid = self.parts.solid(self.root).unwrap();
+            let hit = solid.trace_with::<true>(ray, a, b);
+            assert_eq!(bits(hit), bits(solid.trace_with::<false>(ray, a, b)));
+            let hit = hit.unwrap();
+            assert!(hit.is_none_or(|hit| (a..=b).contains(&hit.t)), "{hit:?}");
+            hit
+        }
+    }
+
+    /// Where the line y = z = 0 goes into a shape and out of it.
+    type Chord = [i128; 2];
+
+    /// A shape with a face within 16 steps of the origin.
+    fn shape(parts: &mut Parts, seed: &mut u64, step: f32) -> (PartId, Chord) {
+        let mut pick = |count: u64| (random(seed) % count) as f32;
+        let face = (pick(129) - 64.0) * step * 0.25;
+        // Whether the shape is behind the face or before it.
+        let side = [1.0, -1.0][pick(2) as usize];
+        let (shape, center, half) = match pick(5) as u32 {
+            0 | 1 => {
+                // The line is just below the top of a ball.
+                let depth = (1.0 + pick(64)) / (1_u64 << 59) as f32;
+                let below = f64::from(depth);
+                let half = (below * (2.0 - below)).sqrt();
+                let center = Vec3::new(face + side * half as f32, 0.0, 0.0);
+                let ball = parts.sphere("top", 1.0).unwrap();
+                let ball = parts.moved("top", ball, Vec3::NEG_Y).unwrap();
+                let ball = parts.moved("top", ball, Vec3::Y * depth).unwrap();
+                (ball, center, half)
+            }
+            2 => (parts.sphere("ball", 1.0).unwrap(), Vec3::X * side, 1.0),
+            _ => {
+                let size = Vec3::new(2.0, 6.0, 6.0);
+                (parts.cuboid("box", size).unwrap(), Vec3::X * side, 1.0)
+            }
+        };
+        let (mut part, mut middle) = (parts.moved("at", shape, center).unwrap(), center.x.into());
+        if half == 1.0 {
+            part = parts.moved("at", part, Vec3::X * face).unwrap();
+            middle += f64::from(face);
+        }
+        // Another piece away from the line, so that the boxes of any two shapes overlap.
+        let stud = parts.cuboid("stud", Vec3::new(6.0, 0.5, 0.5)).unwrap();
+        let stud = parts.moved("stud", stud, Vec3::Y * -4.0).unwrap();
+        part = parts.union("leaf", part, stud).unwrap();
+        // The square root has an error of 2^-76 m, and the rest has none.
+        let [middle, half] = [middle, half].map(|x: f64| (x * FINE) as i128);
+        (part, [middle - half, middle + half])
+    }
+
+    /// The crossings of the whole solid on the line, in order.
+    fn reference(tree: &Tree, chords: &[Chord]) -> Vec<i128> {
+        let mut places: Vec<i128> = chords.iter().flatten().copied().collect();
+        places.sort_unstable();
+        places.dedup();
+        let mut inside = false;
+        places.retain(|&place| {
+            let holds = |i: usize| chords[i][0] <= place && place < chords[i][1];
+            let before = std::mem::replace(&mut inside, tree.holds(&holds));
+            inside != before
+        });
+        places
+    }
+
+    #[derive(Default, Debug)]
+    pub(super) struct Count {
+        pub(super) rays: u32,
+        pub(super) hits: u32,
+        pub(super) splits: u32,
+        pub(super) rewritten: u32,
+        /// Crossings that belong to another shape when the order changes.
+        pub(super) ties: u32,
+        /// Ranges that the reference decides, and those too close to call.
+        pub(super) compared: u32,
+        pub(super) close: u32,
+    }
+
+    impl Count {
+        pub(super) fn add(self, other: Self) -> Self {
+            Self {
+                rays: self.rays + other.rays,
+                hits: self.hits + other.hits,
+                splits: self.splits + other.splits,
+                rewritten: self.rewritten + other.rewritten,
+                ties: self.ties + other.ties,
+                compared: self.compared + other.compared,
+                close: self.close + other.close,
+            }
+        }
+    }
+
+    pub(super) fn check(case: u64) -> Count {
+        let (seed, mut count) = (&mut (case << 20), Count::default());
+        let size = 2 + random(seed) as usize % [6, 40][case as usize % 2];
+        // From 1024 places to one.
+        let step = 1.0 / (1_u64 << [30, 35, 38, 40][case as usize / 2 % 4]) as f32;
+        let mut parts = Parts::new();
+        let (shapes, chords): (Vec<PartId>, Vec<Chord>) =
+            (0..size).map(|_| shape(&mut parts, seed, step)).unzip();
+        let tree = match random(seed) % 4 {
+            0 => chain(seed, [Or, And][case as usize / 8 % 2], 0, size),
+            1 if size > 2 => {
+                let (a, b) = [(Or, And), (Or, Not), (And, Or), (And, Not)][case as usize / 8 % 4];
+                let all = chain(seed, a, 1, size - 1);
+                match b {
+                    Not => node(b, Tree::Leaf(0), all),
+                    _ => node(b, all, Tree::Leaf(0)),
+                }
+            }
+            _ => plant(seed, 0, size),
+        };
+        let mut trees = vec![tree.clone()];
+        for _ in 0..3 {
+            trees.push(tree.clone().rewritten(seed, size));
+        }
+
+        let far = MAX_COORDINATE - 8.0;
+        let back = 1.0 / (1_u32 << 25) as f32;
+        let rays = [(0.0, 4.0), (0.0, back), (far, MAX_COORDINATE)].map(|(shift, back)| {
+            let ray = Ray::new(Vec3::X * -back, Vec3::X);
+            (Vec3::X * shift, ray, back + shift, true)
+        });
+        let mut rays = rays.to_vec();
+        for back in [back, 1.0, 1_048_576.0] {
+            // At an angle, through the origin.
+            let dir = vector(seed, 1.0).normalize();
+            if dir.x.abs() > 0.1 {
+                let origin = dir * -back;
+                rays.push((Vec3::ZERO, Ray { origin, dir }, back, false));
+            }
+        }
+        for (shift, ray, middle, straight) in rays {
+            let what = || format!("case {case}, {shift}, {ray:?}");
+            let end = middle + 8.0;
+            let built = trees.iter();
+            let built: Vec<Built> = built
+                .filter_map(|tree| Built::new(&parts, &shapes, tree, shift))
+                .collect();
+            let places = |built: &Built| crossings::<false>(&built.parts, built.root, &ray, end);
+            // What each shape alone says.
+            let alone: Vec<Vec<i64>> = (0..size)
+                .map(|i| {
+                    let leaf = Built::new(&parts, &shapes, &Tree::Leaf(i), shift).unwrap();
+                    places(&leaf).iter().map(|&(place, _)| place).collect()
+                })
+                .collect();
+            let first = places(&built[0]);
+            for other in &built {
+                let list = places(other);
+                assert_eq!(list.len(), first.len(), "{}", what());
+                for (&(place, surface), &(known, source)) in list.iter().zip(&first) {
+                    assert_eq!(place, known, "{}", what());
+                    // Any other surface has to be there as well.
+                    let leaf = other.leaves[usize::from(surface) - 1];
+                    assert!(alone[leaf].contains(&place), "{}", what());
+                    let source = built[0].leaves[usize::from(source) - 1];
+                    count.ties += u32::from(leaf != source);
+                }
+            }
+            count.rewritten += built.len() as u32 - 1;
+
+            // Ranges with ends at the crossings and between them.
+            let mut ends = vec![0.0, end];
+            for _ in 0..6 {
+                let list = &alone[random(seed) as usize % size];
+                if let Some(&place) = list.get(random(seed) as usize % 2) {
+                    let t = (place as f64 / (1_u64 << 40) as f64) as f32;
+                    let t = f32::from_bits(
+                        (t.max(0.0).to_bits() + random(seed) as u32 % 3).saturating_sub(1),
+                    );
+                    ends.push(t.clamp(0.0, end));
+                }
+            }
+            ends.sort_by(f32::total_cmp);
+            let what_is = |built: &Built, a: f32, b: f32| {
+                let hit = built.trace(&ray, a, b);
+                hit.map(|hit| (hit.t.to_bits(), hit.position.to_array().map(f32::to_bits)))
+            };
+            for (i, &start) in ends.iter().enumerate() {
+                let hit = built[0].trace(&ray, start, end);
+                let key = what_is(&built[0], start, end);
+                for other in &built[1..] {
+                    assert_eq!(what_is(other, start, end), key, "{} from {start}", what());
+                }
+                for &middle in &ends[i..] {
+                    let parts = built[0].trace(&ray, start, middle);
+                    let parts = parts.or_else(|| built[0].trace(&ray, middle, end));
+                    assert_eq!(bits(Ok(parts)), bits(Ok(hit)), "{} {middle}", what());
+                    count.splits += 1;
+                }
+                count.rays += 1;
+                count.hits += u32::from(hit.is_some());
+                if !straight {
+                    continue;
+                }
+                let exact = |x: f32| (f64::from(x) * FINE) as i128;
+                let all = reference(&tree, &chords);
+                let all: Vec<i128> = all.iter().map(|x| x + exact(middle)).collect();
+                let apart = |a: i128, b: i128| (a - b).abs() >= 3 * PLACE;
+                if all.windows(2).any(|pair| !apart(pair[0], pair[1]))
+                    || all.iter().any(|&place| !apart(place, exact(start)))
+                {
+                    count.close += 1;
+                    continue;
+                }
+                count.compared += 1;
+                let next = all.iter().find(|&&place| place > exact(start));
+                let Some((hit, &next)) = hit.zip(next) else {
+                    assert_eq!(hit.is_some(), next.is_some(), "{} from {start}", what());
+                    continue;
+                };
+                let t = next as f64 / FINE;
+                let most = 1e-12 + t * f64::from(ROUNDOFF);
+                assert!(
+                    (f64::from(hit.t) - t).abs() <= most,
+                    "{}: {t} {hit:?}",
+                    what()
+                );
+                let leaf = built[0].leaves[usize::from(hit.surface_id) - 1];
+                let mut own = chords[leaf].iter().map(|x| x + exact(middle));
+                assert!(own.any(|place| (place - next).abs() <= PLACE), "{}", what());
+            }
+        }
+        count
+    }
+}
+
+#[test]
+fn close_places_follow_the_laws_of_sets() {
+    let counts = (0..96).map(close_places::check);
+    let count = counts.reduce(close_places::Count::add).unwrap();
+    // The seeds are fixed, so these only fail if the cases stop reaching what they are for.
+    assert!(count.rays > 4000 && count.hits > 1800, "{count:?}");
+    assert!(count.splits > 18_000 && count.rewritten > 1500, "{count:?}");
+    assert!(count.ties > 30 && count.compared > 2000, "{count:?}");
+    assert!(count.close < count.compared / 10, "{count:?}");
+}
+
+/// Run with `cargo test --release --lib solid::tests::many_close -- --ignored --nocapture`.
+#[test]
+#[ignore = "takes a minute"]
+fn many_close_places_follow_the_laws_of_sets() {
+    use rayon::prelude::*;
+    let counts = (1000..60_000).into_par_iter().map(close_places::check);
+    let count = counts.reduce(Default::default, close_places::Count::add);
+    println!("{count:?}");
+}
+
+/// The distance between two of the fixed places on a ray, and where the first of them is.
+const GAP: f64 = 1.0 / (1_u64 << 40) as f64;
+const FIRST_PLACE: f64 = 0.381_966_011_250_105_15 * GAP;
+
+/// A copy of a part, moved by the exact sum of the offsets.
+fn moved_by(parts: &mut Parts, part: PartId, offsets: &[Vec3]) -> PartId {
+    offsets.iter().fold(part, |part, &offset| {
+        parts.moved("part", part, offset).unwrap()
+    })
+}
+
+#[test]
+fn only_pieces_and_gaps_shorter_than_two_places_may_go() {
+    let ray = Ray::new(Vec3::NEG_X, Vec3::X);
+    for (from, width) in (0..5).flat_map(|from| (1..20).map(move |width| (from, width))) {
+        let mut parts = Parts::new();
+        let cube = parts.cuboid("cube", Vec3::ONE).unwrap();
+        // The cube before a face or behind it, which is at some quarters of a distance.
+        let mut block = |side: f32, quarters: u8| {
+            let face = f32::from(quarters) * (GAP * 0.25) as f32;
+            moved_by(&mut parts, cube, &[Vec3::X * side * 0.5, Vec3::X * face])
+        };
+        let (before, after) = (block(-1.0, from), block(1.0, from + width));
+        let (begins, ends) = (block(1.0, from), block(-1.0, from + width));
+        let (film_begins, film_ends) = (block(1.0, from + 4), block(-1.0, from + 8));
+        let behind = block(1.0, from + 12);
+
+        let piece = parts.intersection("piece", begins, ends).unwrap();
+        let around = parts.union("around", before, after).unwrap();
+        // Two gaps of one place, and a piece of one place between them.
+        let film = parts.intersection("film", film_begins, film_ends).unwrap();
+        let row = parts.union("row", before, film).unwrap();
+        let row = parts.union("row", row, behind).unwrap();
+        let [piece, gap, wide] = [(piece, 0.0), (around, 0.5), (row, 0.5)].map(|(part, start)| {
+            let hit = parts.solid(part).unwrap().trace(&ray, start, 1.25);
+            hit.unwrap().map(|hit| (hit.t, hit.surface_id))
+        });
+        let what = format!("{width} quarters from {from}");
+        if !(5..8).contains(&width) {
+            let stays = (width >= 8).then_some((1.0, 1));
+            assert_eq!((piece, gap), (stays, stays), "{what}");
+        }
+        // The piece goes first, and then the gap is 3 places wide.
+        assert_eq!(wide, Some((1.0, 1)), "{what}");
+    }
+}
+
+#[test]
+fn an_error_at_a_fixed_place_leaves_neither_a_seam_nor_a_film() {
+    // A box ends where a ball begins, closer to a fixed place than the error of the ball.
+    let mut seed = 9;
+    let (mut seams, mut films) = (0, 0);
+    let ray = Ray::new(Vec3::X * -MAX_COORDINATE, Vec3::X);
+    for case in 0..400 {
+        // The place as a sum of `f32` that are all above 2^-60 m.
+        let tiny = 1.0 / (1_u64 << 58) as f32;
+        let coarse = FIRST_PLACE as f32 - tiny;
+        let fine = (FIRST_PLACE - f64::from(coarse)) as f32;
+        let fine = fine + between(&mut seed, -0.0625, 0.0625) * tiny;
+        let count = (random(&mut seed) % 4096) as f32;
+        let place = [MAX_COORDINATE - 8.0, count * GAP as f32, coarse, fine].map(|x| Vec3::X * x);
+
+        // The ray goes through the ball 4 units beside its center, so it is inside for 6 units.
+        let unit = 1.0 / 256.0;
+        let mut parts = Parts::new();
+        let ball = parts.sphere("ball", 5.0 * unit).unwrap();
+        let ball = moved_by(&mut parts, ball, &[Vec3::new(3.0, 4.0, 0.0) * unit]);
+        let ball = moved_by(&mut parts, ball, &place);
+        let block = parts.cuboid("block", Vec3::splat(4.0)).unwrap();
+        let block = moved_by(&mut parts, block, &[Vec3::X * -2.0]);
+        let block = moved_by(&mut parts, block, &place);
+        let both = parts.union("both", block, ball).unwrap();
+        let common = parts.intersection("common", block, ball).unwrap();
+
+        let count = |part| crossing::crossings::<true>(&parts, part, &ray, 4e6).len();
+        seams += u32::from(count(both) == 4);
+        films += u32::from(count(common) == 2);
+        let trace = |part, start| {
+            let hit = parts.solid(part).unwrap().trace(&ray, start, 4e6);
+            hit.unwrap().map(|hit| hit.surface_id)
+        };
+        // From inside of the block, the ray leaves the ball.
+        let middle = 2.0 * MAX_COORDINATE - 10.0;
+        assert_eq!(trace(both, middle), Some(2), "case {case}");
+        assert_eq!(trace(common, 0.0), None, "case {case}");
+    }
+    assert!(seams > 20 && films > 20, "{seams} seams, {films} films");
+}
+
+#[test]
+fn slanted_rays_along_the_top_of_a_ball_keep_all_digits() {
+    // Along (3, 4) and with a length of 255/256, both as exact numbers. The ball is beside the
+    // ray, `deep` units of 5 times 2^-59 m over the line that only touches it.
+    let dir = Vec3::new(153.0, 204.0, 0.0) / 256.0;
+    let from = -262_144.0;
+    let ray = Ray {
+        origin: Vec3::new(from, from, 0.0),
+        dir,
+    };
+    let unit = |x: f64| (x * (1_u128 << 80) as f64) as i128;
+    let mut seed = 5;
+    let mut found = 0;
+    for case in 0..600 {
+        // All of these have so few digits that 3, 4 and 5 times them are exact.
+        let way = 131_072.0 - (random(&mut seed) % 4096) as f32 / 32.0;
+        let radius = (524_288 + random(&mut seed) % 524_288) as f32;
+        let radius = radius / [1_u32 << 26, 1 << 20, 1 << 8][case % 3] as f32;
+        // From 2^-80 to 2^-36 m. The small ones are the difference of two offsets.
+        let digits = 1 + random(&mut seed) % (1 << (1 + random(&mut seed) % 20));
+        let exponent = if digits < 1 << 10 {
+            0
+        } else {
+            case as i32 % 24
+        };
+        let deep = digits as f32 * 2.0_f32.powi(exponent - 80);
+        let more = 1.0 / (1_u64 << 58) as f32;
+        let (down, up) = if deep < more {
+            (deep + more, more)
+        } else {
+            (deep, 0.0)
+        };
+        let mut parts = Parts::new();
+        let ball = parts.sphere("ball", 5.0 * radius).unwrap();
+        let beside = Vec3::new(-4.0, 3.0, 0.0);
+        let offsets = [
+            ray.origin,
+            Vec3::new(3.0, 4.0, 0.0) * way,
+            beside * radius,
+            beside * -down,
+            beside * up,
+        ];
+        let ball = moved_by(&mut parts, ball, &offsets);
+        let (deep, radius) = (f64::from(deep), f64::from(radius));
+        let half = 5.0 * (deep * (2.0 * radius - deep)).sqrt();
+        let all = crossing::crossings::<true>(&parts, ball, &ray, 4e6);
+        if all.is_empty() {
+            // No fixed place is between the two crossings.
+            assert!(half * 512.0 / 255.0 < 1.063 * GAP, "case {case}: {half}");
+            continue;
+        }
+        found += 1;
+        for ((place, _), half) in all.into_iter().zip([-half, half]) {
+            let t = (unit(5.0 * f64::from(way)) + unit(half)) * 256 / 255;
+            // The first fixed place behind the crossing, with 1/32 for the error.
+            let behind = i128::from(place) * (1 << 40) + unit(FIRST_PLACE) - t;
+            let behind = behind as f64 / (1_u64 << 40) as f64;
+            assert!((-0.031..1.031).contains(&behind), "case {case}: {behind}");
+        }
+    }
+    assert!(found > 500, "{found}");
+}
+
 #[test]
 fn boxes_hold_the_solid_and_bound_its_values() {
     let mut seed = 4;

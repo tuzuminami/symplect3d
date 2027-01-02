@@ -1,13 +1,19 @@
 //! Where a ray enters or leaves a solid, from the formulas of its shapes.
 //!
-//! One walk over the parts builds the answer from the bottom up. Every part returns the places
-//! where the line of the ray goes into it and out of it, in order. A boolean merges the places of
-//! its two parts and keeps those where its own state changes. So a part that changes nothing
-//! leaves no trace, and nothing outside of a part has any influence on its places.
+//! The ray is looked at in fixed places, which are 2^-40 m (0.9 pm) apart and the same for every
+//! solid. A shape holds those between its two crossings, and a boolean works on each of them
+//! alone. So the answer follows from the shapes and the booleans as such. It does not depend on
+//! the order of equal operations, on parts that change nothing, or on how many faces are close
+//! together. In the code, the number of a crossing is that of the first place behind it. It comes
+//! from a formula with a far smaller error. All that follows are comparisons of whole numbers.
 //!
-//! A place is a sum of two `f64` with a bound of its error. Two places that the errors cannot
-//! put in order count as one. This is only ever decided for two places at a time: a third one
-//! never joins them.
+//! One walk over the parts builds the answer from the bottom up. Every part returns where the
+//! line of the ray goes into it and out of it, in order. A boolean merges the two lists and keeps
+//! the crossings where its own state changes.
+//!
+//! An error can only put a crossing on the other side of a place that it nearly hits. Where two
+//! parts share a face, this may leave a piece or a gap that holds a single place. Both go at the
+//! end, once, from the list of the whole solid.
 
 use std::ops::{Add, Mul, Neg};
 
@@ -17,9 +23,16 @@ use super::{PartId, Parts, Shape, FIRST_SURFACE};
 use crate::math::{Aabb, Ray};
 use crate::sdf::Hit;
 
-/// Bound of the rounding error of a quotient as a fraction of it. The formula needs 2^-100, and
-/// the rest covers the comparison of two places.
-const PLACE_ERROR: f64 = 1.0 / (1_u128 << 99) as f64;
+/// Places per meter. They fit into an `i64`, since no crossing is farther than 2^22 m.
+const PLACES: f64 = (1_u64 << 40) as f64;
+/// How far the place with the number 0 is from the origin of the ray, as a fraction of the
+/// distance between two places. The golden ratio is far from all simple fractions. So faces at
+/// plain coordinates are not at a place, where the last digits would decide.
+const PHASE: f64 = 0.381_966_011_250_105_15;
+/// A piece or a gap of this many places may come from the errors.
+const FILM: i64 = 1;
+/// What is this many places out of the range has no influence on what is in it.
+const REST: i64 = 8;
 /// Bound of the rounding error of the number below the root of a ball, as a fraction of the
 /// squares that it comes from. An operation on [Pair] errs by up to 2^-103, and the formula adds
 /// up to less than 2^-100.
@@ -27,7 +40,8 @@ const SQUARE_ERROR: f64 = 1.0 / (1_u128 << 99) as f64;
 /// Plain `f64` tells two planes apart if they differ by this fraction of their distances. It
 /// needs 2^-51.
 const ROUGH_ERROR: f64 = 1.0 / (1_u64 << 49) as f64;
-/// Boxes grow by this fraction of the coordinates, which is more than all errors of a place.
+/// Boxes grow by this fraction of the coordinates and by twice [REST]. That is more than the
+/// errors of a crossing and of the comparison with the box.
 const BOX_MARGIN: f64 = 1.0 / (1_u64 << 46) as f64;
 /// Coordinates below this count as 0. All others are multiples of 2^-83, so that a [Pair] holds
 /// every sum of origins and offsets exactly.
@@ -78,6 +92,38 @@ impl Pair {
         let high = a * b;
         let low = ((a_high * b_high - high) + a_high * b_low + a_low * b_high) + a_low * b_low;
         Self { high, low }
+    }
+
+    /// `a / b`, where `inverse` is `1 / b` in `f64`. It errs by less than 2^-99 of the quotient.
+    #[inline]
+    fn quotient(a: Self, b: Self, inverse: f64) -> Self {
+        let high = a.high * inverse;
+        // What is left of `a`. The first difference is exact.
+        let back = Self::product(high, -b.high);
+        let rest = (a.high + back.high) + (back.low + a.low - high * b.low);
+        let low = rest * inverse;
+        Self { high, low }
+    }
+
+    /// The number of the first place behind a crossing. Equal numbers give equal places, and
+    /// larger ones never an earlier place.
+    #[inline]
+    fn place(self) -> i64 {
+        let high = self.high * PLACES;
+        let whole = high as i64;
+        // The difference is exact, and `low` may be many places far from the origin.
+        let rest = (high - whole as f64) + self.low * PLACES + (1.0 - PHASE);
+        let below = rest as i64;
+        whole + below - i64::from(rest < below as f64)
+    }
+}
+
+impl From<f32> for Pair {
+    fn from(x: f32) -> Self {
+        Self {
+            high: f64::from(x),
+            low: 0.0,
+        }
     }
 }
 
@@ -141,55 +187,40 @@ impl Mul<f64> for Pair {
 /// The origin of the ray as seen from a part. It is exact.
 type Origin = [Pair; 3];
 
-/// A place on the line of the ray, and how far it may be off.
-#[derive(Clone, Copy)]
-struct Place {
-    t: Pair,
-    error: f64,
-}
+/// A number as the exact sum of `f64` whose digits do not overlap, the smallest first. See
+/// Shewchuk, "Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates"
+/// (1997).
+#[derive(Default)]
+struct Exact(Vec<f64>);
 
-impl Place {
-    /// A number without an error.
-    fn exact(t: f64) -> Self {
-        Self {
-            t: Pair { high: t, low: 0.0 },
-            error: 0.0,
+impl Exact {
+    fn add(&mut self, mut x: f64) {
+        self.0.retain_mut(|part| {
+            let sum = Pair::sum(x, *part);
+            (x, *part) = (sum.high, sum.low);
+            *part != 0.0
+        });
+        if x != 0.0 {
+            self.0.push(x);
         }
     }
 
-    /// `a / b`, where `inverse` is `1 / b` in `f64`.
-    #[inline]
-    fn quotient(a: Pair, b: Pair, inverse: f64) -> Self {
-        let high = a.high * inverse;
-        // What is left of `a`. The first difference is exact.
-        let back = Pair::product(high, -b.high);
-        let rest = (a.high + back.high) + (back.low + a.low - high * b.low);
-        let low = rest * inverse;
-        Self {
-            t: Pair { high, low },
-            error: high.abs() * PLACE_ERROR,
-        }
+    fn add_product(&mut self, a: f64, b: f64) {
+        let Pair { high, low } = Pair::product(a, b);
+        self.add(low);
+        self.add(high);
     }
 
-    /// How far this place is behind another one, and how far that may be off.
-    #[inline]
-    fn gap(&self, other: &Self) -> (f64, f64) {
-        let gap = (self.t.high - other.t.high) + (self.t.low - other.t.low);
-        (gap, self.error + other.error)
-    }
-
-    /// Whether this place is surely behind another one.
-    #[inline]
-    fn is_after(&self, other: &Self) -> bool {
-        let (gap, error) = self.gap(other);
-        gap > error
+    /// The same number with a relative error of less than 2^-100.
+    fn rounded(&self) -> Pair {
+        self.0.iter().fold(Pair::ZERO, |sum, &part| sum + part)
     }
 }
 
 /// The line goes into a part or out of it.
 #[derive(Clone, Copy)]
 struct Change {
-    place: Place,
+    place: i64,
     surface_id: u16,
     /// The axis across the face of a box.
     axis: u8,
@@ -200,8 +231,24 @@ struct Change {
     enters_shape: bool,
 }
 
-/// Where the line goes through the surface of a shape, and the axis across it for a box.
-type Crossing = (Place, u8);
+/// A boolean of two parts: the bit with the number of a state is set if it holds such a place.
+#[derive(Clone, Copy)]
+struct Holds(u8);
+
+/// The states of a place add up from these: in the left part, and in the right one.
+const IN_A: u8 = 1;
+const IN_B: u8 = 2;
+
+impl Holds {
+    const EITHER: Self = Self(1 << IN_A | 1 << IN_B | 1 << (IN_A | IN_B));
+    const BOTH: Self = Self(1 << (IN_A | IN_B));
+    const FIRST_ONLY: Self = Self(1 << IN_A);
+
+    #[inline]
+    fn in_state(self, state: u8) -> bool {
+        self.0 >> state & 1 != 0
+    }
+}
 
 struct Sweep<'a> {
     parts: &'a Parts,
@@ -212,6 +259,8 @@ struct Sweep<'a> {
     square: Pair,
     start: f64,
     end: f64,
+    /// The start and the end, rounded down to the multiples of 2^-40 m that stand for crossings.
+    limits: [i64; 2],
     margin: f64,
     /// A ray in the plane of a face passes it above if the bit of that axis is set, and below
     /// otherwise, closer than any two numbers can be.
@@ -244,19 +293,38 @@ pub(super) fn count_steps(parts: &Parts, root: PartId, ray: &Ray, t_max: f32) ->
     sweep.steps
 }
 
+/// The number and the surface of every crossing of a part, as its boolean gets them.
+#[cfg(test)]
+pub(super) fn crossings<const PRUNE: bool>(
+    parts: &Parts,
+    part: PartId,
+    ray: &Ray,
+    t_max: f32,
+) -> Vec<(i64, u16)> {
+    let mut sweep = Sweep::new(parts, part, ray, 0.0, t_max);
+    sweep.visit_all::<PRUNE>(part, without_dust(ray.origin).to_array().map(Pair::from));
+    let changes = sweep.changes.iter();
+    changes
+        .map(|change| (change.place, change.surface_id))
+        .collect()
+}
+
 impl<'a> Sweep<'a> {
     fn new(parts: &'a Parts, root: PartId, ray: &Ray, t_min: f32, t_max: f32) -> Self {
         let dir = ray.dir.as_dvec3();
         let largest = ray.origin.abs().max_element();
         let square = |x: f64| Pair::product(x, x);
+        let (start, end) = (f64::from(t_min), f64::from(t_max));
         Self {
             parts,
             dir,
             inverse: DVec3::ONE / dir,
             square: square(dir.x) + square(dir.y) + square(dir.z),
-            start: f64::from(t_min),
-            end: f64::from(t_max),
-            margin: (f64::from(largest) + f64::from(parts.node(root).extent)) * BOX_MARGIN,
+            start,
+            end,
+            limits: [start, end].map(|t| (t * PLACES) as i64),
+            margin: (f64::from(largest) + f64::from(parts.node(root).extent)) * BOX_MARGIN
+                + (2 * REST) as f64 / PLACES,
             above: 0,
             along: 0,
             changes: Vec::new(),
@@ -266,8 +334,34 @@ impl<'a> Sweep<'a> {
     }
 
     fn run<const PRUNE: bool>(&mut self, root: PartId, ray: &Ray) -> Option<Hit> {
-        let origin = without_dust(ray.origin).to_array();
-        let origin = origin.map(|x| Pair::ZERO + f64::from(x));
+        let origin = without_dust(ray.origin).to_array().map(Pair::from);
+        self.visit_all::<PRUNE>(root, origin);
+        self.remove_films();
+
+        // The state at the start follows from all that is before it. A start on the surface is
+        // outside, so leaving there does not count.
+        let [start, end] = self.limits;
+        let exact = start as f64 == self.start * PLACES;
+        let counts = |change: &&Change| {
+            change.place > start || (change.place == start && exact && change.enters)
+        };
+        let change = self.changes.iter().find(counts)?;
+        if change.place > end {
+            return None;
+        }
+        // This is in the range, and rounding keeps it there, since both ends are an `f32`.
+        let t = change.place as f64 / PLACES;
+        Some(Hit {
+            t: t as f32,
+            position: (ray.origin.as_dvec3() + self.dir * t).as_vec3(),
+            // Adding zero removes the sign of a negated zero.
+            normal: self.normal(root, origin, change).as_vec3() + Vec3::ZERO,
+            surface_id: change.surface_id,
+        })
+    }
+
+    /// Collects the changes of the whole solid.
+    fn visit_all<const PRUNE: bool>(&mut self, root: PartId, origin: Origin) {
         self.visit::<PRUNE>(root, origin, FIRST_SURFACE);
         // Along a face, the ray is inside where the solid fills both sides of it. An axis that
         // is not in `along` makes no difference to what has been visited.
@@ -276,28 +370,29 @@ impl<'a> Sweep<'a> {
                 self.above = above;
                 let second = self.changes.len();
                 self.visit::<PRUNE>(root, origin, FIRST_SURFACE);
-                self.merge(0, second, |a, b| a && b);
+                self.merge(0, second, Holds::BOTH);
             }
         }
+    }
 
-        // The state at the start follows from all that is before it. A start on the surface is
-        // outside, so leaving there does not count.
-        let (start, end) = (Place::exact(self.start), Place::exact(self.end));
-        let counts = |change: &&Change| {
-            change.place.is_after(&start) || (change.enters && !start.is_after(&change.place))
-        };
-        let change = self.changes.iter().find(counts)?;
-        if change.place.is_after(&end) {
-            return None;
+    /// Removes the pieces of the whole solid that hold one place, and then the gaps between the
+    /// others that do. Only the list as it was decides, so nothing adds up.
+    fn remove_films(&mut self) {
+        let mut kept = 0;
+        for i in (0..self.changes.len()).step_by(2) {
+            let (enter, leave) = (self.changes[i], self.changes[i + 1]);
+            if leave.place - enter.place <= FILM {
+                continue;
+            }
+            if kept > 0 && enter.place - self.changes[kept - 1].place <= FILM {
+                self.changes[kept - 1] = leave;
+            } else {
+                self.changes[kept] = enter;
+                self.changes[kept + 1] = leave;
+                kept += 2;
+            }
         }
-        let t = change.place.t.high.max(self.start).min(self.end);
-        Some(Hit {
-            t: t as f32,
-            position: (ray.origin.as_dvec3() + self.dir * t).as_vec3(),
-            // Adding zero removes the sign of a negated zero.
-            normal: self.normal(root, origin, change).as_vec3() + Vec3::ZERO,
-            surface_id: change.surface_id,
-        })
+        self.changes.truncate(kept);
     }
 
     /// Appends the changes of a part. Those that are out of the range may be missing, together
@@ -308,7 +403,7 @@ impl<'a> Sweep<'a> {
             self.steps += 1;
         }
         let node = self.parts.node(id);
-        let (a, b, holds): (_, _, fn(bool, bool) -> bool) = match node.shape {
+        let (a, b, holds) = match node.shape {
             Shape::Moved { part, offset } => {
                 return self.visit::<PRUNE>(part, moved(origin, offset), first);
             }
@@ -320,9 +415,9 @@ impl<'a> Sweep<'a> {
                 }
                 return;
             }
-            Shape::Union(a, b) => (a, b, |a, b| a || b),
-            Shape::Difference(a, b) => (a, b, |a, b| a && !b),
-            Shape::Intersection(a, b) => (a, b, |a, b| a && b),
+            Shape::Union(a, b) => (a, b, Holds::EITHER),
+            Shape::Difference(a, b) => (a, b, Holds::FIRST_ONLY),
+            Shape::Intersection(a, b) => (a, b, Holds::BOTH),
         };
         if PRUNE && self.misses(&node.bounds, origin) {
             return;
@@ -331,132 +426,60 @@ impl<'a> Sweep<'a> {
         self.visit::<PRUNE>(a, origin, first);
         let second = self.changes.len();
         // Without its left part, only a union has something left.
-        if !PRUNE || second > from || holds(false, true) {
+        if !PRUNE || second > from || holds.in_state(IN_B) {
             self.visit::<PRUNE>(b, origin, first + self.parts.node(a).surfaces);
             self.merge(from, second, holds);
         }
     }
 
     /// Replaces the two lists from `from` and from `second` on by the one of their boolean.
-    fn merge(&mut self, from: usize, second: usize, holds: fn(bool, bool) -> bool) {
+    fn merge(&mut self, from: usize, second: usize, holds: Holds) {
         let end = self.changes.len();
-        // The loop would do the same.
-        if second == end {
-            if !holds(true, false) {
-                self.changes.truncate(from);
-            }
-            return;
-        }
-        if from == second {
-            if !holds(false, true) {
-                self.changes.truncate(from);
-            }
-            return;
-        }
-        if holds(true, false) && holds(false, true) && self.joins(from, second) {
-            return;
-        }
         let (mut i, mut j) = (from, second);
-        let (mut in_a, mut in_b, mut inside) = (false, false, false);
-        while i < second || j < end {
+        let (mut state, mut inside) = (0, false);
+        while i < second && j < end {
             #[cfg(test)]
             {
                 self.steps += 1;
             }
-            let (takes_a, takes_b) = if i == second {
-                (false, true)
-            } else if j == end {
-                (true, false)
-            } else {
-                let (gap, error) = self.changes[j].place.gap(&self.changes[i].place);
-                (gap >= -error, gap <= error)
-            };
+            let (a, b) = (self.changes[i], self.changes[j]);
+            let (takes_a, takes_b) = (a.place <= b.place, b.place <= a.place);
             // If both change at once, the surface is that of the left part.
-            let (a, b) = (i, j);
-            let left =
-                takes_a && !(takes_b && self.changes[b].surface_id < self.changes[a].surface_id);
-            let change = self.changes[if left { a } else { b }];
-            if takes_a {
-                in_a = !in_a;
-                i += 1;
-            }
-            if takes_b {
-                in_b = !in_b;
-                j += 1;
-            }
-            if holds(in_a, in_b) != inside {
+            let left = takes_a && !(takes_b && b.surface_id < a.surface_id);
+            i += usize::from(takes_a);
+            j += usize::from(takes_b);
+            state ^= (u8::from(takes_a) * IN_A) | (u8::from(takes_b) * IN_B);
+            if holds.in_state(state) != inside {
                 inside = !inside;
-                self.push(
-                    end,
-                    Change {
-                        enters: inside,
-                        ..change
-                    },
-                );
+                self.changes.push(Change {
+                    enters: inside,
+                    ..if left { a } else { b }
+                });
             }
+        }
+        // One of the lists is at its end and outside. The other one goes on alone, or not at all.
+        let (rest, alone) = if i < second {
+            (i..second, IN_A)
+        } else {
+            (j..end, IN_B)
+        };
+        if holds.in_state(alone) {
+            if from == second || second == end {
+                return;
+            }
+            self.changes.extend_from_within(rest);
         }
         self.changes.drain(from..end);
     }
 
-    /// The union of two parts of which one ends before the other begins, or where it does. This is
-    /// common and needs no walk over the lists, which are not empty. Returns false, and changes
-    /// nothing, if the parts are not like that.
-    fn joins(&mut self, from: usize, second: usize) -> bool {
-        let end = self.changes.len();
-        let place = |i: usize| &self.changes[i].place;
-        let in_order = place(second).gap(place(second - 1));
-        let (behind, error, turned) = if in_order.0 >= -in_order.1 {
-            (in_order.0, in_order.1, false)
-        } else {
-            let (behind, error) = place(from).gap(place(end - 1));
-            (behind, error, true)
-        };
-        let touches = behind <= error;
-        // The way through the first part has to begin before the second part surely does.
-        let (next, begin) = if turned {
-            (from, end - 2)
-        } else {
-            (second, second - 2)
-        };
-        if behind < -error || (touches && !place(next).is_after(place(begin))) {
-            return false;
-        }
-        #[cfg(test)]
-        {
-            self.steps += end - from;
-        }
-        let mut seam = second;
-        if turned {
-            self.changes[from..].rotate_left(second - from);
-            seam = from + end - second;
-        }
-        if touches {
-            // Both change there at once, so the union does not.
-            self.changes.copy_within(seam + 1.., seam - 1);
-            self.changes.truncate(end - 2);
-        }
-        true
-    }
-
-    /// Appends a change to the list from `from` on. If the last one may be at the same place,
-    /// nothing is between the two, and both go.
-    fn push(&mut self, from: usize, change: Change) {
-        match self.changes[from..].last() {
-            Some(last) if !change.place.is_after(&last.place) => {
-                self.changes.pop();
-            }
-            _ => self.changes.push(change),
-        }
-    }
-
-    /// Appends the two changes of a shape, each with its axis, if it is surely more than a touch.
+    /// Appends the two changes of a shape, each with its axis, if a place is between them.
     #[inline]
-    fn add<const PRUNE: bool>(&mut self, surface_id: u16, near: Crossing, far: Crossing) {
-        let (start, end) = (self.start - self.margin, self.end + self.margin);
-        if PRUNE && (far.0.t.high < start || near.0.t.high > end) {
+    fn add<const PRUNE: bool>(&mut self, surface_id: u16, near: (i64, u8), far: (i64, u8)) {
+        let [start, end] = self.limits;
+        if PRUNE && (far.0 < start - REST || near.0 > end.saturating_add(REST)) {
             return;
         }
-        if far.0.is_after(&near.0) {
+        if near.0 < far.0 {
             let change = |(place, axis), enters| Change {
                 place,
                 surface_id,
@@ -524,7 +547,7 @@ impl<'a> Sweep<'a> {
         // edge, the first of the axes counts.
         let first = near - near.abs() * ROUGH_ERROR;
         let last = far + far.abs() * ROUGH_ERROR;
-        let (mut enter, mut leave): (Option<Crossing>, Option<Crossing>) = (None, None);
+        let (mut enter, mut leave) = ((i64::MIN, 0), (i64::MAX, 0));
         for i in 0..3 {
             let half = f64::from(half[i]).copysign(self.dir[i]);
             let plane = |at: f64| {
@@ -532,57 +555,85 @@ impl<'a> Sweep<'a> {
                     high: self.dir[i],
                     low: 0.0,
                 };
-                (
-                    Place::quotient(-origin[i] + at, dir, self.inverse[i]),
-                    i as u8,
-                )
+                Pair::quotient(-origin[i] + at, dir, self.inverse[i]).place()
             };
             if ins[i] >= first {
-                let new = plane(-half);
-                if enter.is_none_or(|old| new.0.is_after(&old.0)) {
-                    enter = Some(new);
+                let place = plane(-half);
+                if place > enter.0 {
+                    enter = (place, i as u8);
                 }
             }
             if outs[i] <= last {
-                let new = plane(half);
-                if leave.is_none_or(|old| old.0.is_after(&new.0)) {
-                    leave = Some(new);
+                let place = plane(half);
+                if place < leave.0 {
+                    leave = (place, i as u8);
                 }
             }
         }
-        if let (Some(enter), Some(leave)) = (enter, leave) {
-            self.add::<PRUNE>(surface_id, enter, leave);
-        }
+        self.add::<PRUNE>(surface_id, enter, leave);
     }
 
     fn sphere<const PRUNE: bool>(&mut self, radius: f32, origin: Origin, surface_id: u16) {
-        // The places solve t² d·d + 2 t o·d + o·o - r² = 0.
+        if let Some([near, far]) = self.chord(radius, origin) {
+            self.add::<PRUNE>(surface_id, (near.place(), 0), (far.place(), 0));
+        }
+    }
+
+    /// Where the line goes through a ball, to less than 2^-45 m.
+    #[inline]
+    fn chord(&self, radius: f32, origin: Origin) -> Option<[Pair; 2]> {
+        // The distances solve t² d·d + 2 t o·d + o·o - r² = 0.
         let [x, y, z] = origin;
         let along = x * self.dir.x + y * self.dir.y + z * self.dir.z;
         let from_center = x * x + y * y + z * z;
         let radius = f64::from(radius) * f64::from(radius);
         let outside = from_center + -radius;
-        let under = along * along + outside * self.square * -1.0;
+        let mut under = along * along + outside * self.square * -1.0;
         let square = self.square.high;
-        let error = (from_center.high + radius) * square * SQUARE_ERROR;
+        // This is at least the square of `along` and of the root. So the sum and the quotient
+        // below add little to the error.
+        let squares = (from_center.high + radius) * square;
+        if under.high < -squares * SQUARE_ERROR {
+            return None;
+        }
+        // The error of `under`, divided by the root, has to stay below 2^-46 m. Only rays along
+        // the top of a ball need more digits.
+        if under.high < squares * (squares * 1e-31 + 1e-27) {
+            under = self.under(radius, origin);
+        }
         // The line misses the ball.
         if under.high <= 0.0 {
-            return;
+            return None;
         }
         let root = under.high.sqrt();
         let back = Pair::product(root, -root);
         let rest = (under.high + back.high) + (back.low + under.low);
         let root = Pair::sum(root, rest * 0.5 / root);
-        // `from_center + radius` times `square` is at least the square of `along` and of the
-        // root. So this also covers what the sum and the quotient add.
         let inverse = 1.0 / square;
-        let error = error * inverse / root.high;
-        let place = |root| {
-            let place = Place::quotient(-along + root, self.square, inverse);
-            (Place { error, ..place }, 0)
-        };
-        let (near, far) = (place(-root), place(root));
-        self.add::<PRUNE>(surface_id, near, far);
+        Some([-root, root].map(|root| Pair::quotient(-along + root, self.square, inverse)))
+    }
+
+    /// The number below the root of a ball as r² d·d - |o × d|², without an error before the
+    /// last rounding.
+    #[cold]
+    fn under(&self, radius: f64, origin: Origin) -> Pair {
+        let mut under = Exact::default();
+        for i in 0..3 {
+            let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+            let mut cross = Exact::default();
+            for (o, d) in [(origin[j], self.dir[k]), (origin[k], -self.dir[j])] {
+                cross.add_product(o.high, d);
+                cross.add_product(o.low, d);
+            }
+            for &a in &cross.0 {
+                for &b in &cross.0 {
+                    under.add_product(a, -b);
+                }
+            }
+            // These squares are exact.
+            under.add_product(radius, self.dir[i] * self.dir[i]);
+        }
+        under.rounded()
     }
 
     /// The normal at a change of the whole solid, on its outside.
@@ -610,8 +661,10 @@ impl<'a> Sweep<'a> {
                     normal[axis] = if change.enters { -along } else { along };
                     return normal;
                 }
-                Shape::Sphere { .. } => {
-                    let Pair { high, low } = change.place.t;
+                Shape::Sphere { radius } => {
+                    // Between two places, the normal of a small ball changes.
+                    let [near, far] = self.chord(radius, origin).unwrap_or([Pair::ZERO; 2]);
+                    let Pair { high, low } = if change.enters_shape { near } else { far };
                     let p = [0, 1, 2]
                         .map(|i| (origin[i] + self.dir[i] * high + self.dir[i] * low).high);
                     let normal = DVec3::from_array(p).normalize_or_zero();

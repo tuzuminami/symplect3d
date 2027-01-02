@@ -495,14 +495,8 @@ fn check(case: usize, rays: usize) -> Count {
             dir: floats(line.dir),
         };
         let what = || format!("case {case}, {kind:?}, {ray:?}, {limits:?}");
-        // The reference is sure to 2 pm. A ray along the top of a ball does not tell apart what
-        // is closer than the documented limit.
-        let reach = f64::from(ray.origin.abs().max_element());
-        let bounds = solid.bounds();
-        let extent = f64::from(bounds.min.abs().max(bounds.max.abs()).max_element());
-        let balls = scene.shapes.iter().any(|s| matches!(s.form, Form::Ball(_)));
-        let limit = (reach + extent) / (1_u64 << 47) as f64;
-        let close = 1e-11 + if balls { limit } else { 0.0 };
+        // The documented limit is 2 pm, and the reference errs by less than 2 pm.
+        let close = 4e-12;
         let exact = |t: f32| (f64::from(t) * (1_u64 << PLACE) as f64) as i128;
         let close = (close * (1_u64 << PLACE) as f64) as i128;
         let range = limits.map(exact);
@@ -526,9 +520,9 @@ fn check(case: usize, rays: usize) -> Count {
         };
         let hit = hit.unwrap();
         let place = meters(t);
-        // The documented error and the rounding to an f32.
+        // The error of both and the rounding to an f32.
         let error = (f64::from(hit.t) - place).abs();
-        let allowed = 1e-8 + place * f64::from(f32::EPSILON) * 0.5;
+        let allowed = 3e-12 + place * f64::from(f32::EPSILON) * 0.5;
         assert!(error <= allowed, "{}: {} for {place}", what(), hit.t);
         assert_eq!(usize::from(hit.surface_id), leaf + 1, "{}", what());
 
@@ -646,5 +640,5 @@ fn rays_match_a_reference_in_whole_numbers() {
         assert!(count > least, "{name}: {count} hits");
     }
     assert!(all.touching > 1500, "{} tangents", all.touching);
-    assert!(all.close < CASES * RAYS / 100, "{} left out", all.close);
+    assert!(all.close < CASES * RAYS / 1000, "{} left out", all.close);
 }

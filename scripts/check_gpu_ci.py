@@ -70,6 +70,7 @@ MAY_BE_IGNORED = (
     "fluid::tests::the_pressure_converges_on_large_grids",
     "heightmap::tests::conditions_of_the_issue",
     "math::portable::tests::lanes_have_the_bits_of_the_scalar_functions_for_every_number",
+    "solid::tests::many_close_places_follow_the_laws_of_sets",
     "solid::tests::measure_pruning",
 )
 # The comparisons with the CPU that a test reports on the one adapter of lavapipe.
