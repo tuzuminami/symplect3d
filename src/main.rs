@@ -7,7 +7,7 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -24,6 +24,7 @@ use symplect3d::render::{
     try_compose_split, try_render_with, DualRenderOutput, EncodedPng, Region, RenderConfig,
     RenderOptions, RenderPass, TimelineSchedule,
 };
+use symplect3d::scene_text;
 use symplect3d::scenes::BuiltinScene;
 
 use crate::device::is_windows_device;
@@ -62,6 +63,7 @@ USAGE:
   symplect3d info [--json]
   symplect3d list-scenes
   symplect3d render [OPTIONS]
+  symplect3d scene check <file>   Check the text of a scene file. It cannot be rendered yet
   symplect3d verify <proof.json> [--threads <n>] [--max-work <n>]
   symplect3d audio [OPTIONS]
   symplect3d sfx list [--json]    List sound effects and ambiences with measured values
@@ -336,9 +338,22 @@ fn is<T: Error + 'static>(e: &io::Error) -> bool {
     e.get_ref().is_some_and(|inner| inner.is::<T>())
 }
 
+/// A fault of a scene file, after the file as the argument names it.
+#[derive(Debug)]
+struct InvalidScene(String);
+
+impl fmt::Display for InvalidScene {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Error for InvalidScene {}
+
 /// What programs can rely on, because messages may change.
 fn error_code(e: &io::Error) -> &'static str {
     match e.kind() {
+        ErrorKind::InvalidInput if is::<InvalidScene>(e) => "invalid_scene",
         ErrorKind::InvalidInput => "invalid_arguments",
         ErrorKind::InvalidData => "render_failed",
         ErrorKind::OutOfMemory => "out_of_memory",
@@ -403,7 +418,7 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
     // `--proof` of render may come without a path, `verify` takes its path on its own.
     let mut proof = None;
     let mut proof_to_verify = None;
-    // The action of `sfx` and the sound, or that of `parity` and its files.
+    // The action of `sfx`, `parity` or `scene`, and what it acts on.
     let mut words = Vec::new();
     while let Some(flag) = args.next() {
         match (command, flag) {
@@ -423,7 +438,7 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
             ("verify", path) if !path.starts_with('-') && proof_to_verify.is_none() => {
                 proof_to_verify = Some(path);
             }
-            ("sfx" | "parity", word) if !word.starts_with('-') => words.push(word),
+            ("sfx" | "parity" | "scene", word) if !word.starts_with('-') => words.push(word),
             // Only `main` needs it.
             (_, "--errors") => match args.next() {
                 Some("json") => {}
@@ -471,6 +486,7 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
         "verify" => cmd_verify(proof_to_verify, options)?,
         "audio" => cmd_audio(options)?,
         "sfx" => cmd_sfx(&words, options, switch)?,
+        "scene" => cmd_scene(&words, options)?,
         "benchmark" | "autotune" => cmd_measure(command, options)?,
         "parity" => match *words {
             [] => cmd_parity(options, switch)?,
@@ -1250,6 +1266,47 @@ fn qa_failure(qa: &QaReport, report: Option<&Path>) -> io::Error {
         qa.frame,
         qa.to_json()
     )))
+}
+
+fn cmd_scene(words: &[&str], options: &[&str]) -> io::Result<()> {
+    match words {
+        ["check", file] if options.is_empty() => check_scene(Path::new(file)),
+        ["check", ..] => Err(invalid("scene check takes one file and no other options")),
+        [other, ..] => Err(invalid(format!(
+            "unknown scene action {other:?}, expected check"
+        ))),
+        [] => Err(invalid("scene needs an action: check <file>")),
+    }
+}
+
+fn check_scene(path: &Path) -> io::Result<()> {
+    // One byte more than the limit is enough to refuse a file of any size.
+    let mut source = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| {
+            let most = scene_text::MAX_FILE_BYTES as u64 + 1;
+            file.take(most).read_to_end(&mut source)
+        })
+        // A failure to read is not a fault of the arguments, whatever the system calls it.
+        .map_err(|e| match e.kind() {
+            ErrorKind::InvalidInput => io::Error::other(e),
+            _ => e,
+        })
+        .map_err(|e| name_file(e, "read", path))?;
+    let summary = scene_text::check(&source).map_err(|e| {
+        let message = format!("{}:{e}", path.display());
+        io::Error::new(ErrorKind::InvalidInput, InvalidScene(message))
+    })?;
+    print_line(format_args!(
+        "{}: the text is valid. Definitions: {}, shown shapes: {}, cameras: {}",
+        path.display(),
+        summary.definitions,
+        summary.shown.len(),
+        summary.cameras.join(", ")
+    ))?;
+    print_line(format_args!(
+        "No geometry was built. This version cannot render scene files."
+    ))
 }
 
 fn cmd_audio(args: &[&str]) -> io::Result<()> {
