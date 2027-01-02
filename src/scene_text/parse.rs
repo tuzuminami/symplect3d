@@ -100,19 +100,19 @@ fn common_keys(kind: Kind) -> &'static [&'static str] {
     }
 }
 
-struct Field<'a> {
-    key: Token<'a>,
+pub(super) struct Field<'a> {
+    pub key: Token<'a>,
     /// At least one element.
-    value: Vec<Token<'a>>,
+    pub value: Vec<Token<'a>>,
 }
 
 /// A line whose name, operation and keys are valid.
-struct Record<'a> {
-    name: Token<'a>,
-    op: Token<'a>,
+pub(super) struct Record<'a> {
+    pub name: Token<'a>,
+    pub op: Token<'a>,
     kind: Kind,
     /// At most one per key of the operation.
-    fields: Vec<Field<'a>>,
+    pub fields: Vec<Field<'a>>,
 }
 
 /// Checks one line and returns its record.
@@ -183,7 +183,7 @@ fn record<'a>(
 }
 
 /// Reads the header and every line.
-fn records(source: &[u8]) -> Result<Vec<Record<'_>>, SceneError> {
+pub(super) fn records(source: &[u8]) -> Result<Vec<Record<'_>>, SceneError> {
     let mut records: Vec<Record> = Vec::new();
     let mut header = false;
     for (line, bytes) in lex::lines(source)? {
@@ -480,14 +480,20 @@ fn direction(field: &Field) -> Result<[f32; 3], SceneError> {
     Ok(vector)
 }
 
-/// Whether two points in mm are still apart as the geometry sees them: the squared
-/// length between them in metres has to be a normal f32, or it has no direction.
-fn apart<const N: usize>(a: [f32; N], b: [f32; N]) -> bool {
-    let squared: f32 = (0..N)
-        .map(|i| metres(b[i]) - metres(a[i]))
-        .map(|d| d * d)
-        .sum();
-    squared.is_normal()
+/// Why two points in mm are not apart as the geometry sees them: the squared length
+/// between them in metres has to be a normal f32, or it has no direction.
+fn not_apart<const N: usize>(a: [f32; N], b: [f32; N]) -> Option<&'static str> {
+    let between: [f32; N] = std::array::from_fn(|i| metres(b[i]) - metres(a[i]));
+    let squared: f32 = between.iter().map(|d| d * d).sum();
+    if squared.is_normal() {
+        None
+    } else if between == [0.0; N] {
+        Some("the same point in metres")
+    } else if squared.is_finite() {
+        Some("too close: the squared distance in metres underflows f32")
+    } else {
+        Some("too far apart: the squared distance in metres overflows f32")
+    }
 }
 
 fn material(values: &Values) -> Result<Material, SceneError> {
@@ -698,8 +704,8 @@ fn profile(values: &Values) -> Result<Vec<[f32; 2]>, SceneError> {
     // The last corner is next to the first.
     for (index, &corner) in corners.iter().enumerate() {
         let next = (index + 1) % corners.len();
-        if !apart(corner, corners[next]) {
-            let reason = "two neighbouring corners are the same point in metres";
+        if let Some(why) = not_apart(corner, corners[next]) {
+            let reason = format!("two neighbouring corners are {why}");
             return Err(field.value[2 * index.max(next)].pos.error(reason));
         }
     }
@@ -722,9 +728,8 @@ fn guide(values: &Values) -> Result<Guide, SceneError> {
         "line" => {
             let a = values.point("a")?;
             let b = values.point("b")?;
-            if !apart(a, b) {
-                let reason =
-                    "the ends of the line are the same point or not a finite distance apart";
+            if let Some(why) = not_apart(a, b) {
+                let reason = format!("the ends of the line are {why}");
                 return Err(values.need("b")?.value[0].pos.error(reason));
             }
             GuidePath::Line {
@@ -747,9 +752,12 @@ fn guide(values: &Values) -> Result<Guide, SceneError> {
                 .chunks_exact(3)
                 .map(|p| [p[0], p[1], p[2]])
                 .collect();
-            let same = points.windows(2).position(|pair| !apart(pair[0], pair[1]));
-            if let Some(index) = same {
-                let reason = "two points in a row are the same or not a finite distance apart";
+            let fault = points
+                .windows(2)
+                .enumerate()
+                .find_map(|(i, pair)| Some((i, not_apart(pair[0], pair[1])?)));
+            if let Some((index, why)) = fault {
+                let reason = format!("two points in a row are {why}");
                 return Err(field.value[3 * (index + 1)].pos.error(reason));
             }
             GuidePath::Polyline {
@@ -797,8 +805,8 @@ fn camera(values: &Values) -> Result<Camera, SceneError> {
     let target = values.point("target")?;
     let fov = values.scalar("fov", field_of_view)?;
     let up = values.optional("up", [0.0, 0.0, 1.0], direction)?;
-    if !apart(eye, target) {
-        let reason = "'eye' and 'target' are the same point or not a finite distance apart";
+    if let Some(why) = not_apart(eye, target) {
+        let reason = format!("'eye' and 'target' are {why}");
         return Err(values.need("target")?.value[0].pos.error(reason));
     }
     // The angle to `up` is judged on the coordinates in metres that the renderer gets,
@@ -847,7 +855,12 @@ fn item(values: &Values) -> Result<Item, SceneError> {
 
 /// Checks a scene file and returns its records.
 pub(super) fn parse(source: &[u8]) -> Result<Spec, SceneError> {
-    let records = records(source)?;
+    build(&records(source)?, lex::end_of(source))
+}
+
+/// Checks the values of every line and what spans them. `end` is where a missing
+/// definition belongs.
+pub(super) fn build(records: &[Record], end: Pos) -> Result<Spec, SceneError> {
     let mut names = HashMap::with_capacity(records.len());
     for (index, record) in records.iter().enumerate() {
         if let Some(first) = names.insert(record.name.text, index) {
@@ -863,7 +876,7 @@ pub(super) fn parse(source: &[u8]) -> Result<Spec, SceneError> {
     }
     let mut definitions = Vec::with_capacity(records.len());
     let mut light = None;
-    for record in &records {
+    for record in records {
         if record.kind == Kind::Light {
             if let Some(first) = light.replace(record.name.pos) {
                 let reason = format!("a scene has one light, already on line {}", first.line);
@@ -873,7 +886,7 @@ pub(super) fn parse(source: &[u8]) -> Result<Spec, SceneError> {
         let values = Values {
             record,
             names: &names,
-            records: &records,
+            records,
         };
         definitions.push(Definition {
             name: record.name.text.to_owned(),
@@ -883,6 +896,6 @@ pub(super) fn parse(source: &[u8]) -> Result<Spec, SceneError> {
         });
     }
     let spec = Spec { definitions };
-    graph::check(&spec, lex::end_of(source))?;
+    graph::check(&spec, end)?;
     Ok(spec)
 }

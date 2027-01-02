@@ -1,8 +1,9 @@
 //! Scene files: a line-oriented text format that names every object.
 //!
 //! [`check`] reads a file and verifies its syntax, names, types, value ranges,
-//! references and limits. It builds no geometry and renders nothing, so it cannot
-//! tell whether the shapes themselves are sound, for example whether a profile is
+//! references and limits. [`format`] writes it in a canonical form and [`diff`] lists
+//! the objects that two files define differently. None of them builds geometry
+//! or renders anything, so they cannot tell whether the shapes themselves are sound, for example whether a profile is
 //! convex or placed copies fit on their guide.
 //!
 //! ```
@@ -33,8 +34,10 @@
 //! the scene, which has to be a shape. The limit on how high the ground may reach is
 //! not checked yet.
 
+use std::cmp::Ordering;
 use std::fmt;
 
+mod canonical;
 mod graph;
 mod lex;
 mod parse;
@@ -112,6 +115,149 @@ pub fn check(source: &[u8]) -> Result<SceneSummary, SceneError> {
         shown: sorted(|item| matches!(item, record::Item::Shape(shape) if shape.show)),
         cameras: sorted(|item| matches!(item, record::Item::Camera(_))),
     })
+}
+
+/// Writes a scene file in its canonical form, which depends only on what the file
+/// defines: the header, then one line per object in the order of the names, the keys
+/// in the order of their letters, one space between words and no blank lines. A key
+/// with its default value is left out. A number is the shortest decimal that reads
+/// back as the same f32, with an exponent below 1e-6 and from 1e9. `-0` is `0`.
+/// Lists keep their order. The result is a valid file that this function does not
+/// change.
+///
+/// ```
+/// let text = b"schema_version 1\n\n sun light rgb=1,1,1 dir=-2.0,3,1\n\
+///              cam camera fov=35 eye=0,-300,0 target=0,0,0\n\
+///              ball sphere show=1 r=2e1\n";
+/// assert_eq!(
+///     symplect3d::scene_text::format(text).unwrap(),
+///     "schema_version 1\n\
+///      ball sphere r=20 show=1\n\
+///      cam camera eye=0,-300,0 fov=35 target=0,0,0\n\
+///      sun light dir=-2,3,1\n"
+/// );
+/// ```
+///
+/// # Errors
+///
+/// The fault that [`check`] finds, or that the canonical form of a file near the size
+/// limits would be over them.
+pub fn format(source: &[u8]) -> Result<String, SceneError> {
+    let mut text = String::from("schema_version 1\n");
+    for object in canonical::objects(source)? {
+        let line = object.text;
+        if line.len() > MAX_LINE_BYTES || text.len() + line.len() >= MAX_FILE_BYTES {
+            let pos = lex::Pos {
+                line: object.line,
+                column: 1,
+            };
+            let reason = "the canonical form would be longer than a line or a file can be";
+            return Err(pos.error(reason));
+        }
+        text.push_str(&line);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+/// An object that differs between two scenes. Lines are counted from 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Change {
+    /// Only the new scene defines the name.
+    Added {
+        /// Name of the object.
+        name: String,
+        /// Line in the new file.
+        line: u32,
+    },
+    /// Only the old scene defines the name.
+    Removed {
+        /// Name of the object.
+        name: String,
+        /// Line in the old file.
+        line: u32,
+    },
+    /// The operation or a value of the object differs.
+    Changed {
+        /// Name of the object.
+        name: String,
+        /// Line in the old file.
+        old_line: u32,
+        /// Line in the new file.
+        new_line: u32,
+    },
+}
+
+/// Which file of [`diff`] has a fault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffError {
+    /// The old file.
+    Old(SceneError),
+    /// The new file.
+    New(SceneError),
+}
+
+impl fmt::Display for DiffError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            DiffError::Old(e) => write!(f, "old file: {e}"),
+            DiffError::New(e) => write!(f, "new file: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for DiffError {}
+
+/// Lists the objects that two scene files define differently, in the order of their
+/// names. Objects are compared by their lines in the canonical form of [`format`], so
+/// layout, the order of lines and keys and the way a number is written do not count.
+/// A renamed object is removed and added, and changes the objects that refer to it.
+///
+/// ```
+/// use symplect3d::scene_text::{diff, Change};
+/// let old = "schema_version 1\nball sphere r=20 show=1\n\
+///            cam camera eye=0,-300,0 target=0,0,0 fov=35\nsun light dir=1,1,1\n";
+/// let new = old.replace("r=20", "r=25");
+/// let changes = diff(old.as_bytes(), new.as_bytes()).unwrap();
+/// let ball = Change::Changed { name: "ball".into(), old_line: 2, new_line: 2 };
+/// assert_eq!(changes, [ball]);
+/// ```
+///
+/// # Errors
+///
+/// The first fault of the old file, or else of the new file.
+pub fn diff(old: &[u8], new: &[u8]) -> Result<Vec<Change>, DiffError> {
+    let old = canonical::objects(old).map_err(DiffError::Old)?;
+    let new = canonical::objects(new).map_err(DiffError::New)?;
+    // Both are sorted by name, which is unique in a file.
+    let (mut old, mut new) = (old.iter().peekable(), new.iter().peekable());
+    let mut changes = Vec::new();
+    loop {
+        let order = match (old.peek(), new.peek()) {
+            (Some(a), Some(b)) => a.name.cmp(b.name),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => return Ok(changes),
+        };
+        let a = old.next_if(|_| order != Ordering::Greater);
+        let b = new.next_if(|_| order != Ordering::Less);
+        changes.extend(match (a, b) {
+            (Some(a), Some(b)) => (a.text != b.text).then(|| Change::Changed {
+                name: a.name.to_owned(),
+                old_line: a.line,
+                new_line: b.line,
+            }),
+            (Some(a), None) => Some(Change::Removed {
+                name: a.name.to_owned(),
+                line: a.line,
+            }),
+            (None, b) => b.map(|b| Change::Added {
+                name: b.name.to_owned(),
+                line: b.line,
+            }),
+        });
+    }
 }
 
 #[cfg(test)]
