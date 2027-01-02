@@ -203,6 +203,51 @@ fn tangle(parts: &mut Parts, seed: &mut u64, count: u32) -> PartId {
     made.unwrap_or_else(|_| parts.union("all", a, b).unwrap())
 }
 
+/// Like [tangle], with every kind of shape and with edges on most of the booleans.
+fn soft_tangle(parts: &mut Parts, seed: &mut u64, count: u32) -> PartId {
+    let edge = |seed: &mut u64, most: f32| {
+        let size = between(seed, most * 0.1, most);
+        if random(seed) % 2 == 0 {
+            Edge::Chamfer(size)
+        } else {
+            Edge::Bevel(size)
+        }
+    };
+    if count == 1 {
+        let (r, s) = (between(seed, 0.1, 0.9), between(seed, 0.2, 1.8));
+        let shape = match random(seed) % 6 {
+            0 => parts.cuboid("box", Vec3::new(r, s, 1.0)),
+            1 => {
+                let edge = edge(seed, r.min(s) * 0.45);
+                parts.cuboid_with_edge("soft box", Vec3::new(r, s, 1.0), edge)
+            }
+            2 => parts.sphere("ball", r),
+            3 => parts.cylinder("cylinder", r, s),
+            4 => {
+                let (a, b) = (vector(seed, 0.8), vector(seed, 0.8));
+                parts.capsule("capsule", a, b, r * 0.5)
+            }
+            _ => parts.torus("torus", s, r.min(s * 0.9)),
+        };
+        let offset = vector(seed, 1.0);
+        return parts.moved("moved", shape.unwrap(), offset).unwrap();
+    }
+    let a = soft_tangle(parts, seed, count - count / 2);
+    let b = soft_tangle(parts, seed, count / 2);
+    let edge = (random(seed) % 4 != 0).then(|| edge(seed, 0.5));
+    let made = match (random(seed) % 5, edge) {
+        (0, None) => parts.intersection("both", a, b),
+        (0, Some(edge)) => parts.intersection_with_edge("both", a, b, edge),
+        (1, None) => parts.difference("rest", a, b),
+        (1, Some(edge)) => parts.difference_with_edge("rest", a, b, edge),
+        _ => Err(SolidError::Empty),
+    };
+    made.unwrap_or_else(|_| match edge {
+        None => parts.union("all", a, b).unwrap(),
+        Some(edge) => parts.union_with_edge("all", a, b, edge).unwrap(),
+    })
+}
+
 /// Every bit of a hit.
 fn bits(hit: Result<Option<Hit>, SolidError>) -> Option<([u32; 7], u16)> {
     hit.unwrap().map(|hit| {
@@ -1500,4 +1545,226 @@ fn measure_pruning() {
             }
         });
     }
+}
+
+/// A ray from a few meters away, or from nearby, to a place near the origin.
+fn aimed(seed: &mut u64) -> Ray {
+    loop {
+        let (origin, target) = (vector(seed, 5.0), vector(seed, 1.2));
+        if origin.distance(target) > 0.1 {
+            return Ray::new(origin, (target - origin).normalize());
+        }
+    }
+}
+
+#[test]
+fn the_search_finds_the_same_places_as_the_formulas() {
+    let mut seed = 30;
+    let mut found = 0;
+    for case in 0..60 {
+        let mut parts = Parts::new();
+        let size = [1e-3, 0.05, 1.0, 300.0][case % 4];
+        let part = if case % 8 < 4 {
+            parts.sphere("ball", size * between(&mut seed, 0.3, 1.0))
+        } else {
+            let size = vector(&mut seed, size).abs() + Vec3::splat(size * 0.1);
+            parts.cuboid("box", size)
+        };
+        let far = vector(&mut seed, [0.0, 1.0, 1000.0, 1e5][case / 4 % 4]);
+        let part = parts.moved("moved", part.unwrap(), far).unwrap();
+        let bounds = parts.node(part).bounds;
+        for i in 0..40 {
+            let target = far + vector(&mut seed, size * 0.7);
+            let mut dir = vector(&mut seed, 1.0);
+            if i % 5 == 0 {
+                // No face is in the way of an exact comparison, since the target is random.
+                dir[i / 5 % 3] = 0.0;
+            }
+            let dir = dir.normalize();
+            let away = [0.0, 1.0, 1000.0][i % 3];
+            let ray = Ray::new(target - dir * away, dir);
+            let exact = crossing::crossings::<false>(&parts, part, &ray, f32::INFINITY);
+            let searched = crossing::searched(&parts, part, &ray);
+            assert_eq!(searched, exact, "{ray:?} {bounds:?}");
+            found += exact.len();
+        }
+    }
+    assert!(found > 1500, "{found}");
+}
+
+#[test]
+fn curved_shapes_that_touch_at_a_place_leave_neither_a_gap_nor_a_film() {
+    let mut parts = Parts::new();
+    let size = Vec3::splat(2.0);
+    let end = Vec3::Z * 0.5;
+    let shapes = [
+        parts.cuboid("box", size).unwrap(),
+        parts.sphere("ball", 1.0).unwrap(),
+        parts.cylinder("cylinder", 1.0, 2.0).unwrap(),
+        parts.capsule("capsule", -end, end, 0.5).unwrap(),
+        parts
+            .cuboid_with_edge("a", size, Edge::Chamfer(0.25))
+            .unwrap(),
+        parts
+            .cuboid_with_edge("b", size, Edge::Bevel(0.25))
+            .unwrap(),
+    ];
+    for a in shapes {
+        for b in shapes {
+            let below = parts.moved("below", a, Vec3::NEG_Z).unwrap();
+            let above = parts.moved("above", b, Vec3::Z).unwrap();
+            let all = parts.union("all", below, above).unwrap();
+            // The plane between the two parts is exactly at a place of the ray, or next to one.
+            for number in [0, 1, 2, 6, 77, 4_096, 1_234_567] {
+                for eighths in [2, 3, 4] {
+                    let before = (number * 8 + eighths) as f32 / (1_u64 << 43) as f32;
+                    for side in [1.0, -1.0] {
+                        let ray = Ray::new(Vec3::Z * (-before * side), Vec3::Z * side);
+                        let touch = number + i64::from(eighths == 4);
+                        let places = |part| {
+                            let all = crossing::crossings::<false>(&parts, part, &ray, 9.0);
+                            all.iter().map(|change| change.0).collect::<Vec<_>>()
+                        };
+                        let [first, last] = [below, above].map(places);
+                        let (first, last) = if side > 0.0 {
+                            (first, last)
+                        } else {
+                            (last, first)
+                        };
+                        let what = parts.node(a).shape;
+                        assert_eq!((first.len(), last.len()), (2, 2), "{what:?}");
+                        assert_eq!((first[1], last[0]), (touch, touch), "{what:?}");
+                        assert_eq!(places(all), [first[0], last[1]], "{what:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn pruning_changes_no_bit_of_soft_solids() {
+    let mut seed = 31;
+    let (mut hits, mut edges) = (0, 0);
+    for case in 0..150 {
+        let mut parts = Parts::new();
+        let root = soft_tangle(&mut parts, &mut seed, 1 + case % 12);
+        let shift = vector(&mut seed, [0.0, 1.0, 1000.0][case as usize % 3]);
+        let root = parts.moved("shifted", root, shift).unwrap();
+        let solid = parts.solid(root).unwrap();
+        for _ in 0..100 {
+            let p = shift + vector(&mut seed, 5.0);
+            let (pruned, whole) = (solid.field_at::<true>(p), solid.field_at::<false>(p));
+            assert_eq!(pruned.value.to_bits(), whole.value.to_bits(), "{p}");
+            assert_eq!(pruned, whole, "{p}");
+        }
+        for i in 0..25 {
+            let mut ray = aimed(&mut seed);
+            ray.origin += shift;
+            if i % 5 == 0 {
+                ray.dir = Vec3::AXES[i / 5 % 3];
+            }
+            let (from, to) = (between(&mut seed, 0.0, 2.0), between(&mut seed, 2.0, 12.0));
+            let pruned = solid.trace_with::<true>(&ray, from, to);
+            let whole = solid.trace_with::<false>(&ray, from, to);
+            assert_eq!(bits(pruned), bits(whole), "{ray:?} from {from} to {to}");
+            if let Some(hit) = pruned.unwrap() {
+                hits += 1;
+                let source = solid.provenance(hit.surface_id).unwrap();
+                edges += u32::from(source.between.is_some());
+            }
+        }
+    }
+    assert!(hits > 500 && edges > 100, "{hits} hits, {edges} on edges");
+}
+
+#[test]
+fn boxes_hold_soft_solids_and_bound_their_values() {
+    let mut seed = 32;
+    let (mut outside, mut filled) = (0, 0);
+    for case in 0..120 {
+        let mut parts = Parts::new();
+        soft_tangle(&mut parts, &mut seed, 1 + case % 8);
+        for i in 0..parts.nodes.len() {
+            let node = &parts.nodes[i];
+            let (index, stamp) = (i as u32, node.stamp);
+            let id = PartId { index, stamp };
+            for i in 0..50 {
+                let p = vector(&mut seed, [1.5, 4.0][i % 2]);
+                let sample = parts.sample::<false>(id, p, 1);
+                let value = sample.dist;
+                assert!(node.least_value(p) <= value, "{p} in {node:?}");
+                let largest = p.abs().max_element();
+                let most = node.growth * (largest + node.extent);
+                assert!(value.abs() <= most, "{p}: {value} in {node:?}");
+                if value < 0.0 {
+                    let Aabb { min, max } = node.bounds;
+                    assert!(min.cmple(p).all() && p.cmple(max).all(), "{p} in {node:?}");
+                    if matches!(node.shape, Shape::Edged(Boolean::Union, ..)) {
+                        filled += u32::from(sample.surface_id == node.surfaces);
+                    }
+                }
+                outside += u32::from(node.least_value(p) > 0.0);
+            }
+        }
+    }
+    assert!(outside > 5_000 && filled > 50, "{outside} {filled}");
+}
+
+#[test]
+fn the_search_takes_few_steps_for_grazing_rays() {
+    let mut parts = Parts::new();
+    let plate = parts.cuboid("plate", Vec3::new(4.0, 4.0, 1.0)).unwrap();
+    let post = parts.cylinder("post", 0.5, 3.0).unwrap();
+    let make = [Edge::Chamfer(0.25), Edge::Bevel(0.25)];
+    let size = Vec3::new(2.0, 2.0, 2.0);
+    let mut solids = vec![
+        parts.cylinder("cylinder", 1.0, 2.0).unwrap(),
+        parts.torus("torus", 1.0, 0.25).unwrap(),
+        parts
+            .capsule("capsule", -Vec3::ONE, Vec3::ONE, 0.5)
+            .unwrap(),
+    ];
+    for edge in make {
+        solids.push(parts.cuboid_with_edge("block", size, edge).unwrap());
+        solids.push(parts.union_with_edge("all", plate, post, edge).unwrap());
+        solids.push(
+            parts
+                .difference_with_edge("rest", plate, post, edge)
+                .unwrap(),
+        );
+    }
+    let mut seed = 33;
+    let mut most = 0;
+    for part in solids {
+        let solid = parts.solid(part).unwrap();
+        for i in 0..80 {
+            let aimed = aimed(&mut seed);
+            let hit = solid.trace(&aimed, 0.0, 99.0).unwrap();
+            let Some(hit) = hit else { continue };
+            // Along the surface at a hit: as close as the rounding allows, or less so.
+            let along = hit.normal.cross(vector(&mut seed, 1.0)).normalize();
+            let lift = [0.0, 1e-7, -1e-7, 1e-4, -1e-4][i % 5];
+            let origin = hit.position + hit.normal * lift - along * 3.0;
+            let steps = crossing::count_steps(&parts, part, &Ray::new(origin, along), 99.0);
+            most = most.max(steps);
+            assert!(steps < 3000, "{steps} steps in {:?}", parts.node(part));
+        }
+    }
+    // Exactly along flat faces, and touching round ones in one point or two.
+    for part in 0..parts.nodes.len() {
+        let (index, stamp) = (part as u32, parts.nodes[part].stamp);
+        let id = PartId { index, stamp };
+        for (i, side) in [0.5, 1.0, 0.75, 1.25, 0.25].into_iter().enumerate() {
+            let axis = |k: usize| Vec3::AXES[k % 3];
+            for k in 0..3 {
+                let origin = axis(k) * side + axis(k + 1) * 0.3 - axis(k + 2) * 5.0;
+                let ray = Ray::new(origin, axis(k + 2));
+                let steps = crossing::count_steps(&parts, id, &ray, 99.0);
+                most = most.max(steps);
+                assert!(steps < 6000, "{i}: {steps} steps in {:?}", parts.node(id));
+            }
+        }
+    }
+    println!("at most {most} steps");
 }

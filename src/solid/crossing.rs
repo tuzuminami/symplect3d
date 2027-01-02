@@ -15,14 +15,22 @@
 //! One walk over the parts builds the answer from the bottom up. Every part returns where the
 //! line of the ray goes into it and out of it, in order. A boolean merges the two lists and keeps
 //! the crossings where its own state changes.
+//!
+//! Curved shapes other than balls, and the strips that an [Edge](super::Edge) adds to a boolean,
+//! have no such formula. [search] finds their crossings and gives them the same numbers. A boolean
+//! with an edge is the hard boolean of its parts, joined to its strip or cut by it. So whatever is
+//! not on the strip comes from the same formulas as without an edge.
 
 use std::ops::{Add, Mul, Neg};
 
 use glam::{DVec3, Vec3};
 
-use super::{PartId, Parts, Shape, FIRST_SURFACE};
+use super::{grown, Boolean, PartId, Parts, Shape, FIRST_SURFACE};
 use crate::math::{Aabb, Ray};
 use crate::sdf::Hit;
+use search::{Function, Search};
+
+mod search;
 
 /// Places per meter. They fit into an `i64`, since no crossing is farther than 2^22 m.
 const PLACES: f64 = (1_u64 << 40) as f64;
@@ -126,6 +134,17 @@ impl Pair {
             more > 0.0
         };
         nearest + i64::from(before)
+    }
+
+    /// The square root of a number that is not below zero. It errs by less than 2^-100 of it.
+    fn root(self) -> Self {
+        if self.high <= 0.0 {
+            return Self::ZERO;
+        }
+        let root = self.high.sqrt();
+        let back = Self::product(root, -root);
+        let rest = (self.high + back.high) + (back.low + self.low);
+        Self::sum(root, rest * 0.5 / root)
     }
 
     /// The exact distance of a place from the origin of the ray.
@@ -335,6 +354,19 @@ pub(super) fn crossings<const PRUNE: bool>(
         .collect()
 }
 
+/// Like [crossings], but by [search], also for a part with a formula.
+#[cfg(test)]
+pub(super) fn searched(parts: &Parts, part: PartId, ray: &Ray) -> Vec<(i64, u16)> {
+    let mut sweep = Sweep::new(parts, part, ray, 0.0, f32::INFINITY);
+    let origin = without_dust(ray.origin).to_array().map(Pair::from);
+    let (bounds, all) = (parts.node(part).bounds, [i64::MIN, i64::MAX]);
+    sweep.search::<false>(part, &[bounds], origin, FIRST_SURFACE, all);
+    let changes = sweep.changes.iter();
+    changes
+        .map(|change| (change.place, change.surface_id))
+        .collect()
+}
+
 impl<'a> Sweep<'a> {
     fn new(parts: &'a Parts, root: PartId, ray: &Ray, t_min: f32, t_max: f32) -> Self {
         let dir = ray.dir.as_dvec3();
@@ -409,6 +441,11 @@ impl<'a> Sweep<'a> {
             self.steps += 1;
         }
         let node = self.parts.node(id);
+        let boolean = |boolean| match boolean {
+            Boolean::Union => Holds::EITHER,
+            Boolean::Difference => Holds::FIRST_ONLY,
+            Boolean::Intersection => Holds::BOTH,
+        };
         let (a, b, holds) = match node.shape {
             Shape::Moved { part, offset } => {
                 return self.visit::<PRUNE>(part, moved(origin, offset), first);
@@ -421,9 +458,20 @@ impl<'a> Sweep<'a> {
                 }
                 return;
             }
-            Shape::Union(a, b) => (a, b, Holds::EITHER),
-            Shape::Difference(a, b) => (a, b, Holds::FIRST_ONLY),
-            Shape::Intersection(a, b) => (a, b, Holds::BOTH),
+            Shape::EdgedCuboid { .. }
+            | Shape::Cylinder { .. }
+            | Shape::Capsule { .. }
+            | Shape::Torus { .. } => {
+                if !(PRUNE && self.misses(&node.bounds, origin)) {
+                    let all = [i64::MIN, i64::MAX];
+                    self.search::<PRUNE>(id, &[node.bounds], origin, first, all);
+                }
+                return;
+            }
+            Shape::Union(a, b) => (a, b, boolean(Boolean::Union)),
+            Shape::Difference(a, b) => (a, b, boolean(Boolean::Difference)),
+            Shape::Intersection(a, b) => (a, b, boolean(Boolean::Intersection)),
+            Shape::Edged(kind, a, b, _) => (a, b, boolean(kind)),
         };
         if PRUNE && self.misses(&node.bounds, origin) {
             return;
@@ -435,6 +483,71 @@ impl<'a> Sweep<'a> {
         if !PRUNE || second > from || holds.in_state(IN_B) {
             self.visit::<PRUNE>(b, origin, first + self.parts.node(a).surfaces);
             self.merge(from, second, holds);
+        }
+        let Shape::Edged(boolean, a, b, edge) = node.shape else {
+            return;
+        };
+        let (a, b) = (self.parts.node(a), self.parts.node(b));
+        let strip = first + a.surfaces + b.surfaces;
+        let second = self.changes.len();
+        if boolean == Boolean::Union {
+            // Farther from one of the parts than its size, the edge adds nothing.
+            let near = [a, b].map(|part| grown(part.reach, edge.size()));
+            self.search::<PRUNE>(id, &near, origin, strip, [i64::MIN, i64::MAX]);
+            self.merge(from, second, Holds::EITHER);
+        } else {
+            // The edge only takes away from what the hard boolean has left.
+            let left = self.changes[from..].first().zip(self.changes.last());
+            let left = left.map(|(near, far)| [near.place, far.place]);
+            if let Some(left) = left.or((!PRUNE).then_some([i64::MIN, i64::MAX])) {
+                self.search::<PRUNE>(id, &[node.bounds], origin, strip, left);
+                self.merge(from, second, Holds::BOTH);
+            }
+        }
+    }
+
+    /// Appends the changes of a shape without a formula or of the strip of an edge. Only those
+    /// inside of all `boxes` and between the two places of `useful` matter.
+    fn search<const PRUNE: bool>(
+        &mut self,
+        part: PartId,
+        boxes: &[Aabb],
+        origin: Origin,
+        surface_id: u16,
+        useful: [i64; 2],
+    ) {
+        let line = (f64::NEG_INFINITY, f64::INFINITY);
+        let (near, far) = boxes
+            .iter()
+            .fold(line, |(near, far), b| self.within(b, origin, near, far));
+        if near > far {
+            return;
+        }
+        let whole = [
+            ((near - self.margin) * PLACES) as i64,
+            ((far + self.margin) * PLACES) as i64,
+        ];
+        let [start, end] = self.limits;
+        let useful = if PRUNE {
+            let end = end.saturating_add(REST);
+            [useful[0].max(start - REST), useful[1].min(end)]
+        } else {
+            useful
+        };
+        // A ray along a face or along the side of a curved shape is looked at from both sides.
+        for i in 0..3 {
+            self.along |= u8::from(self.dir[i] == 0.0) << i;
+        }
+        let function = Function {
+            parts: self.parts,
+            dir: self.dir,
+            part,
+        };
+        let mut search = Search::new(function, surface_id, useful, &mut self.changes);
+        search.run(origin, whole, self.above);
+        #[cfg(test)]
+        {
+            self.steps += search.steps;
         }
     }
 
@@ -501,13 +614,21 @@ impl<'a> Sweep<'a> {
     /// Whether the range of the ray surely stays outside of a box.
     #[inline]
     fn misses(&self, bounds: &Aabb, origin: Origin) -> bool {
-        let (mut near, mut far) = (self.start - self.margin, self.end + self.margin);
+        let (near, far) = (self.start - self.margin, self.end + self.margin);
+        let (near, far) = self.within(bounds, origin, near, far);
+        near > far
+    }
+
+    /// The part of a piece of the ray that is in a box or next to it. It ends before it begins if
+    /// there is none.
+    #[inline]
+    fn within(&self, bounds: &Aabb, origin: Origin, mut near: f64, mut far: f64) -> (f64, f64) {
         for (i, origin) in origin.iter().enumerate() {
             let below = f64::from(bounds.min[i]) - self.margin - origin.high;
             let above = f64::from(bounds.max[i]) + self.margin - origin.high;
             if self.dir[i] == 0.0 {
                 if below > 0.0 || above < 0.0 {
-                    return true;
+                    return (f64::INFINITY, f64::NEG_INFINITY);
                 }
             } else {
                 let (a, b) = (below * self.inverse[i], above * self.inverse[i]);
@@ -515,7 +636,7 @@ impl<'a> Sweep<'a> {
                 far = far.min(a.max(b));
             }
         }
-        near > far
+        (near, far)
     }
 
     fn cuboid<const PRUNE: bool>(&mut self, half: Vec3, origin: Origin, surface_id: u16) {
@@ -660,10 +781,7 @@ impl<'a> Sweep<'a> {
         if under.high <= 0.0 {
             return None;
         }
-        let root = under.high.sqrt();
-        let back = Pair::product(root, -root);
-        let rest = (under.high + back.high) + (back.low + under.low);
-        let root = Pair::sum(root, rest * 0.5 / root);
+        let root = under.root();
         let inverse = 1.0 / square;
         let error = PLACE_ERROR + error * PLACES / root.high;
         let ends = [-root, root].map(|root| Pair::quotient(-along + root, self.square, inverse));
@@ -702,15 +820,24 @@ impl<'a> Sweep<'a> {
                     origin = moved(origin, offset);
                     part
                 }
-                Shape::Union(a, b) | Shape::Difference(a, b) | Shape::Intersection(a, b) => {
+                Shape::Union(a, b)
+                | Shape::Difference(a, b)
+                | Shape::Intersection(a, b)
+                | Shape::Edged(_, a, b, _) => {
                     let left = self.parts.node(a).surfaces;
                     if index < left {
                         a
-                    } else {
+                    } else if index - left < self.parts.node(b).surfaces {
                         index -= left;
                         b
+                    } else {
+                        return self.slope(id, origin, change);
                     }
                 }
+                Shape::EdgedCuboid { .. }
+                | Shape::Cylinder { .. }
+                | Shape::Capsule { .. }
+                | Shape::Torus { .. } => return self.slope(id, origin, change),
                 Shape::Cuboid { .. } => {
                     let axis = usize::from(change.axis);
                     let along = self.dir[axis].signum();
@@ -731,6 +858,27 @@ impl<'a> Sweep<'a> {
                 }
             };
         }
+    }
+
+    /// The normal of a shape without a formula or of the strip of an edge.
+    fn slope(&self, part: PartId, origin: Origin, change: &Change) -> DVec3 {
+        let function = Function {
+            parts: self.parts,
+            dir: self.dir,
+            part,
+        };
+        let slope = function.gradient(origin, change.place).normalize_or_zero();
+        let cut = change.enters != change.enters_shape;
+        let normal = if cut { -slope } else { slope };
+        // The ray goes against the normal where it enters. If it almost runs along the surface,
+        // the rounding may turn that around.
+        let against = if change.enters { -self.dir } else { self.dir };
+        let facing = normal.dot(against);
+        if facing > 0.0 {
+            return normal;
+        }
+        let across = normal - against * (facing / self.square.high);
+        across.try_normalize().unwrap_or(against)
     }
 }
 
