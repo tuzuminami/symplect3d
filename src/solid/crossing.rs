@@ -240,13 +240,13 @@ const IN_A: u8 = 1;
 const IN_B: u8 = 2;
 
 impl Holds {
-    const EITHER: Self = Self(1 << IN_A | 1 << IN_B | 1 << (IN_A | IN_B));
+    const EITHER: Self = Self((1 << IN_A) | (1 << IN_B) | (1 << (IN_A | IN_B)));
     const BOTH: Self = Self(1 << (IN_A | IN_B));
     const FIRST_ONLY: Self = Self(1 << IN_A);
 
     #[inline]
     fn in_state(self, state: u8) -> bool {
-        self.0 >> state & 1 != 0
+        (self.0 >> state) & 1 != 0
     }
 }
 
