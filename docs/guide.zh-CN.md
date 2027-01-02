@@ -622,6 +622,8 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 | `parity report` | `--json`, `--threads`, `--gpu-allow-software` | 可分享的 JSON 文件：GPU 的粒子状态在每一步是否与 CPU 逐位相同，以及画面的差距。需要特性 `wgpu` |
 | `parity compare` | `<a.json>`、`<b.json>` | 两份文件的粒子状态首次出现差异的步。任何构建都可使用 |
 | `scene check` | `<file>` | [场景文件](#场景文件)是否有效。目前还不能渲染 |
+| `scene fmt` | `<file>`、`--check` | 场景文件的[规范形式](#规范形式与差异) |
+| `scene diff` | `<old>`、`<new>` | 两个场景文件中定义不同的物体 |
 
 - `--scene` 可选 `sunset_pole_clouds`（`pole`，默认）或 `snow_shore_macro`（`shore`）。`--pass` 可选 `beauty`、`clay`、`both`（默认）、`split` 或 `timeline`。
 - 宽、高、帧数、帧率与采样数必须为正整数。单边上限为 32,768 px，单帧最多 67,108,864 个像素，每像素最多 16,777,216 次采样。帧号从 0 开始，必须在 `u32` 范围内。
@@ -686,6 +688,29 @@ sun light dir=-1,-2,3
 | `light` | `dir(3)` `rgb?(3)` | 太阳。`dir` 指向太阳所在方向 |
 
 上限为：单个文件 1 MiB，单行 16 KiB，4,096 个定义，引用链 64 个定义，每个截面 256 个顶点，展开后 65,535 个表面和 262,144 个 loft 三角形。对材质的引用不计入引用链。表面数和三角形数是下限值，例如 `spacing` 生成的副本按一个计算。文件有效时退出码为 `0`；无效时为 `2`，并给出文件、行、列和原因（使用 `--errors json` 时代码为 `invalid_scene`）；无法读取文件时为 `1`。
+
+用于确定方向的两点还有一项限制：两点间距离的平方（以米为单位）必须是规格化的 `f32`，因此距离必须大约在 1.1e-16 mm 到 1.8e22 mm 之间。适用于 profile 的相邻顶点、line 的两端、path 的相邻点，以及 camera 的 `eye` 和 `target`。错误原因会区分两点是相同、过近还是过远。
+
+#### 规范形式与差异
+
+`symplect3d scene fmt <file>` 检查文件并输出其规范形式，不会修改文件。`symplect3d scene fmt <file> --check` 不输出任何内容：如果文件的字节与规范形式完全一致，退出码为 `0`，否则为 `1`（使用 `--errors json` 时代码为 `not_canonical`）。
+
+- 第一行是 `schema_version 1`。之后每个物体占一行，按名称的字节顺序排列。
+- 行内的键按同样的顺序排列，词之间用一个空格分隔，每行以一个 LF 结束。空行、制表符、多余的空格和 CR 会被删除。该格式没有注释。
+- 取默认值的键会省略：`pos=0,0,0`、`rot=0,0,0`、`scale=1`、`show=0`、`twist=0`、`end_scale=1`、`metal=0`、`spec=0.04`、`up=0,0,1`、line 的 `normal=0,0,1`，以及 light 的 `rgb=1,1,1`。必需的键会保留。
+- 数值写成能读回同一 `f32` 的最短十进制形式；绝对值小于 1e-6 或不小于 1e9 时使用指数形式。`-0` 写作 `0`。列表元素的顺序保持不变。
+
+对规范形式再次格式化会得到相同的字节，且结果能通过 `scene check`。把数值完整写出后，接近上限的文件可能超出单行或单个文件的上限，此时 `scene fmt` 指出相应的行并以 `2` 退出。
+
+`symplect3d scene diff <old> <new>` 检查两个文件，并按名称比较规范形式的行，因此排版、行和键的顺序以及数值的不同写法都不算差异。按名称顺序为每个物体输出一行；没有差异时输出 `No object differs.`：
+
+```text
+added lid (new line 9)
+changed block (old line 4, new line 4)
+removed top (old line 6)
+```
+
+操作或某个值不同的物体视为已更改。引用它的物体不会一并列出。重命名表现为删除一个、新增一个，引用它的物体则视为已更改。存在差异是结果而非失败：无论有无差异，退出码都是 `0`；文件无效时为 `2`，无法读取时为 `1`。对应的库函数是 `scene_text::format` 和 `scene_text::diff`。
 
 ### Rust 库调用示例
 

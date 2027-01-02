@@ -64,6 +64,8 @@ USAGE:
   symplect3d list-scenes
   symplect3d render [OPTIONS]
   symplect3d scene check <file>   Check the text of a scene file. It cannot be rendered yet
+  symplect3d scene fmt <file> [--check]   Print its canonical form, or fail if it has another
+  symplect3d scene diff <old> <new>       List the objects that two scene files define differently
   symplect3d verify <proof.json> [--threads <n>] [--max-work <n>]
   symplect3d audio [OPTIONS]
   symplect3d sfx list [--json]    List sound effects and ambiences with measured values
@@ -350,6 +352,18 @@ impl fmt::Display for InvalidScene {
 
 impl Error for InvalidScene {}
 
+/// A scene file that `scene fmt --check` finds in another than the canonical form.
+#[derive(Debug)]
+struct NotCanonical(String);
+
+impl fmt::Display for NotCanonical {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Error for NotCanonical {}
+
 /// What programs can rely on, because messages may change.
 fn error_code(e: &io::Error) -> &'static str {
     match e.kind() {
@@ -360,6 +374,7 @@ fn error_code(e: &io::Error) -> &'static str {
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "storage_full",
         ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => "permission_denied",
         _ if is::<QaFailure>(e) => "qa_failed",
+        _ if is::<NotCanonical>(e) => "not_canonical",
         _ if is::<proof::VerifyFailure>(e) => "verify_failed",
         _ if is::<proof::InvalidProof>(e) => "invalid_proof",
         _ if is::<parity_report::Different>(e) => "parity_differs",
@@ -433,7 +448,8 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
                 | "--gpu"
                 | "--gpu-allow-software",
             )
-            | ("parity", "--gpu-allow-software") => switches.push(flag),
+            | ("parity", "--gpu-allow-software")
+            | ("scene", "--check") => switches.push(flag),
             ("render", "--proof") => proof = Some(args.next_if(|path| !path.starts_with('-'))),
             ("verify", path) if !path.starts_with('-') && proof_to_verify.is_none() => {
                 proof_to_verify = Some(path);
@@ -486,7 +502,7 @@ fn run(args: Vec<OsString>) -> io::Result<()> {
         "verify" => cmd_verify(proof_to_verify, options)?,
         "audio" => cmd_audio(options)?,
         "sfx" => cmd_sfx(&words, options, switch)?,
-        "scene" => cmd_scene(&words, options)?,
+        "scene" => cmd_scene(&words, options, &switches)?,
         "benchmark" | "autotune" => cmd_measure(command, options)?,
         "parity" => match *words {
             [] => cmd_parity(options, switch)?,
@@ -1268,18 +1284,28 @@ fn qa_failure(qa: &QaReport, report: Option<&Path>) -> io::Error {
     )))
 }
 
-fn cmd_scene(words: &[&str], options: &[&str]) -> io::Result<()> {
+fn cmd_scene(words: &[&str], options: &[&str], switches: &[&str]) -> io::Result<()> {
+    let plain = options.is_empty() && switches.is_empty();
     match words {
-        ["check", file] if options.is_empty() => check_scene(Path::new(file)),
+        ["check", file] if plain => check_scene(Path::new(file)),
         ["check", ..] => Err(invalid("scene check takes one file and no other options")),
+        ["fmt", file] if options.is_empty() => format_scene(Path::new(file), !switches.is_empty()),
+        ["fmt", ..] => Err(invalid(
+            "scene fmt takes one file and no option but --check",
+        )),
+        ["diff", old, new] if plain => diff_scenes(Path::new(old), Path::new(new)),
+        ["diff", ..] => Err(invalid("scene diff takes two files and no other options")),
         [other, ..] => Err(invalid(format!(
-            "unknown scene action {other:?}, expected check"
+            "unknown scene action {other:?}, expected check, fmt or diff"
         ))),
-        [] => Err(invalid("scene needs an action: check <file>")),
+        [] => Err(invalid(
+            "scene needs an action: check <file>, fmt <file> or diff <old> <new>",
+        )),
     }
 }
 
-fn check_scene(path: &Path) -> io::Result<()> {
+/// The bytes of a scene file, cut off after the first one over the limit.
+fn read_scene(path: &Path) -> io::Result<Vec<u8>> {
     // One byte more than the limit is enough to refuse a file of any size.
     let mut source = Vec::new();
     fs::File::open(path)
@@ -1293,10 +1319,16 @@ fn check_scene(path: &Path) -> io::Result<()> {
             _ => e,
         })
         .map_err(|e| name_file(e, "read", path))?;
-    let summary = scene_text::check(&source).map_err(|e| {
-        let message = format!("{}:{e}", path.display());
-        io::Error::new(ErrorKind::InvalidInput, InvalidScene(message))
-    })?;
+    Ok(source)
+}
+
+fn scene_fault(path: &Path, fault: scene_text::SceneError) -> io::Error {
+    let message = format!("{}:{fault}", path.display());
+    io::Error::new(ErrorKind::InvalidInput, InvalidScene(message))
+}
+
+fn check_scene(path: &Path) -> io::Result<()> {
+    let summary = scene_text::check(&read_scene(path)?).map_err(|e| scene_fault(path, e))?;
     print_line(format_args!(
         "{}: the text is valid. Definitions: {}, shown shapes: {}, cameras: {}",
         path.display(),
@@ -1307,6 +1339,51 @@ fn check_scene(path: &Path) -> io::Result<()> {
     print_line(format_args!(
         "No geometry was built. This version cannot render scene files."
     ))
+}
+
+/// Prints the canonical form, or with `check` only says whether the file has it.
+fn format_scene(path: &Path, check: bool) -> io::Result<()> {
+    let source = read_scene(path)?;
+    let text = scene_text::format(&source).map_err(|e| scene_fault(path, e))?;
+    if !check {
+        // `print_line` ends the last line.
+        return print_line(format_args!("{}", text.trim_end_matches('\n')));
+    }
+    if text.as_bytes() == source {
+        return Ok(());
+    }
+    let message = format!("{} is not in canonical form", path_text(path));
+    Err(io::Error::other(NotCanonical(message)))
+}
+
+fn diff_scenes(old: &Path, new: &Path) -> io::Result<()> {
+    let sources = (read_scene(old)?, read_scene(new)?);
+    let changes = scene_text::diff(&sources.0, &sources.1).map_err(|e| match e {
+        scene_text::DiffError::Old(fault) => scene_fault(old, fault),
+        scene_text::DiffError::New(fault) => scene_fault(new, fault),
+    })?;
+    if changes.is_empty() {
+        return print_line(format_args!("No object differs."));
+    }
+    for change in changes {
+        match change {
+            scene_text::Change::Added { name, line } => {
+                print_line(format_args!("added {name} (new line {line})"))?
+            }
+            scene_text::Change::Removed { name, line } => {
+                print_line(format_args!("removed {name} (old line {line})"))?
+            }
+            scene_text::Change::Changed {
+                name,
+                old_line,
+                new_line,
+            } => print_line(format_args!(
+                "changed {name} (old line {old_line}, new line {new_line})"
+            ))?,
+            _ => return Err(io::Error::other("unknown kind of change")),
+        }
+    }
+    Ok(())
 }
 
 fn cmd_audio(args: &[&str]) -> io::Result<()> {

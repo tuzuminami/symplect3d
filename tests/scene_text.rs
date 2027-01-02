@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use symplect3d::scene_text::{check, SceneError, MAX_FILE_BYTES};
+use symplect3d::scene_text::{check, diff, format, Change, DiffError, SceneError, MAX_FILE_BYTES};
 
 /// Four scenes with the constructs of the public benchmark tasks: a box with holes and
 /// bolts, steps with an arched doorway, a riveted plate and a cracked rock.
@@ -206,8 +206,8 @@ fn sizes_are_compared_as_the_geometry_sees_them() {
             "in a row",
         ),
         // Apart in metres, but the square of the distance is not a normal f32.
-        ("a line a=0,0,0 b=1e-20,0,0", 18, "the same point"),
-        ("a line a=-3e38,0,0 b=3e38,0,0", 22, "finite distance"),
+        ("a line a=0,0,0 b=1e-20,0,0", 18, "too close"),
+        ("a line a=-3e38,0,0 b=3e38,0,0", 22, "too far apart"),
         (
             "c camera eye=1000.001,0,0 target=1000.00104,0,0 fov=40",
             34,
@@ -885,6 +885,237 @@ fn scene_check_tells_io_failures_from_wrong_arguments() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         let text = String::from_utf8(out.stderr).unwrap();
         assert!(text.contains("\"code\": \"invalid_arguments\""), "{text}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Points that differ, but whose squared distance is no normal f32, are not reported
+/// as the same point.
+#[test]
+fn a_distance_without_a_normal_square_says_which_way_it_fails() {
+    for (line, column, part) in [
+        (
+            "x profile xy=0,0,1e23,0,0,1",
+            18,
+            "too far apart: the squared distance in metres overflows",
+        ),
+        (
+            "x line a=0,0,0 b=1e-16,0,0",
+            18,
+            "too close: the squared distance in metres underflows",
+        ),
+        ("x path xyz=0,0,0,1e23,0,0 normal=0,0,1", 18, "overflows"),
+        (
+            "x camera eye=0,0,0 target=0,1e-16,0 fov=40",
+            27,
+            "underflows",
+        ),
+        ("x line a=5,0,0 b=5,0,0", 18, "are the same point in metres"),
+    ] {
+        assert_line_refused(line, column, part);
+    }
+}
+
+/// `BASE` with its lines, words and numbers written another way.
+const REWRITTEN: &str = "\r
+   schema_version   1\r
+sun\tlight  rgb=1.0,1,1e0   dir=1,1.0,10e-1\r
+\r
+wall patch size=10,10 center=-0,0,0 rot=0,0,0\r
+rail line normal=0,0,1 b=1e2,0,0 a=0,0,0\r
+square profile xy=0,0,1,0,1,1,0,1\r
+paint mat spec=4e-2 metal=0 rough=0.50 rgb=1,0,0\r
+cam camera up=0,0,1 fov=40.0 target=0,0,0 eye=0,-100,0\r
+ball sphere show=1 scale=1 pos=0,0,0 r=10";
+
+const CANONICAL: &str = "schema_version 1
+ball sphere r=10 show=1
+cam camera eye=0,-100,0 fov=40 target=0,0,0
+paint mat rgb=1,0,0 rough=0.5
+rail line a=0,0,0 b=100,0,0
+square profile xy=0,0,1,0,1,1,0,1
+sun light dir=1,1,1
+wall patch center=0,0,0 size=10,10
+";
+
+#[test]
+fn format_writes_one_text_for_one_scene() {
+    assert_eq!(format(BASE.as_bytes()).unwrap(), CANONICAL);
+    assert_eq!(format(REWRITTEN.as_bytes()).unwrap(), CANONICAL);
+    // A key that looks like a default but is required stays.
+    let kept = "b mat rgb=1,1,1 rough=1\nc path normal=0,0,1 xyz=0,0,0,1,0,0\n";
+    let text = format(format!("{BASE}{kept}").as_bytes()).unwrap();
+    assert!(text.contains("\nb mat rgb=1,1,1 rough=1\n"), "{text}");
+    assert!(
+        text.contains("\nc path normal=0,0,1 xyz=0,0,0,1,0,0\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_formatted_scene_is_a_fixed_point() {
+    // Every operation, values at both ends of the number forms and a name such as `nan`.
+    let all = format!(
+        "{BASE}nan box size=2e9,30,30 bevel=1.5 pos=1e-7,-0.0,3e8 mat=paint scale=2.50
+         c cylinder r=2 h=30 rot=0,90,0
+         d capsule a=0,0,0 b=0,0,10 r=2
+         e torus major=10 minor=2
+         f union a=ball b=nan chamfer=1
+         g difference b=c a=nan
+         h intersection a=ball b=c
+         i smooth_union a=ball b=c k=2
+         j loft sections=square,square heights=0,5 twist=-0 end_scale=0.5
+         k sweep profile=square path=bend
+         l place part=ball on=wall spacing=10,20 seam=0,1
+         m place part=ball on=rail count=65535 seam=1 show=0
+         bend arc center=0,0,0 r=5 start=0 angle=90
+         n band center=0,0,0 r=5 start=0 angle=90 h=2
+"
+    );
+    let examples = EXAMPLES.map(|(_, text)| text);
+    for source in examples.into_iter().chain([all.as_str()]) {
+        let once = format(source.as_bytes()).unwrap();
+        assert_eq!(format(once.as_bytes()).unwrap(), once);
+        assert_eq!(check(once.as_bytes()), check(source.as_bytes()));
+        assert_eq!(diff(source.as_bytes(), once.as_bytes()).unwrap(), []);
+    }
+    let once = format(all.as_bytes()).unwrap();
+    let line = "nan box bevel=1.5 mat=paint pos=1e-7,0,300000000 scale=2.5 size=2e9,30,30\n";
+    assert!(once.contains(line), "{once}");
+    assert!(once.contains("count=65535"), "{once}");
+}
+
+/// Written numbers can grow, so a file near a limit may have no canonical form.
+#[test]
+fn a_canonical_form_over_a_limit_is_refused() {
+    let points: Vec<_> = (0..1500).map(|i| format!("{i},1e8,0")).collect();
+    let line = format!("p path xyz={} normal=0,0,1", points.join(","));
+    assert!(line.len() <= 16 << 10);
+    let source = format!("{BASE}{line}\n");
+    assert!(check(source.as_bytes()).is_ok());
+    let error = format(source.as_bytes()).unwrap_err();
+    assert_eq!((error.line, error.column), (9, 1), "{error}");
+    assert!(error.reason.contains("canonical form"), "{error}");
+}
+
+fn changed(name: &str, old_line: u32, new_line: u32) -> Change {
+    Change::Changed {
+        name: name.to_owned(),
+        old_line,
+        new_line,
+    }
+}
+
+#[test]
+fn diff_ignores_how_a_scene_is_written() {
+    assert_eq!(diff(BASE.as_bytes(), REWRITTEN.as_bytes()).unwrap(), []);
+}
+
+#[test]
+fn diff_lists_exactly_the_edited_object() {
+    let old = format!("{BASE}b box size=10,10,10 mat=paint show=1\nu union a=ball b=b\n");
+    // An edit of one value of one object, also of one that others refer to.
+    for (from, to, name, line) in [
+        ("sphere r=10", "sphere r=11", "ball", 2),
+        ("rgb=1,0,0", "rgb=0,1,0", "paint", 5),
+        ("xy=0,0,1,0,1,1,0,1", "xy=0,0,1,0,1,1,0,2", "square", 6),
+        ("b=100,0,0", "b=100,0,0 rot=0,0,1", "rail", 7),
+        ("union a=ball b=b", "union a=b b=ball", "u", 10),
+        ("union", "intersection", "u", 10),
+        ("mat=paint show=1", "show=1", "b", 9),
+    ] {
+        assert_eq!(old.matches(from).count(), 1, "{from}");
+        let new = old.replace(from, to);
+        let changes = diff(old.as_bytes(), new.as_bytes()).unwrap();
+        assert_eq!(changes, [changed(name, line, line)], "{from} to {to}");
+    }
+}
+
+#[test]
+fn diff_lists_added_removed_and_changed_objects_in_the_order_of_names() {
+    let old = format!("{BASE}m sphere r=1\nz sphere r=1\nu union a=ball b=m\n");
+    // `m` is renamed to `a1`, which also changes what refers to it, and `z` moves.
+    let new = format!("{BASE}z sphere r=2\nu union a=ball b=a1\na1 sphere r=1\n");
+    let changes = diff(old.as_bytes(), new.as_bytes()).unwrap();
+    let added = Change::Added {
+        name: "a1".to_owned(),
+        line: 11,
+    };
+    let removed = Change::Removed {
+        name: "m".to_owned(),
+        line: 9,
+    };
+    assert_eq!(
+        changes,
+        [added, removed, changed("u", 11, 10), changed("z", 10, 9)]
+    );
+}
+
+#[test]
+fn diff_says_which_file_has_a_fault() {
+    let bad = "schema_version 2\n";
+    let old = diff(bad.as_bytes(), BASE.as_bytes()).unwrap_err();
+    assert!(matches!(&old, DiffError::Old(e) if e.line == 1), "{old}");
+    let new = diff(BASE.as_bytes(), bad.as_bytes()).unwrap_err();
+    assert!(matches!(&new, DiffError::New(e) if e.line == 1), "{new}");
+}
+
+#[test]
+fn scene_fmt_prints_the_canonical_form_and_checks_for_it() {
+    let dir = directory();
+    let [messy, clean] = ["messy.s3d", "clean.s3d"].map(|name| dir.join(name));
+    fs::write(&messy, REWRITTEN).unwrap();
+    fs::write(&clean, CANONICAL).unwrap();
+    let [messy, clean] = [&messy, &clean].map(|path| path.to_str().unwrap());
+
+    let out = cli(&["scene", "fmt", messy]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, CANONICAL.as_bytes());
+    // The file stays as it is.
+    assert_eq!(fs::read_to_string(messy).unwrap(), REWRITTEN);
+
+    let out = cli(&["scene", "fmt", clean, "--check"]);
+    assert_eq!((out.status.code(), out.stdout.len()), (Some(0), 0));
+    let out = cli(&["scene", "fmt", "--check", messy, "--errors", "json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(error.contains("\"code\": \"not_canonical\""), "{error}");
+    assert!(error.contains("messy.s3d"), "{error}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn scene_diff_prints_the_objects_and_names_a_faulty_file() {
+    let dir = directory();
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let old = write("old.s3d", BASE);
+    let same = write("same.s3d", REWRITTEN);
+    let new = write("new.s3d", &BASE.replace("r=10", "r=12"));
+    let bad = write("bad.s3d", "schema_version 2\n");
+
+    let out = cli(&["scene", "diff", &old, &same]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, b"No object differs.\n");
+    let out = cli(&["scene", "diff", &old, &new]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, b"changed ball (old line 2, new line 2)\n");
+    for args in [[&bad, &old], [&old, &bad]] {
+        let out = cli(&["scene", "diff", args[0], args[1]]);
+        assert_eq!(out.status.code(), Some(2));
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(error.contains("bad.s3d:1:16"), "{error}");
+    }
+    for args in [
+        &["scene", "diff", &old][..],
+        &["scene", "diff", &old, &new, "--check"],
+        &["scene", "check", &old, "--check"],
+        &["scene", "fmt", &old, "--out", "x"],
+    ] {
+        assert_eq!(cli(args).status.code(), Some(2), "{args:?}");
     }
     fs::remove_dir_all(dir).unwrap();
 }

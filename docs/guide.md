@@ -622,6 +622,8 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 | `parity report` | `--json`, `--threads`, `--gpu-allow-software` | A JSON file to share: whether a GPU gives the particle states of the CPU, bit for bit at every step, and the distance of its pictures. Needs the feature `wgpu` |
 | `parity compare` | `<a.json>`, `<b.json>` | The first step at which the particle states of two such files differ. Works in every build |
 | `scene check` | `<file>` | Whether a [scene file](#scene-files) is valid. It cannot be rendered yet |
+| `scene fmt` | `<file>`, `--check` | The [canonical form](#canonical-form-and-differences) of a scene file |
+| `scene diff` | `<old>`, `<new>` | The objects that two scene files define differently |
 
 - `--scene` accepts `sunset_pole_clouds` (`pole`, default) and `snow_shore_macro` (`shore`). `--pass` accepts `beauty`, `clay`, `both` (default), `split` and `timeline`.
 - Dimensions, frame count, fps and samples must be positive integers. Limits are 32,768 per side, 67,108,864 pixels per frame and 16,777,216 samples per pixel. Frame indices start at 0 and must fit `u32`.
@@ -637,7 +639,7 @@ ffmpeg -n -threads 2 -filter_threads 2 -framerate 30 -i ./out/clip/beauty_%04d.p
 - `render --proof` (or `--proof <path.json>`) writes a proof after the last frame, by default `<out>/proof.json`: a schema version, the version and git commit of the build, the settings, the number of threads, the QA of each frame and the size and SHA-256 of every output. All outputs must be in the directory of the proof or below it, with at most 10,000 frames, or the run stops with exit code `2` before writing. Paths in the proof are relative, so the directory can be moved or shared. The names of the directories between the proof and the outputs are part of those paths, so keep the proof beside the outputs, or check these names before you share it. The renderer takes no seed, so `rng.user_seed` is null. `data_origin` of a file is `computed`, or `computed_approximate` for the motion files that `--motion-background` fills in. The `data_origin` of the whole proof is `computed_approximate` if that of any file is.
 - `verify <proof.json>` renders the recorded settings again in a temporary directory, with the recorded number of threads unless `--threads` is given, so it takes about as long as the render. It prints `ok` or `FAIL` for each file and exits with `0` only if the files beside the proof, the new render and the proof agree bit for bit. A path that leaves the directory of the proof or passes through a symbolic link fails before anything is rendered, and so does a file that differs from its entry in the proof. `verify` also renders nothing for a proof that asks for more than 2^34 pixel samples (pixels of the region, times samples, times frames), which is about 500 frames of 1920×1080 at 16 samples, unless `--max-work` allows that many, and exits with `2`. With `--shutter`, every sample also prepares a frame of the scene and holds it in memory until the picture is done. So each sample counts 256 pixels more, and the total is at least 2^18 times the samples per pixel, which limits them to 65,536 by default. The temporary directory holds one frame at a time. If the run is interrupted, a `symplect3d-verify-*` directory stays behind in the temporary directory of the system. `--errors json` reports `verify_failed` or `invalid_proof`.
 - A proof is not signed: it shows that these settings give these files with the build that verifies them, not who made them. A setting that changes no output, such as `--shutter` with one sample, can be altered and the files still match. Of the build, only the version and git commit are compared, and a difference only prints a note. PNG bytes depend on the versions in `Cargo.lock`, so another release may not verify an old proof. Audio and library renders have no proof. Changing the line endings of `proof.json` breaks its seal.
-- Exit codes are `0` for success, `1` for a rendering, QA, verification or I/O failure and `2` for invalid arguments or an invalid scene file. Closing stdout early, for example with `| head`, does not stop a render.
+- Exit codes are `0` for success, `1` for a rendering, QA, verification or I/O failure or a failed `scene fmt --check` and `2` for invalid arguments or an invalid scene file. Closing stdout early, for example with `| head`, does not stop a render.
 - PNGs, reports and WAVs appear under their names only when they are complete. A failed or interrupted run leaves no partial file and keeps any previous one. If a finished file cannot be renamed into place, the run fails and the error names the hidden `.symplect3d-*.tmp` file with the new contents. A killed process can also leave such a file. Delete it once no run is using the directory, and do not use such a name for an output. `render` stops if two of its outputs are the same file through symbolic links or, on Linux and macOS, hard links, or if it cannot check an output.
 - A replaced file keeps its permission bits, but not its access control list (ACL) or extended attributes. On Linux, a private file that an ACL shares with one user then becomes readable for its whole group. Set such limits as the default ACL of the directory instead, which new files inherit. Links, devices, files with several hard links, files whose owner or group differs from that of a new file, and files beside which no new file can be created, such as those in a read-only directory, are written in place without this protection.
 
@@ -686,6 +688,29 @@ sun light dir=-1,-2,3
 | `light` | `dir(3)` `rgb?(3)` | Sun. `dir` points towards it |
 
 Limits: 1 MiB per file, 16 KiB per line, 4,096 definitions, 64 definitions in a chain of references, 256 corners per profile, and after expansion 65,535 surfaces and 262,144 loft triangles. A reference to a material does not count towards the chain. The surface and triangle counts are lower bounds: for example, the copies of a `spacing` count as one. The command exits with `0` for a valid file, `2` for an invalid one, with the file, line, column and reason (`invalid_scene` with `--errors json`), and `1` if the file cannot be read.
+
+Two points that give a direction have a further limit: the squared distance between them in metres has to be a normal `f32`, so the distance has to be between about 1.1e-16 mm and 1.8e22 mm. This applies to neighbouring corners of a profile, the ends of a line, neighbouring points of a path, and `eye` and `target` of a camera. The reason says whether the points are the same, too close or too far apart.
+
+#### Canonical form and differences
+
+`symplect3d scene fmt <file>` checks a file and prints its canonical form. It does not change the file. `symplect3d scene fmt <file> --check` prints nothing and exits with `0` if the file already has exactly these bytes, and with `1` if not (`not_canonical` with `--errors json`).
+
+- The first line is `schema_version 1`. Then each object has one line, in the order of the bytes of the names.
+- The keys of a line are in the same kind of order, words are separated by one space and every line ends with one line feed. Blank lines, tabs, extra spaces and carriage returns are removed. The format has no comments.
+- A key with its default value is left out: `pos=0,0,0`, `rot=0,0,0`, `scale=1`, `show=0`, `twist=0`, `end_scale=1`, `metal=0`, `spec=0.04`, `up=0,0,1`, `normal=0,0,1` of a line and `rgb=1,1,1` of a light. Required keys stay.
+- A number is the shortest decimal that reads back as the same `f32`, with an exponent below 1e-6 and from 1e9. `-0` is `0`. The order of the elements of a list is kept.
+
+Formatting a formatted file gives the same bytes, and the result passes `scene check`. Writing numbers in full can make a file near the limits longer than a line or a file can be. `scene fmt` then exits with `2` and names the line.
+
+`symplect3d scene diff <old> <new>` checks both files and compares their canonical lines by name, so that layout, the order of lines and keys, and another spelling of a number are no difference. It prints one line for each object, in the order of names, or `No object differs.`:
+
+```text
+added lid (new line 9)
+changed block (old line 4, new line 4)
+removed top (old line 6)
+```
+
+An object is changed if its operation or a value is different. Objects that refer to it are not listed with it. A renamed object is one removed and one added, and the objects that refer to it are changed. Differences are a result and not a failure: the exit code is `0` with and without them, `2` if a file is invalid and `1` if one cannot be read. The library functions are `scene_text::format` and `scene_text::diff`.
 
 ### Rust library usage
 
