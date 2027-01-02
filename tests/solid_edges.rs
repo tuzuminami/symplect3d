@@ -1489,6 +1489,66 @@ fn a_ray_in_a_face_that_turns_is_inside_if_both_sides_are_filled() {
 }
 
 #[test]
+fn a_face_that_turns_opens_a_gap_along_the_ray() {
+    let v = Vec3::new;
+    for side in [1.0, -1.0] {
+        let mut parts = Parts::new();
+        // As in the test before, a chamfer holds the line at z = 1/8. Next to it, it fills what is
+        // below a slope of 0.5 / sqrt(x² + 1/4).
+        let mut post = |y: f32| {
+            let post = parts.cylinder("post", 0.75, 2.0).unwrap();
+            parts.moved("moved", post, Vec3::Y * y).unwrap()
+        };
+        let (one, other) = (post(-0.5 * side), post(0.5 * side));
+        let one = parts
+            .difference_with_edge("one", one, other, Edge::Chamfer(0.75))
+            .unwrap();
+        let plate = parts.cuboid("plate", v(6.0, 6.0, 1.0)).unwrap();
+        let plate = parts.moved("plate", plate, -0.5 * Vec3::Z).unwrap();
+        let strip = parts
+            .union_with_edge("strip", one, plate, Edge::Chamfer(0.5))
+            .unwrap();
+        // The rod touches the line and fills what is above a slope of 3/4. The block fills the
+        // other side of the line.
+        let center = |x: f32| v(x, 0.375 * side, 0.625);
+        let rod = parts
+            .capsule("rod", center(-4.0), center(4.0), 0.625)
+            .unwrap();
+        let block = parts.cuboid("block", v(8.0, 3.0, 8.0)).unwrap();
+        let block = parts.moved("block", block, -1.5 * side * Vec3::Y).unwrap();
+        let all = parts.union("all", strip, rod).unwrap();
+        let all = parts.union("all", block, all).unwrap();
+        let solid = parts.solid(all).unwrap();
+        // So there is a gap where the chamfer is steeper than the rod, up to these places.
+        let gap = 7.0_f32.sqrt() / 6.0;
+        // The chamfer ends here.
+        let end = (1.125_f32 * 1.125 - 0.25).sqrt();
+        for dir in [Vec3::X, Vec3::NEG_X] {
+            for (from, length, to) in [
+                (-0.75, 9.0, Some(-gap)),
+                // No surface starts or ends in this range, and its middle is inside.
+                (-0.5, 0.1, Some(-gap)),
+                (-0.5, 0.05, None),
+                // Here, the middle is outside.
+                (-0.45, 0.1, Some(-gap)),
+                (-0.4, 9.0, Some(gap)),
+                (0.0, 0.4, None),
+                (0.5, 9.0, Some(end)),
+            ] {
+                let ray = Ray::new(0.125 * Vec3::Z + dir * from, dir);
+                let hit = solid.trace(&ray, 0.0, length).unwrap().map(|hit| hit.t);
+                let expected = to.map(|to| to - from);
+                let close = match (hit, expected) {
+                    (Some(a), Some(b)) => (a - b).abs() < 1e-6,
+                    (a, b) => a == b,
+                };
+                assert!(close, "{side} {dir} {from}: {hit:?}, not {expected:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_gap_in_a_slanted_face_counts() {
     let mut parts = Parts::new();
     let mut block = |min: Vec3, max: Vec3, edge: Option<Edge>| {
