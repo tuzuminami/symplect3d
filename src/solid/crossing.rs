@@ -30,10 +30,10 @@ use std::ops::{Add, Mul, Neg};
 
 use glam::{DVec3, Vec3};
 
-use super::{grown, Boolean, PartId, Parts, Shape, FIRST_SURFACE};
+use super::{grown, Boolean, Edge, PartId, Parts, Shape, FIRST_SURFACE};
 use crate::math::{Aabb, Ray};
 use crate::sdf::Hit;
-use search::around::Surroundings;
+use search::around::{Side, Surroundings};
 use search::{Function, Open, Search};
 
 mod search;
@@ -268,7 +268,7 @@ impl Exact {
     }
 }
 
-/// The axis of a change if the ray does not go through a face of its shape.
+/// The axis of a change if the ray does not go through a face of its shape there.
 const NO_AXIS: u8 = 3;
 
 /// The line goes into a part or out of it.
@@ -314,6 +314,13 @@ impl From<Boolean> for Holds {
     }
 }
 
+/// The places in order, each one once.
+fn sorted(mut places: Vec<i64>) -> Vec<i64> {
+    places.sort_unstable();
+    places.dedup();
+    places
+}
+
 struct Sweep<'a> {
     parts: &'a Parts,
     dir: DVec3,
@@ -332,7 +339,8 @@ struct Sweep<'a> {
     runs_along: bool,
     /// Whether one of them is in a strip.
     turns: bool,
-    /// Every change of a shape, if they are needed.
+    /// Every change of a shape, if they are needed. Those with [NO_AXIS] are only the ends of
+    /// pieces in which the ray runs along the same surface.
     breaks: Option<Vec<Change>>,
     /// The lists of the parts that wait for their boolean, one after the other.
     changes: Vec<Change>,
@@ -450,7 +458,11 @@ impl<'a> Sweep<'a> {
         }
         // Along a surface, the booleans cannot tell alone whether the ray is inside. First such
         // places count for the solid wherever they can, then against it. What is left between the
-        // two answers depends on what is next to the ray.
+        // two answers depends on what is next to the ray. These walks take the whole line, so that
+        // the answer at a place does not depend on the range.
+        let range = (self.start, self.end, self.limits);
+        (self.start, self.end) = (f64::NEG_INFINITY, f64::INFINITY);
+        self.limits = [i64::MIN + REST, i64::MAX];
         self.breaks = Some(Vec::new());
         let [most, least] = [true, false].map(|counts| {
             self.counts = counts;
@@ -458,6 +470,7 @@ impl<'a> Sweep<'a> {
             self.visit::<PRUNE>(root, origin, FIRST_SURFACE);
             std::mem::take(&mut self.changes)
         });
+        (self.start, self.end, self.limits) = range;
         let breaks = self.breaks.take().unwrap_or_default();
         self.settle::<PRUNE>(root, origin, [&most, &least, &breaks]);
     }
@@ -478,24 +491,26 @@ impl<'a> Sweep<'a> {
             },
             origin,
             turns: self.turns,
-            last: None,
             #[cfg(test)]
             steps: 0,
         };
         // Between two of these places, the ray runs along the same surfaces.
         let lists = [most, least, breaks];
         let places = lists.iter().flat_map(|list| list.iter().map(|x| x.place));
-        let mut places: Vec<i64> = places.collect();
-        places.sort_unstable();
-        places.dedup();
-        let [start, end] = if PRUNE {
+        let places = sorted(places.collect());
+        // Between two of these, no shape begins or ends. Surfaces only turn around the ray.
+        let ends = breaks.iter().filter(|x| x.axis != NO_AXIS);
+        let ends = sorted(ends.map(|x| x.place).collect());
+        // All that is out of the range is left out, but it has no influence on what is in it.
+        let range @ [start, end] = if PRUNE {
             [self.limits[0] - REST, self.limits[1].saturating_add(REST)]
         } else {
             [i64::MIN, i64::MAX]
         };
         // How many changes of both answers are not behind the place.
-        let (mut counts, mut inside) = ([0; 2], false);
-        let mut turns = Vec::new();
+        let mut counts = [0; 2];
+        let mut before = Side::Outside(None);
+        let mut stretches = Vec::new();
         for (i, &place) in places.iter().enumerate() {
             let mut here = [None; 2];
             for ((list, count), here) in [most, least].iter().zip(&mut counts).zip(&mut here) {
@@ -503,56 +518,63 @@ impl<'a> Sweep<'a> {
                 *count += usize::from(here.is_some());
             }
             let [in_most, in_least] = counts.map(|count| count % 2 == 1);
-            turns.clear();
-            if in_least || !in_most {
-                turns.push((place, in_least));
+            stretches.clear();
+            if in_least {
+                stretches.push((place, Side::Inside));
+            } else if !in_most {
+                stretches.push((place, Side::Outside(None)));
             } else {
                 // Something is open up to the next place.
                 let next = places.get(i + 1).map_or(place, |next| next - 1);
-                let (first, last) = (place.max(start), next.min(end));
-                if first <= last {
-                    surroundings.settle(first, last, &mut turns);
-                    // What is before the range counts as the start of it.
-                    turns[0].0 = place;
+                surroundings.settle([place, next], None, range, &mut stretches);
+                // What is before the range counts as the start of it.
+                if let Some(first) = stretches.first_mut() {
+                    first.0 = place;
                 }
             }
-            for &(at, now) in &turns {
-                if now != inside {
-                    inside = now;
-                    let list = here.iter().flatten().filter(|x| x.place == at);
-                    let change = list.copied().find(|x| x.enters == now).copied();
-                    // No hit is before the range.
-                    let change = change.or_else(|| {
-                        let counts = at >= start;
-                        counts.then(|| surroundings.change(at, now)).flatten()
-                    });
-                    let change = change.unwrap_or_else(|| self.closest(root, origin, at, now));
-                    self.changes.push(Change {
-                        place: at,
-                        enters: now,
-                        ..change
-                    });
-                }
+            for &(at, side) in &stretches {
+                let (enters, way) = match (before, side) {
+                    (Side::Outside(way), Side::Inside) => (true, way),
+                    (Side::Inside, Side::Outside(way)) => (false, way),
+                    _ => {
+                        before = side;
+                        continue;
+                    }
+                };
+                before = side;
+                let list = here.iter().flatten().filter(|x| x.place == at);
+                let change = list.copied().find(|x| x.enters == enters).copied();
+                let change = change.or_else(|| {
+                    // No hit is out of the range.
+                    if at < start || at > end {
+                        return None;
+                    }
+                    // How far the inside goes without another shape that begins or ends.
+                    let past = ends.partition_point(|&x| x < at + i64::from(enters));
+                    let limit = if enters {
+                        ends.get(past).map_or(at, |x| x - 1)
+                    } else {
+                        past.checked_sub(1).map_or(at - 1, |i| ends[i])
+                    };
+                    surroundings.change([at, limit], enters, way)
+                });
+                let change = change.unwrap_or(Change {
+                    place: at,
+                    surface_id: FIRST_SURFACE,
+                    axis: NO_AXIS,
+                    enters,
+                    enters_shape: enters,
+                });
+                self.changes.push(Change {
+                    place: at,
+                    enters,
+                    ..change
+                });
             }
         }
         #[cfg(test)]
         {
             self.steps += surroundings.steps + places.len();
-        }
-    }
-
-    /// A change of the surface that is closest to the ray at a place. This is for a gap that is too
-    /// narrow everywhere near the place to tell which of its faces turns.
-    fn closest(&self, root: PartId, origin: Origin, place: i64, enters: bool) -> Change {
-        let t = Pair::at_place(place);
-        let p = [0, 1, 2].map(|i| (origin[i] + t * self.dir[i]).high);
-        let p = DVec3::from_array(p).as_vec3();
-        Change {
-            place,
-            surface_id: self.parts.sample::<true>(root, p, FIRST_SURFACE).surface_id,
-            axis: NO_AXIS,
-            enters,
-            enters_shape: enters,
         }
     }
 
@@ -594,14 +616,16 @@ impl<'a> Sweep<'a> {
             Shape::Intersection(a, b) => (a, b, Holds::BOTH),
             Shape::Edged(kind, a, b, _) => (a, b, kind.into()),
         };
-        if PRUNE && self.misses(&node.bounds, origin) {
+        let misses = self.misses(&node.bounds, origin);
+        if PRUNE && misses {
             return;
         }
-        let from = self.changes.len();
+        let (from, ends) = (self.changes.len(), self.breaks.as_ref().map(Vec::len));
         self.visit::<PRUNE>(a, origin, first);
         let second = self.changes.len();
-        // Without its left part, only a union has something left.
-        if !PRUNE || second > from || holds.in_state(IN_B) {
+        // Without its left part, only a union has something left. But all breaks count.
+        let all = !PRUNE || self.breaks.is_some();
+        if all || second > from || holds.in_state(IN_B) {
             // What counts for the part that is taken away counts against the rest.
             let takes_away = holds.in_state(IN_A) && !holds.in_state(IN_B);
             self.counts ^= takes_away;
@@ -609,9 +633,25 @@ impl<'a> Sweep<'a> {
             self.counts ^= takes_away;
             self.merge(from, second, holds);
         }
-        let Shape::Edged(boolean, a, b, edge) = node.shape else {
-            return;
-        };
+        if let Shape::Edged(boolean, a, b, edge) = node.shape {
+            self.strip::<PRUNE>(id, (boolean, a, b, edge), origin, first, from);
+        }
+        // What the line misses has no influence, not even on where a surface is looked at.
+        if let Some((breaks, ends)) = self.breaks.as_mut().zip(ends).filter(|_| misses) {
+            breaks.truncate(ends);
+        }
+    }
+
+    /// Appends the changes of the strip of an edge, and merges them into those of its two parts.
+    fn strip<const PRUNE: bool>(
+        &mut self,
+        id: PartId,
+        (boolean, a, b, edge): (Boolean, PartId, PartId, Edge),
+        origin: Origin,
+        first: u16,
+        from: usize,
+    ) {
+        let node = self.parts.node(id);
         let (a, b) = (self.parts.node(a), self.parts.node(b));
         let strip = first + a.surfaces + b.surfaces;
         let second = self.changes.len();
@@ -624,7 +664,8 @@ impl<'a> Sweep<'a> {
             // The edge only takes away from what the hard boolean has left.
             let left = self.changes[from..].first().zip(self.changes.last());
             let left = left.map(|(near, far)| [near.place, far.place]);
-            if let Some(left) = left.or((!PRUNE).then_some([i64::MIN, i64::MAX])) {
+            let all = !PRUNE || self.breaks.is_some();
+            if let Some(left) = left.or(all.then_some([i64::MIN, i64::MAX])) {
                 self.search::<PRUNE>(id, &[node.bounds], origin, strip, left);
                 self.merge(from, second, Holds::BOTH);
             }

@@ -1071,7 +1071,8 @@ impl<'a> Solid<'a> {
     /// The time grows with the number of shapes on the way of the ray, times their nesting. An
     /// edge measures both of its parts again at each of its own steps. A curved shape or an edge
     /// takes the most steps where the ray almost touches it. A ray along a surface takes some more
-    /// to look around it, for each piece between two surfaces that it meets.
+    /// to look around it, for each piece between two surfaces that it meets. Its crossings are
+    /// looked for on the whole line, so a short range saves less there.
     pub fn trace(&self, ray: &Ray, t_min: f32, t_max: f32) -> Result<Option<Hit>, SolidError> {
         self.trace_with::<true>(ray, t_min, t_max)
     }

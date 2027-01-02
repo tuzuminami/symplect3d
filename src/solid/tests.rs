@@ -1753,7 +1753,8 @@ fn the_search_takes_few_steps_for_grazing_rays() {
             let origin = hit.position + hit.normal * lift - along * 3.0;
             let steps = crossing::count_steps(&parts, part, &Ray::new(origin, along), 99.0);
             most = most.max(steps);
-            assert!(steps < 3000, "{steps} steps in {:?}", parts.node(part));
+            // Where the ray runs along the surface, the whole line counts, and not only its range.
+            assert!(steps < 4000, "{steps} steps in {:?}", parts.node(part));
         }
     }
     // Exactly along flat faces, and touching round ones in one point or two.
@@ -1997,33 +1998,42 @@ fn a_long_slanted_capsule_keeps_its_axis() {
     }
 }
 
-/// A ball far away from a gap that opens next to the line y = 0, z = 1/8, where the
-/// face of a chamfer turns away from a rod. A block fills the other side of the line.
-fn gap_next_to_a_ball(parts: &mut Parts, side: f32) -> PartId {
-    let v = Vec3::new;
+/// A gap that opens next to the line y = 0, z = 1/8 times the scale, where the face of a chamfer
+/// turns away from a rod. A block fills the other side of the line.
+fn gap_by_a_strip(parts: &mut Parts, side: f32, scale: f32) -> PartId {
+    let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z) * scale;
     let mut post = |y: f32| {
-        let post = parts.cylinder("post", 0.75, 2.0).unwrap();
-        parts.moved("moved", post, Vec3::Y * y).unwrap()
+        let post = parts.cylinder("post", 0.75 * scale, 2.0 * scale).unwrap();
+        parts.moved("moved", post, v(0.0, y, 0.0)).unwrap()
     };
     let (one, other) = (post(-0.5 * side), post(0.5 * side));
     let one = parts
-        .difference_with_edge("one", one, other, Edge::Chamfer(0.75))
+        .difference_with_edge("one", one, other, Edge::Chamfer(0.75 * scale))
         .unwrap();
     let plate = parts.cuboid("plate", v(6.0, 6.0, 1.0)).unwrap();
-    let plate = parts.moved("plate", plate, -0.5 * Vec3::Z).unwrap();
+    let plate = parts.moved("plate", plate, v(0.0, 0.0, -0.5)).unwrap();
     let strip = parts
-        .union_with_edge("strip", one, plate, Edge::Chamfer(0.5))
+        .union_with_edge("strip", one, plate, Edge::Chamfer(0.5 * scale))
         .unwrap();
     let center = |x: f32| v(x, 0.375 * side, 0.625);
     let rod = parts
-        .capsule("rod", center(-4.0), center(4.0), 0.625)
+        .capsule("rod", center(-4.0), center(4.0), 0.625 * scale)
         .unwrap();
     let block = parts.cuboid("block", v(8.0, 3.0, 8.0)).unwrap();
-    let block = parts.moved("block", block, -1.5 * side * Vec3::Y).unwrap();
+    let block = parts
+        .moved("block", block, v(0.0, -1.5 * side, 0.0))
+        .unwrap();
     let all = parts.union("all", strip, rod).unwrap();
-    let all = parts.union("all", block, all).unwrap();
+    parts.union("all", block, all).unwrap()
+}
+
+/// The same with a ball far away from the gap.
+fn gap_next_to_a_ball(parts: &mut Parts, side: f32) -> PartId {
+    let all = gap_by_a_strip(parts, side, 1.0);
     let ball = parts.sphere("ball", 0.1).unwrap();
-    let ball = parts.moved("ball", ball, v(3.0, 0.05, 0.125)).unwrap();
+    let ball = parts
+        .moved("ball", ball, Vec3::new(3.0, 0.05, 0.125))
+        .unwrap();
     parts.union("all", ball, all).unwrap()
 }
 
@@ -2101,5 +2111,137 @@ fn check_face_between_parts(up: Vec3, across: Vec3, quarter: u8, dir: Vec3) {
     for range in [0.75, 2.0, 5.0] {
         let found = solid.trace_with::<true>(&ray, 0.0, range);
         assert_eq!(bits(found), bits(Ok(whole)), "{corner} {ray:?} {range}");
+    }
+}
+
+/// The ray of the next tests. Where it goes out, the gap opens so slowly that it takes more than
+/// 100,000 places until it is wide enough to be seen.
+fn ray_to_a_large_gap() -> Ray {
+    Ray::new(Vec3::new(-28_898.662, 0.0, 8192.0), Vec3::X)
+}
+
+/// The number of the place where the ray goes out in a range that begins at 0, with and without
+/// pruning. An `f32` would hide small differences.
+fn places_of_the_gap(parts: &Parts, part: PartId, to: f32) -> [Option<(i64, u16)>; 2] {
+    let ray = ray_to_a_large_gap();
+    let lists = [
+        crossing::crossings::<true>(parts, part, &ray, to),
+        crossing::crossings::<false>(parts, part, &ray, to),
+    ];
+    lists.map(|list| list.into_iter().find(|&(place, _)| place > 0))
+}
+
+#[test]
+fn a_slow_gap_opens_at_the_same_place_in_every_range() {
+    let mut parts = Parts::new();
+    let all = gap_by_a_strip(&mut parts, 1.0, 65_536.0);
+    let solid = parts.solid(all).unwrap();
+    let ray = ray_to_a_large_gap();
+    let whole = solid.trace_with::<false>(&ray, 0.0, 0.1).unwrap();
+    let t = whole.unwrap().t;
+    // The chamfer is as steep as the rod at x = -65,536 sqrt(7) / 6.
+    let gap = 28_898.662_109_375 - 65_536.0 * 7.0_f64.sqrt() / 6.0;
+    assert!((f64::from(t) - gap).abs() < 1e-6, "{t}, not {gap}");
+    let check = |from: f32, to: f32| {
+        // A crossing between two values of `f32` is in the range that holds its own place.
+        let [on, off] = [
+            solid.trace_with::<true>(&ray, from, to),
+            solid.trace_with::<false>(&ray, from, to),
+        ]
+        .map(bits);
+        assert_eq!(on, off, "{from} to {to}");
+        on
+    };
+    for (from, to) in [
+        (0.0, 0.002_46),
+        (0.0, 0.01),
+        (0.0, 0.1),
+        (0.0, 1e5),
+        (0.001, 0.003),
+        (0.002_455, 0.03),
+    ] {
+        assert_eq!(check(from, to), bits(Ok(whole)), "{from} to {to}");
+    }
+    let places = places_of_the_gap(&parts, all, 1e5);
+    assert!(places[0].is_some());
+    for to in [0.002_46, 0.0025, 0.003, 0.01, 0.1, 7.0] {
+        assert_eq!(places_of_the_gap(&parts, all, to), [places[0]; 2], "{to}");
+    }
+    // Two ranges side by side have the crossing once, wherever they meet.
+    let mut cuts = vec![0.002_455_65, 0.002_455_6, 0.0025];
+    let close = [-20, -2, -1, 0, 1, 2, 20];
+    cuts.extend(close.map(|i: i32| f32::from_bits(t.to_bits().wrapping_add_signed(i))));
+    for cut in cuts {
+        let found = [check(0.0, cut), check(cut, 0.1)];
+        let hits = found.iter().filter(|hit| hit.is_some()).count();
+        assert_eq!(hits, 1, "{cut}: {found:?}");
+        assert!(found.contains(&bits(Ok(whole))), "{cut}: {found:?}");
+    }
+}
+
+#[test]
+fn a_ball_close_to_a_slow_gap_keeps_its_surface_to_itself() {
+    // The ball ends 170 nm before the gap, or only 70 or 10 nm. Up to there, the last two gaps are
+    // too narrow to be seen. The ball is 1, the block 2, and the strip is 7.
+    let place = Vec3::new(-28_898.66, 0.0, 8192.0);
+    let along = 0.000_487_154_47;
+    let ray = ray_to_a_large_gap();
+    for side in [1.0, -1.0] {
+        for (ball_first, by) in [
+            (true, along),
+            (false, along),
+            (true, along + 1e-7),
+            (true, along + 1.6e-7),
+        ] {
+            let mut parts = Parts::new();
+            let all = gap_by_a_strip(&mut parts, side, 65_536.0);
+            let ball = parts.sphere("ball", 1.0 / 65_536.0).unwrap();
+            let ball = parts.moved("ball", ball, Vec3::X * by).unwrap();
+            let ball = parts.moved("ball", ball, place).unwrap();
+            let (a, b) = if ball_first { (ball, all) } else { (all, ball) };
+            let all = parts.union("all", a, b).unwrap();
+            let solid = parts.solid(all).unwrap();
+            let whole = solid.trace_with::<false>(&ray, 0.0, 0.1).unwrap();
+            let hit = whole.unwrap();
+            assert_eq!(hit.surface_id, 6 + u16::from(ball_first), "{side} {hit:?}");
+            let apart = hit.normal - Vec3::new(0.0, 0.6 * side, 0.8);
+            assert!(apart.length() < 1e-6, "{side} {hit:?}");
+            for to in [0.0025, 0.01, 0.1, 9.0] {
+                let found = solid.trace_with::<true>(&ray, 0.0, to);
+                assert_eq!(bits(found), bits(Ok(whole)), "{side} {to}");
+            }
+        }
+    }
+}
+
+#[test]
+fn what_the_ray_misses_does_not_move_a_slow_gap() {
+    let mut parts = Parts::new();
+    let all = gap_by_a_strip(&mut parts, 1.0, 65_536.0);
+    let ray = ray_to_a_large_gap();
+    let alone = parts.solid(all).unwrap().trace(&ray, 0.0, 0.1);
+    let alone = bits(alone);
+    let [place, _] = places_of_the_gap(&parts, all, 0.1);
+    assert!(alone.is_some() && place.is_some());
+    // The ray goes through the block, but what the ball leaves of it is next to the ray. It misses
+    // the box of the first ball, and only the second ball itself.
+    for center in [Vec3::new(0.0, 0.0, 1.5), Vec3::new(0.0, 0.8, 0.8)] {
+        let center = center + Vec3::new(-28_898.0, 0.0, 8192.0);
+        let ball = parts.sphere("ball", 1.0).unwrap();
+        let ball = parts.moved("ball", ball, center).unwrap();
+        for size in [0.0005, 0.0016, 0.003] {
+            let block = parts.cuboid("block", Vec3::new(size, 4.0, 4.0)).unwrap();
+            let block = parts
+                .moved("block", block, Vec3::new(-28_898.66, 0.0, 8192.0))
+                .unwrap();
+            let rest = parts.intersection("rest", ball, block).unwrap();
+            let both = parts.union("both", all, rest).unwrap();
+            let solid = parts.solid(both).unwrap();
+            let on = solid.trace_with::<true>(&ray, 0.0, 0.1);
+            let off = solid.trace_with::<false>(&ray, 0.0, 0.1);
+            assert_eq!([on, off].map(bits), [alone; 2], "{center} {size}");
+            let places = places_of_the_gap(&parts, both, 0.1);
+            assert_eq!(places, [place; 2], "{center} {size}");
+        }
     }
 }

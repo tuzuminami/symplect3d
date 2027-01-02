@@ -13,7 +13,7 @@
 use glam::DVec3;
 
 use super::super::super::{Boolean, PartId, Shape, FIRST_SURFACE};
-use super::super::{moved, Change, Holds, Origin, Pair, IN_A, IN_B};
+use super::super::{moved, Change, Holds, Origin, Pair, IN_A, IN_B, NO_AXIS};
 use super::{from_side, Close, Function, Jet, Near, Number, Range};
 
 /// A slope across the ray is zero up to this value. The errors of `f64` are smaller.
@@ -30,9 +30,6 @@ const MOST_BEND: f64 = (1_u64 << 40) as f64;
 /// If a surface turns around the ray by more than this between two places, those in between are
 /// looked at as well.
 const TURN: f64 = 1.0 / 16.0;
-/// What lets the ray go through the surface is looked for up to 2 to the power of this many places
-/// around the change. That is 4 mm.
-const NEAR: u32 = 32;
 /// How far the ways beside another one are from it, as a fraction of its number. All of this is much
 /// more than the levels. The smaller steps are for narrow gaps.
 const BESIDE: [f64; 5] = {
@@ -505,6 +502,14 @@ enum Look {
     Outside(Way),
 }
 
+/// The state of some places in a row.
+#[derive(Clone, Copy)]
+pub(in super::super) enum Side {
+    Inside,
+    /// With a way that is not in the solid at any of these places, if the ray runs along a surface.
+    Outside(Option<Way>),
+}
+
 /// Looks at the places where the surfaces of the parts leave it open whether the ray is inside.
 pub(in super::super) struct Surroundings<'a> {
     /// F of the whole solid.
@@ -512,83 +517,170 @@ pub(in super::super) struct Surroundings<'a> {
     pub origin: Origin,
     /// Whether a surface may turn around the ray. Only that of a strip does.
     pub turns: bool,
-    /// The last way that was not in the solid. It often is not at the next place either.
-    pub last: Option<Way>,
     #[cfg(test)]
     pub steps: usize,
 }
 
 impl Surroundings<'_> {
-    /// Adds the first place to `turns` and each one after it where the answer may change, with
-    /// whether it is inside. Between the two places, the ray runs along the same surfaces.
-    pub fn settle(&mut self, first: i64, last: i64, turns: &mut Vec<(i64, bool)>) {
+    /// Adds the first place to `sides` and each one after it where the answer may change, with
+    /// what is there. Between the two places, the ray runs along the same surfaces. `near` is a way
+    /// that is not in the solid somewhere close to them.
+    ///
+    /// Pieces out of the range are left out. Apart from that, the range has no influence: the
+    /// answer for a piece only depends on the two places that all of this began with.
+    pub fn settle(
+        &mut self,
+        [first, last]: [i64; 2],
+        near: Option<Way>,
+        range: [i64; 2],
+        sides: &mut Vec<(i64, Side)>,
+    ) {
+        if last < range[0] || first > range[1] {
+            return;
+        }
         let middle = first + (last - first) / 2;
-        let all = [first, middle, last];
-        if let Some(way) = self.last {
+        let ends = [first, last];
+        if let Some(way) = near {
             // In a surface, this way alone would not tell.
             let mut leaves = |place| sign(&self.value(place, &way.0, [way.1; 2])) == Some(false);
-            if all.iter().all(|&place| leaves(place)) {
-                turns.push((first, false));
+            if [first, middle, last].into_iter().all(&mut leaves) {
+                sides.push((first, Side::Outside(near)));
                 return;
             }
         }
-        let inside = match self.look(middle) {
-            Look::Outside(way) => {
-                self.last = Some(way);
-                [first, last]
-                    .iter()
-                    .all(|&place| !self.holds(place, &way))
-                    .then_some(false)
+        let (side, near) = match self.look(middle) {
+            // A bent way starts in a surface, and only does at its own place. Elsewhere, the level
+            // for it would hide that the surface has turned.
+            Look::Outside(way) if way.0.is_bent() => {
+                let mut ends = ends.into_iter().filter(|&place| place != middle);
+                let side = ends
+                    .all(|place| matches!(self.look(place), Look::Outside(_)))
+                    .then_some(Side::Outside(Some(way)));
+                (side, near)
             }
-            Look::Inside(surfaces) => [first, last]
-                .iter()
-                .all(|&place| {
-                    !self.turns
-                        || place == middle
-                        || matches!(self.look(place), Look::Inside(x) if same(&x, &surfaces))
-                })
-                .then_some(true),
+            Look::Outside(way) => {
+                let side = ends
+                    .into_iter()
+                    .all(|place| !self.holds(place, &way))
+                    .then_some(Side::Outside(Some(way)));
+                (side, Some(way))
+            }
+            Look::Inside(surfaces) => {
+                let side = ends
+                    .into_iter()
+                    .all(|place| {
+                        !self.turns
+                            || place == middle
+                            || matches!(self.look(place), Look::Inside(x) if same(&x, &surfaces))
+                    })
+                    .then_some(Side::Inside);
+                (side, near)
+            }
         };
         // A single place always has an answer.
-        if let Some(inside) = inside {
-            turns.push((first, inside));
+        if let Some(side) = side {
+            sides.push((first, side));
         } else if first < last {
-            self.settle(first, middle, turns);
-            self.settle(middle + 1, last, turns);
+            self.settle([first, middle], near, range, sides);
+            self.settle([middle + 1, last], near, range, sides);
         }
     }
 
     /// The shape that lets the ray go into the solid or out of it at a place. If several shapes do,
-    /// it is the one that a boolean of their changes keeps. This depends on the solid and the place
-    /// alone, and not on the range of the ray.
-    pub fn change(&mut self, place: i64, enters: bool) -> Option<Change> {
-        // The last place outside, and where the inside is from there.
-        let (outside, inward) = if enters { (place - 1, 1) } else { (place, -1) };
-        // A gap between two faces may open so slowly that it is still too narrow to be seen there.
-        // Then the closest place counts where it is wide enough.
-        let (outer, way) = (0..NEAR).find_map(|k| {
-            let outer = outside - inward * ((1 << k) - 1);
-            match self.look(outer) {
-                Look::Outside(way) => Some((outer, way)),
-                Look::Inside(_) => None,
-            }
-        })?;
-        // Behind the change, this way may be in a face between two parts that touch. Neither of them
-        // holds it there, but one holds a way right beside it.
-        let (line, middle) = way;
-        let beside = BESIDE.map(|by| (line, middle + by * (1.0 + middle.abs())));
-        let is_open = |way: &Way| !self.holds(outer, way);
-        let ways: Vec<Way> = beside.into_iter().filter(is_open).collect();
-        // From there, it may take some places until a surface has turned past these ways.
+    /// it is the one that a boolean of their changes keeps.
+    ///
+    /// Up to `limit` on the inner side, no shape begins or ends. So what changes up to there is a
+    /// shape that begins or ends at this very place, or a strip that the ray runs along and that
+    /// turns around it. `way` is not in the solid on the outer side.
+    pub fn change(
+        &mut self,
+        [place, limit]: [i64; 2],
+        enters: bool,
+        way: Option<Way>,
+    ) -> Option<Change> {
+        let (outer, inward) = if enters { (place - 1, 1) } else { (place, -1) };
+        // The closest way is the best one.
+        let way = match self.look(outer) {
+            Look::Outside(way) => Some(way),
+            Look::Inside(_) => way,
+        };
         let (root, origin) = (self.function.part, self.origin);
-        (0..NEAR).find_map(|k| {
-            let inner = outer + inward * (1 << k);
-            let places = [outer.min(inner), outer.max(inner)];
-            ways.iter().find_map(|way| {
-                let change = self.turn(root, origin, FIRST_SURFACE, places, way).change;
-                change.filter(|change| change.enters == enters)
-            })
+        if let Some((line, middle)) = way {
+            // Behind the change, this way may be in a face between two parts that touch. Neither of
+            // them holds it there, but one holds a way right beside it.
+            let beside = BESIDE.map(|by| (line, middle + by * (1.0 + middle.abs())));
+            let is_open = |way: &Way| !self.holds(outer, way);
+            let ways: Vec<Way> = beside.into_iter().filter(is_open).collect();
+            // It may take some places until a surface has turned past these ways.
+            let most = outer.abs_diff(limit);
+            for k in 0..i64::BITS - 1 {
+                let inner = outer + inward * most.min(1 << k) as i64;
+                let places = [outer.min(inner), outer.max(inner)];
+                let change = ways.iter().find_map(|way| {
+                    let change = self.turn(root, origin, FIRST_SURFACE, places, way).change;
+                    change.filter(|change| change.enters == enters)
+                });
+                if change.is_some() {
+                    return change;
+                }
+                if most <= 1 << k {
+                    break;
+                }
+            }
+        }
+        // The gap is too narrow up to the limit. Only a strip can open one so slowly.
+        let (_, surface_id) = self.touching(root, origin, FIRST_SURFACE, place)?;
+        Some(Change {
+            place,
+            surface_id,
+            axis: NO_AXIS,
+            enters,
+            enters_shape: enters,
         })
+    }
+
+    /// A surface that the ray runs along at a place, and whether it is that of a strip. Strips go
+    /// before shapes.
+    fn touching(
+        &mut self,
+        id: PartId,
+        origin: Origin,
+        first: u16,
+        place: i64,
+    ) -> Option<(bool, u16)> {
+        let parts = self.function.parts;
+        let touches = |this: &mut Self| {
+            #[cfg(test)]
+            {
+                this.steps += 1;
+            }
+            let function = Function {
+                part: id,
+                ..this.function
+            };
+            let value: Near = function.value(origin, Pair::at_place(place));
+            value.value.is_below().is_none()
+        };
+        let (a, b) = match parts.node(id).shape {
+            Shape::Moved { part, offset } => {
+                return self.touching(part, moved(origin, offset), first, place);
+            }
+            Shape::Union(a, b)
+            | Shape::Difference(a, b)
+            | Shape::Intersection(a, b)
+            | Shape::Edged(_, a, b, _) => (a, b),
+            _ => return touches(self).then_some((false, first)),
+        };
+        let second = first + parts.node(a).surfaces;
+        let found = [(a, first), (b, second)].map(|(id, at)| self.touching(id, origin, at, place));
+        let strip = |found: &Option<(bool, u16)>| found.is_some_and(|(is_strip, _)| is_strip);
+        if let Some(strip) = found.into_iter().find(strip) {
+            return strip;
+        }
+        if matches!(parts.node(id).shape, Shape::Edged(..)) && touches(self) {
+            return Some((true, second + parts.node(b).surfaces));
+        }
+        found[0].or(found[1])
     }
 
     /// What changes for a way between two places.

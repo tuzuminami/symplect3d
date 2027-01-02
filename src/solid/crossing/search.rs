@@ -19,7 +19,7 @@
 use glam::DVec3;
 
 use super::super::{Boolean, Edge, PartId, Parts, Shape};
-use super::{coordinate, from_sphere, moved, Change, Origin, Pair, PLACES};
+use super::{coordinate, from_sphere, moved, Change, Origin, Pair, NO_AXIS, PLACES};
 
 pub(super) mod around;
 
@@ -1297,7 +1297,10 @@ impl<'a> Search<'a> {
         if inside.is_none() {
             self.found = true;
             // The next block may be next to something else.
-            let change = self.change(place, counts);
+            let change = Change {
+                axis: NO_AXIS,
+                ..self.change(place, counts)
+            };
             if let Some(breaks) = &mut self.open.breaks {
                 breaks.push(change);
             }
