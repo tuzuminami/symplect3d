@@ -1,7 +1,7 @@
 //! Scene files: a line-oriented text format that names every object.
 //!
 //! [`check`] reads a file and verifies its syntax, names, types, value ranges,
-//! references and limits. [`format`] writes it in a canonical form and [`diff`] lists
+//! references and limits. [`format()`] writes it in a canonical form and [`diff`] lists
 //! the objects that two files define differently. None of them builds geometry
 //! or renders anything, so they cannot tell whether the shapes themselves are sound, for example whether a profile is
 //! convex or placed copies fit on their guide.
@@ -210,7 +210,7 @@ impl fmt::Display for DiffError {
 impl std::error::Error for DiffError {}
 
 /// Lists the objects that two scene files define differently, in the order of their
-/// names. Objects are compared by their lines in the canonical form of [`format`], so
+/// names. Objects are compared by their lines in the canonical form of [`format()`], so
 /// layout, the order of lines and keys and the way a number is written do not count.
 /// A renamed object is removed and added, and changes the objects that refer to it.
 ///
