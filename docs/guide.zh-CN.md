@@ -1391,6 +1391,7 @@ $`\mathbf p`$：像素中心。$`\mathbf X_{t'}`$：该像素当前显示的点�
 | `src/math/portable.rs` | 在所有平台上返回相同比特的 `sin`、`cos`、`tan`、`exp` 和 `powf` |
 | `src/camera.rs` | 物理针孔 `Camera` 与平滑 `OrbitTrajectory` 轨道轨迹 |
 | `src/sdf.rs` | 可组合 SDF 图元、胶囊体树、平滑布尔运算、球体追踪、四面体法线、曲率、厚度、软阴影 |
+| `src/solid.rs` | 由命名的长方体和球构成的硬布尔运算、误差上界、表面来源，以及用公式求交点的光线追踪 |
 | `src/field.rs` | 借鉴 Warp 设计的物理场 `WindField`、`WaveField`、`CloudField`、SoA `ParticleField` |
 | `src/cloth.rs` | 面料预设 `Fabric` 与 XPBD 求解器 `Cloth`（固定点、风阻、SDF 接触与摩擦） |
 | `src/cloth/layered.rs`、`src/cloth/contact.rs` | 让多层布料与运动的身体互不穿透的 `LayeredClothWorld`，以及对成品网格的检查 |
@@ -1530,6 +1531,7 @@ npx skills add tuzuminami/symplect3d
 - 运行 `cargo test --test skin_transfer`，用 15 项测试检查从身体到服装的蒙皮权重传递。内容包括错误处理、与参考实现计算值的比较，以及 1、2、4、8 个 Rayon 线程下权重和变形后顶点的固定 CRC32 值。
 - 运行 `cargo test --test skinned_cloth`，用 8 项测试检查随骨架运动的服装。两层袖子跟随弯曲的手臂，每一步之后都检查有无穿透和相交。其他测试检查步的分割与失败，以及 1、2、4、8 个 Rayon 线程下的固定 CRC32 值。
 - 运行 `cargo test --test dressed_mannequin_example`，检查在人体模型示例中，传递的权重是否比复制的权重更适合服装。测试只计算每个动作的第一步，完整的动作由示例程序计算。
+- 运行 `cargo test --test solid`，用 43 项测试检查硬布尔运算。测试将体积、距离值和光线交点与 `f64` 解析解比较，包括切线、小角度、薄板、共享面和大坐标。沿面和穿过棱边的光线则与单元格表比较。另有测试检查范围的两端，以及从交点重新发出的光线。测试还检查 1、2、4、8 个 Rayon 线程下的固定 CRC32 值。`cargo test --test solid_exact` 将 61,440 条光线与用整数计算的参考解比较，包括远处的原点、几乎与面平行的光线、切线、相接的部件，以及从表面开始的范围。`cargo test --lib solid::` 检查舍入、相等值的处理、每条光线的步数，以及有无剪枝、有无不影响结果的部件时的逐位一致。此外，还将间距为数 pm 到数 µm 的随机形体树与按集合定律改写后的树、分段后的范围，以及用整数计算的参考解进行比较。另一项测试让长方体和球恰好在光线的固定检查点或其紧邻处相接，并将每个点的内外判断与整数计算比较。
 - 运行 `cargo test --features wgpu --test gpu`，在本机的每个适配器上检查 GPU 内核与 CPU 的结果是否逐位一致。没有适配器时会跳过这些测试；设置 `SYMPLECT3D_REQUIRE_GPU=1` 后则会失败。`--test gpu_render` 以同样方式检查 GPU 渲染与 CPU 的差距是否在 `ParityReport` 的限度内。
 - 收到 `NEEDS_FIX` 时，定位具体帧，补充回归测试并重新渲染。检查报告与原尺寸裁剪图后再标记 `PASS`。
 

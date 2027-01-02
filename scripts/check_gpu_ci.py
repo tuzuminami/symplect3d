@@ -64,12 +64,14 @@ WITHOUT_ADAPTER = {
     ),
     "cli_json": ("info_describes_the_program_and_the_computer",),
 }
-# The only tests that may be ignored: long ones that need no GPU.
+# The only tests that may be ignored: long ones and measurements of time that need no GPU.
 MAY_BE_IGNORED = (
     "color::tests::the_polynomial_stays_within_its_error_for_every_f32",
     "fluid::tests::the_pressure_converges_on_large_grids",
     "heightmap::tests::conditions_of_the_issue",
     "math::portable::tests::lanes_have_the_bits_of_the_scalar_functions_for_every_number",
+    "solid::tests::many_close_places_follow_the_laws_of_sets",
+    "solid::tests::measure_pruning",
 )
 # The comparisons with the CPU that a test reports on the one adapter of lavapipe.
 COMPARED = {

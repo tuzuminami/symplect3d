@@ -16,7 +16,7 @@
 //!
 //! **1. Foundation and drawing**: numbers, compute, shapes and the Beauty/Clay renderer.
 //! - [`math`], [`backend`], `gpu`
-//! - [`sdf`], [`bvh`], [`mesh`], [`heightmap`]
+//! - [`sdf`], [`solid`], [`bvh`], [`mesh`], [`heightmap`]
 //! - [`camera`], [`render`], [`motion`], [`color`]
 //! - [`scene_text`] (scene files: reading and checking, not yet rendering)
 //!
@@ -99,6 +99,7 @@ pub mod slug;
 pub mod snow;
 #[cfg(feature = "adult-motion")]
 pub mod soft_tissue;
+pub mod solid;
 pub mod strand;
 pub mod subsurface;
 pub mod surface;

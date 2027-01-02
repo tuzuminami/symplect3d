@@ -211,10 +211,14 @@ class Tests(unittest.TestCase):
         for target, text in code.items():
             for name in (*ci.NEEDS_ADAPTER.get(target, ()), *ci.WITHOUT_ADAPTER.get(target, ())):
                 self.assertIn(f"fn {name.rsplit('::', 1)[-1]}()", text, name)
-        for name in ci.MAY_BE_IGNORED:
-            module, function = name.split("::tests::")
-            self.assertRegex(source(f"src/{module.replace('::', '/')}.rs"),
-                             rf"#\[ignore[^\n]*\]\n\s*fn {function}\(")
+        # The tests of a module are in its file or in tests.rs of its directory.
+        ignored = []
+        for path in (ROOT / "src").rglob("*.rs"):
+            parts = path.relative_to(ROOT / "src").with_suffix("").parts
+            module = "::".join(parts[:-1] if parts[-1] == "tests" else parts)
+            ignored += [f"{module}::tests::{function}" for function in
+                        re.findall(r"#\[ignore[^\n]*\]\n\s*fn (\w+)\(", source(path))]
+        self.assertEqual(sorted(ignored), sorted(ci.MAY_BE_IGNORED))
         listed = [*ci.NEEDS_ADAPTER["gpu"], *ci.NEEDS_ADAPTER["gpu_render"]]
         self.assertEqual([name for name in ci.COMPARED if name not in listed], [])
         for arithmetic in ci.ARITHMETIC:

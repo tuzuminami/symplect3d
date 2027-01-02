@@ -76,9 +76,9 @@ logs and machine paths private. Publish only with explicit authorization.
 
 ## Route Rust work by layer
 
-The map in `src/lib.rs` groups 46 public modules by purpose.
+The map in `src/lib.rs` groups 47 public modules by purpose.
 
-1. **Geometry and drawing** — `math`, `backend`, optional `gpu`, `sdf`, `bvh`,
+1. **Geometry and drawing** — `math`, `backend`, optional `gpu`, `sdf`, `solid`, `bvh`,
    `mesh`, `heightmap`, `camera`, `render`, `motion`, `color`.
 2. **Appearance and transport** — `material`, `subsurface`, `refraction`,
    `caustics`, `medium`, `envmap`, `path`, `sampling`, `denoise`, `hdr`, `post`,
