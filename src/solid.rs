@@ -596,10 +596,12 @@ impl<'a> Solid<'a> {
     /// # Surfaces close together
     ///
     /// A ray is looked at in places that are 2^-40 m (0.9 pm) apart and the same for every solid.
-    /// The booleans work on each place alone. This gives three rules:
+    /// Whether a shape holds such a place is decided without an error, and the booleans work on
+    /// each place alone. This gives three rules:
     ///
-    /// - A piece or a gap shorter than 2 pm along the ray may not count. All others do, whatever
-    ///   else is close to them.
+    /// - A piece or a gap counts if it holds one of the places, whatever else is close to it. It
+    ///   surely does if it is at least 1 pm long along the ray. A shorter one may lie between two
+    ///   places, and then it does not count.
     /// - Two surfaces are met at once only if none of the places lies between them. The hit then
     ///   has the identifier and the normal of the left part of a boolean, as in [Self::field].
     /// - The order and the nesting of equal booleans, and parts that do not change the solid on

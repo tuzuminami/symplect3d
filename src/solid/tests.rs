@@ -883,7 +883,8 @@ mod close_places {
                 let exact = |x: f32| (f64::from(x) * FINE) as i128;
                 let all = reference(&tree, &chords);
                 let all: Vec<i128> = all.iter().map(|x| x + exact(middle)).collect();
-                let apart = |a: i128, b: i128| (a - b).abs() >= 3 * PLACE;
+                // The square root of a shape errs by less than 2^-76 m.
+                let apart = |a: i128, b: i128| (a - b).abs() >= PLACE + 64;
                 if all.windows(2).any(|pair| !apart(pair[0], pair[1]))
                     || all.iter().any(|&place| !apart(place, exact(start)))
                 {
@@ -910,6 +911,267 @@ mod close_places {
         }
         count
     }
+
+    /// One unit of the exact reference below is 2^-78 m.
+    const UNIT: u32 = 78;
+
+    /// The offsets whose exact sum is a number of units. None of them is below 2^-60 m.
+    pub(super) fn offsets(mut units: i128) -> Vec<f32> {
+        let least = 1_i128 << (UNIT - 60);
+        let mut all = Vec::new();
+        while units != 0 {
+            let part = if units.abs() < least {
+                // What is left then has few digits.
+                -units.signum() * least
+            } else {
+                units
+            } as f32;
+            all.push(part);
+            units -= part as i128;
+        }
+        let meters = |x: f32| (f64::from(x) / (1_u128 << UNIT) as f64) as f32;
+        all.into_iter().map(meters).collect()
+    }
+
+    /// A shape with its surface next to a point on the ray.
+    enum Near {
+        /// From the point of contact to the center, in units.
+        Ball([i128; 3]),
+        /// The side of the face on which the box is, and 0 for the axes of other faces.
+        Box([i128; 3]),
+    }
+
+    struct Contact {
+        shape: Near,
+        /// From the point on the ray to the point of contact, in units.
+        miss: [i128; 3],
+    }
+
+    impl Contact {
+        /// Whether the shape holds a place `steps` places behind the point. The direction is in
+        /// 1/256. A ray in the plane of a face is above it on the axes of `above`.
+        fn holds(&self, dir: [i128; 3], steps: i128, above: usize) -> bool {
+            // From the point of contact to the place.
+            let way = [0, 1, 2].map(|i| ((dir[i] * steps) << (UNIT - 48)) - self.miss[i]);
+            let dot = |a: [i128; 3], b: [i128; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            match self.shape {
+                Near::Ball(center) => {
+                    // |way - center|² - |center|², and half its slope.
+                    let outside = dot(way, way) - 2 * dot(way, center);
+                    let slope = dot(way, dir) - dot(center, dir);
+                    outside < 0 || (outside == 0 && slope < 0)
+                }
+                Near::Box(sides) => (0..3).all(|i| {
+                    let (inner, goes) = (way[i] * sides[i], dir[i] * sides[i]);
+                    let up = (above >> i) & 1 != 0;
+                    let level = if goes == 0 {
+                        up == (sides[i] > 0)
+                    } else {
+                        goes > 0
+                    };
+                    sides[i] == 0 || inner > 0 || (inner == 0 && level)
+                }),
+            }
+        }
+    }
+
+    /// The leaf of the surface where a tree changes, by the rule that the left part comes first.
+    fn owner(tree: &Tree, changes: &dyn Fn(&Tree) -> bool) -> usize {
+        match tree {
+            Tree::Leaf(i) => *i,
+            Tree::Node(_, a, b) => owner(if changes(a) { a } else { b }, changes),
+        }
+    }
+
+    /// Solids whose surfaces meet at one of the fixed places of a ray, or next to it.
+    /// Returns how many of them the ray enters or leaves there, and how many shapes change at
+    /// the same place as another one.
+    pub(super) fn check_contacts(case: u64) -> (u32, u32) {
+        let seed = &mut (case << 20);
+        // A direction with few digits. Some rays are parallel to one or two planes.
+        let flat = random(seed) % 12;
+        let dir = loop {
+            let dir = [0, 1, 2].map(|i| {
+                let x = i128::from(random(seed) % 513) - 256;
+                if flat == i || flat == i + 3 || (flat < 3 && flat == (i + 1) % 3) {
+                    0
+                } else {
+                    x
+                }
+            });
+            let square: i128 = dir.iter().map(|x| x * x).sum();
+            if (64_300..66_800).contains(&square) {
+                break dir;
+            }
+        };
+        let size = (1_u64 << (random(seed) % 20)) as f32;
+        let origin = vector(seed, size);
+        let ray = Ray {
+            origin,
+            dir: Vec3::from_array(dir.map(|x| x as f32 / 256.0)),
+        };
+        // The point is at the place with this number.
+        let number = 64 + i128::from(random(seed) >> 1) % (1 << (20 + random(seed) % 39));
+        let origin = origin.to_array();
+        let point = [0, 1, 2].map(|i| {
+            let from = f64::from(origin[i]) * (1_u128 << UNIT) as f64;
+            from as i128 + ((dir[i] * (8 * number + 3)) << (UNIT - 51))
+        });
+
+        let count = 2 + random(seed) as usize % 4;
+        let mut parts = Parts::new();
+        // Every shape gets this piece beside the ray, so that the boxes of any two overlap.
+        let beside = ray.dir.any_orthonormal_vector() * 8.0;
+        let stud = parts.cuboid("stud", Vec3::ONE).unwrap();
+        let stud = parts.moved("stud", stud, beside).unwrap();
+        let mut contacts = Vec::new();
+        let mut shapes = Vec::new();
+        for _ in 0..count {
+            let mut miss = [0; 3];
+            if random(seed) % 2 == 0 {
+                // Half of them are so small that only the exact numbers tell the side.
+                let (digits, shift) = [(16, 1), (4096, 26)][random(seed) as usize % 2];
+                let digits = 1 + i128::from(random(seed) % digits);
+                let way = [digits, -digits][random(seed) as usize % 2];
+                miss[random(seed) as usize % 3] = way << (random(seed) % shift);
+            }
+            let side = |seed: &mut u64| [1, -1][random(seed) as usize % 2];
+            let (part, shape, center) = if random(seed) % 2 == 0 {
+                // The squares of the first three add up to that of the last one.
+                let [x, y, z, radius] = [
+                    [1, 0, 0, 1],
+                    [3, 4, 0, 5],
+                    [1, 2, 2, 3],
+                    [2, 3, 6, 7],
+                    [1, 4, 8, 9],
+                    [4, 4, 7, 9],
+                ][random(seed) as usize % 6];
+                let scale =
+                    (1 + random(seed) % 1024) as f32 / (1_u32 << (random(seed) % 12)) as f32;
+                let scale = scale / 256.0;
+                let mut center = [x, y, z].map(|x: i128| x * side(seed));
+                center.rotate_left(random(seed) as usize % 3);
+                let units = (f64::from(scale) * (1_u128 << UNIT) as f64) as i128;
+                let ball = parts.sphere("ball", radius as f32 * scale).unwrap();
+                (
+                    ball,
+                    Near::Ball(center.map(|x| x * units)),
+                    center.map(|x| x as f32 * scale),
+                )
+            } else {
+                // A face, an edge or a corner.
+                let mut sides = [0; 3];
+                for _ in 0..1 + random(seed) % 3 {
+                    sides[random(seed) as usize % 3] = side(seed);
+                }
+                let block = parts.cuboid("block", Vec3::splat(4.0)).unwrap();
+                (block, Near::Box(sides), sides.map(|x| 2.0 * x as f32))
+            };
+            let part = parts
+                .moved("center", part, Vec3::from_array(center))
+                .unwrap();
+            let mut part = parts.union("leaf", part, stud).unwrap();
+            for way in [point, miss] {
+                let way = way.map(offsets);
+                for i in 0..way.iter().map(Vec::len).max().unwrap() {
+                    let offset = [0, 1, 2].map(|axis| way[axis].get(i).copied().unwrap_or(0.0));
+                    let offset = Vec3::from_array(offset);
+                    part = parts.moved("contact", part, offset).unwrap();
+                }
+            }
+            contacts.push(Contact { shape, miss });
+            shapes.push(part);
+        }
+
+        let (mut met, mut ties) = (0, 0);
+        for _ in 0..4 {
+            let tree = plant(seed, 0, count);
+            let built = Built::new(&parts, &shapes, &tree, Vec3::ZERO).unwrap();
+            let end = 4.2e6;
+            let list = crossings::<true>(&built.parts, built.root, &ray, end);
+            let all = crossings::<false>(&built.parts, built.root, &ray, end);
+            assert_eq!(list, all, "case {case}");
+            let holds = |tree: &Tree, steps: i128| {
+                (0..8).all(|above| tree.holds(&|i| contacts[i].holds(dir, steps, above)))
+            };
+            for steps in -6..=6 {
+                let place = i64::try_from(number + steps).unwrap();
+                let before = list.iter().filter(|change| change.0 <= place).count();
+                let what = || format!("case {case}, {steps} of {list:?}");
+                assert_eq!(before % 2 == 1, holds(&tree, steps), "{}", what());
+                let changes = |tree: &Tree| holds(tree, steps) != holds(tree, steps - 1);
+                if !changes(&tree) {
+                    continue;
+                }
+                met += 1;
+                let here = (0..count).filter(|&i| changes(&Tree::Leaf(i))).count();
+                ties += here.saturating_sub(1) as u32;
+                let found = list.iter().find(|change| change.0 == place).unwrap();
+                // Along a face, the sides of it have their own order.
+                if dir.iter().all(|&x| x != 0) {
+                    let leaf = built.leaves[usize::from(found.1) - 1];
+                    assert_eq!(leaf, owner(&tree, &changes), "{}", what());
+                }
+            }
+
+            // The distance is the nearest `f32` to the place.
+            let hit = built.trace(&ray, 0.0, end);
+            let place = list.iter().find(|change| change.0 > 0);
+            assert_eq!(hit.is_some(), place.is_some(), "case {case}");
+            if let Some((hit, &(place, _))) = hit.zip(place) {
+                let away = |t: f32| {
+                    let t = (f64::from(t) * (1_u128 << UNIT) as f64) as i128;
+                    (t - (i128::from(place) << (UNIT - 40))).abs()
+                };
+                for next in [hit.t.to_bits() - 1, hit.t.to_bits() + 1].map(f32::from_bits) {
+                    assert!(away(hit.t) <= away(next), "case {case}: {} {place}", hit.t);
+                }
+            }
+        }
+        (met, ties)
+    }
+}
+
+#[test]
+fn contacts_at_the_fixed_places_follow_exact_numbers() {
+    let counts = (0..3000).map(close_places::check_contacts);
+    let (met, ties) = counts.fold((0, 0), |sum, next| (sum.0 + next.0, sum.1 + next.1));
+    // The seeds are fixed, so this only fails if the cases stop reaching what they are for.
+    assert!(met > 5000 && ties > 5000, "{met} {ties}");
+}
+
+#[test]
+fn a_ball_almost_along_the_ray_holds_the_place_where_it_begins() {
+    use close_places::offsets;
+    // The direction and the way to the center are a few whole numbers whose products almost
+    // cancel: 4379 * 16774012 * 2^11 - 9587820 * 15689965 = 4. So the ray is inside for
+    // 2^-75 m only, which is less than the error of the two crossings.
+    let dir = [16_774_012_i64 << 11, -15_689_965, 0];
+    let ray = Ray {
+        origin: Vec3::ZERO,
+        dir: Vec3::from_array(dir.map(|x| (x as f64 / (1_u64 << 35) as f64) as f32)),
+    };
+    let meters = |x: i32| x as f32 / (1_u64 << 43) as f32;
+    let way = Vec3::new(meters(4379), meters(9_587_820), 0.0);
+    for number in [1000, 1 << 30, (1 << 50) + 1] {
+        // The place with this number is exactly on the ball. The ray enters there or leaves.
+        let [x, y, _] = dir.map(|x| offsets(i128::from(x) * (8 * number + 3)));
+        let place = (0..x.len().max(y.len())).map(|i| {
+            let [x, y] = [&x, &y].map(|all| all.get(i).copied().unwrap_or(0.0));
+            Vec3::new(x, y, 0.0)
+        });
+        let place: Vec<Vec3> = place.collect();
+        for (side, enters) in [(1.0, true), (-1.0, false)] {
+            let mut parts = Parts::new();
+            let ball = parts.sphere("ball", meters(9_587_821)).unwrap();
+            let ball = moved_by(&mut parts, ball, &place);
+            let ball = moved_by(&mut parts, ball, &[way * side]);
+            let number = number as i64;
+            let all = [(number, 1), (number + 1, 1)];
+            let list = crossing::crossings::<true>(&parts, ball, &ray, 4e6);
+            assert_eq!(list, all[..if enters { 2 } else { 0 }], "{number}");
+        }
+    }
 }
 
 #[test]
@@ -935,7 +1197,7 @@ fn many_close_places_follow_the_laws_of_sets() {
 
 /// The distance between two of the fixed places on a ray, and where the first of them is.
 const GAP: f64 = 1.0 / (1_u64 << 40) as f64;
-const FIRST_PLACE: f64 = 0.381_966_011_250_105_15 * GAP;
+const FIRST_PLACE: f64 = 0.375 * GAP;
 
 /// A copy of a part, moved by the exact sum of the offsets.
 fn moved_by(parts: &mut Parts, part: PartId, offsets: &[Vec3]) -> PartId {
@@ -945,55 +1207,50 @@ fn moved_by(parts: &mut Parts, part: PartId, offsets: &[Vec3]) -> PartId {
 }
 
 #[test]
-fn only_pieces_and_gaps_shorter_than_two_places_may_go() {
+fn a_piece_or_a_gap_counts_if_it_holds_a_place() {
     let ray = Ray::new(Vec3::NEG_X, Vec3::X);
-    for (from, width) in (0..5).flat_map(|from| (1..20).map(move |width| (from, width))) {
+    for (from, width) in (0..16).flat_map(|from| (1..20).map(move |width| (from, width))) {
         let mut parts = Parts::new();
         let cube = parts.cuboid("cube", Vec3::ONE).unwrap();
-        // The cube before a face or behind it, which is at some quarters of a distance.
-        let mut block = |side: f32, quarters: u8| {
-            let face = f32::from(quarters) * (GAP * 0.25) as f32;
+        // The cube before a face or behind it, which is at some eighths of a distance.
+        let mut block = |side: f32, eighths: u8| {
+            let face = f32::from(eighths) * (GAP * 0.125) as f32;
             moved_by(&mut parts, cube, &[Vec3::X * side * 0.5, Vec3::X * face])
         };
         let (before, after) = (block(-1.0, from), block(1.0, from + width));
         let (begins, ends) = (block(1.0, from), block(-1.0, from + width));
-        let (film_begins, film_ends) = (block(1.0, from + 4), block(-1.0, from + 8));
-        let behind = block(1.0, from + 12);
-
         let piece = parts.intersection("piece", begins, ends).unwrap();
         let around = parts.union("around", before, after).unwrap();
-        // Two gaps of one place, and a piece of one place between them.
-        let film = parts.intersection("film", film_begins, film_ends).unwrap();
-        let row = parts.union("row", before, film).unwrap();
-        let row = parts.union("row", row, behind).unwrap();
-        let [piece, gap, wide] = [(piece, 0.0), (around, 0.5), (row, 0.5)].map(|(part, start)| {
+        let [piece, gap] = [(piece, 0.0), (around, 0.5)].map(|(part, start)| {
             let hit = parts.solid(part).unwrap().trace(&ray, start, 1.25);
             hit.unwrap().map(|hit| (hit.t, hit.surface_id))
         });
-        let what = format!("{width} quarters from {from}");
-        if !(5..8).contains(&width) {
-            let stays = (width >= 8).then_some((1.0, 1));
-            assert_eq!((piece, gap), (stays, stays), "{what}");
-        }
-        // The piece goes first, and then the gap is 3 places wide.
-        assert_eq!(wide, Some((1.0, 1)), "{what}");
+        // A place at the start belongs to the piece, and one at the end does not.
+        let stays = (from..from + width).any(|eighths| eighths % 8 == 3);
+        assert!(stays || width < 8);
+        let stays = stays.then_some((1.0, 1));
+        assert_eq!((piece, gap), (stays, stays), "{width} eighths from {from}");
     }
 }
 
 #[test]
-fn an_error_at_a_fixed_place_leaves_neither_a_seam_nor_a_film() {
+fn a_contact_next_to_a_fixed_place_leaves_neither_a_seam_nor_a_film() {
     // A box ends where a ball begins, closer to a fixed place than the error of the ball.
     let mut seed = 9;
-    let (mut seams, mut films) = (0, 0);
     let ray = Ray::new(Vec3::X * -MAX_COORDINATE, Vec3::X);
     for case in 0..400 {
-        // The place as a sum of `f32` that are all above 2^-60 m.
+        // The last two add up to less than 2^-61 m, and to nothing in every fourth case.
         let tiny = 1.0 / (1_u64 << 58) as f32;
-        let coarse = FIRST_PLACE as f32 - tiny;
-        let fine = (FIRST_PLACE - f64::from(coarse)) as f32;
-        let fine = fine + between(&mut seed, -0.0625, 0.0625) * tiny;
+        let near = [0.0, between(&mut seed, -0.0625, 0.0625)][usize::from(case % 4 != 0)];
         let count = (random(&mut seed) % 4096) as f32;
-        let place = [MAX_COORDINATE - 8.0, count * GAP as f32, coarse, fine].map(|x| Vec3::X * x);
+        let place = [
+            MAX_COORDINATE - 8.0,
+            count * GAP as f32,
+            FIRST_PLACE as f32,
+            tiny,
+            (near - 1.0) * tiny,
+        ]
+        .map(|x| Vec3::X * x);
 
         // The ray goes through the ball 4 units beside its center, so it is inside for 6 units.
         let unit = 1.0 / 256.0;
@@ -1007,19 +1264,14 @@ fn an_error_at_a_fixed_place_leaves_neither_a_seam_nor_a_film() {
         let both = parts.union("both", block, ball).unwrap();
         let common = parts.intersection("common", block, ball).unwrap();
 
-        let count = |part| crossing::crossings::<true>(&parts, part, &ray, 4e6).len();
-        seams += u32::from(count(both) == 4);
-        films += u32::from(count(common) == 2);
-        let trace = |part, start| {
-            let hit = parts.solid(part).unwrap().trace(&ray, start, 4e6);
-            hit.unwrap().map(|hit| hit.surface_id)
+        let list = |part| {
+            let all = crossing::crossings::<false>(&parts, part, &ray, 4e6);
+            assert_eq!(crossing::crossings::<true>(&parts, part, &ray, 4e6), all);
+            all.into_iter().map(|change| change.1).collect::<Vec<_>>()
         };
-        // From inside of the block, the ray leaves the ball.
-        let middle = 2.0 * MAX_COORDINATE - 10.0;
-        assert_eq!(trace(both, middle), Some(2), "case {case}");
-        assert_eq!(trace(common, 0.0), None, "case {case}");
+        assert_eq!(list(both), [1, 2], "case {case}");
+        assert_eq!(list(common), [], "case {case}");
     }
-    assert!(seams > 20 && films > 20, "{seams} seams, {films} films");
 }
 
 #[test]
@@ -1070,16 +1322,16 @@ fn slanted_rays_along_the_top_of_a_ball_keep_all_digits() {
         let all = crossing::crossings::<true>(&parts, ball, &ray, 4e6);
         if all.is_empty() {
             // No fixed place is between the two crossings.
-            assert!(half * 512.0 / 255.0 < 1.063 * GAP, "case {case}: {half}");
+            assert!(half * 512.0 / 255.0 < 1.000_01 * GAP, "case {case}: {half}");
             continue;
         }
         found += 1;
         for ((place, _), half) in all.into_iter().zip([-half, half]) {
             let t = (unit(5.0 * f64::from(way)) + unit(half)) * 256 / 255;
-            // The first fixed place behind the crossing, with 1/32 for the error.
+            // The first fixed place behind the crossing. The square root of the test has an error.
             let behind = i128::from(place) * (1 << 40) + unit(FIRST_PLACE) - t;
             let behind = behind as f64 / (1_u64 << 40) as f64;
-            assert!((-0.031..1.031).contains(&behind), "case {case}: {behind}");
+            assert!((-1e-5..1.000_01).contains(&behind), "case {case}: {behind}");
         }
     }
     assert!(found > 500, "{found}");

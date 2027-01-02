@@ -4,16 +4,17 @@
 //! solid. A shape holds those between its two crossings, and a boolean works on each of them
 //! alone. So the answer follows from the shapes and the booleans as such. It does not depend on
 //! the order of equal operations, on parts that change nothing, or on how many faces are close
-//! together. In the code, the number of a crossing is that of the first place behind it. It comes
-//! from a formula with a far smaller error. All that follows are comparisons of whole numbers.
+//! together. In the code, the number of a crossing is that of the first place that is not before
+//! it. After that, only whole numbers are compared.
+//!
+//! This number has no error. A formula gives the crossing with far more digits than the distance
+//! between two places needs. Only if it is so close to a place that its error matters, the sign of
+//! the polynomial of the shape at that very place decides, in exact arithmetic. So two shapes that
+//! touch each other there leave neither a gap nor a film, and are met at once.
 //!
 //! One walk over the parts builds the answer from the bottom up. Every part returns where the
 //! line of the ray goes into it and out of it, in order. A boolean merges the two lists and keeps
 //! the crossings where its own state changes.
-//!
-//! An error can only put a crossing on the other side of a place that it nearly hits. Where two
-//! parts share a face, this may leave a piece or a gap that holds a single place. Both go at the
-//! end, once, from the list of the whole solid.
 
 use std::ops::{Add, Mul, Neg};
 
@@ -26,11 +27,12 @@ use crate::sdf::Hit;
 /// Places per meter. They fit into an `i64`, since no crossing is farther than 2^22 m.
 const PLACES: f64 = (1_u64 << 40) as f64;
 /// How far the place with the number 0 is from the origin of the ray, as a fraction of the
-/// distance between two places. The golden ratio is far from all simple fractions. So faces at
-/// plain coordinates are not at a place, where the last digits would decide.
-const PHASE: f64 = 0.381_966_011_250_105_15;
-/// A piece or a gap of this many places may come from the errors.
-const FILM: i64 = 1;
+/// distance between two places. Like this, every place is a number with few digits, which the
+/// exact tests need. Faces at plain coordinates are not at a place.
+const PHASE: f64 = 0.375;
+/// Bound of the error of the number of a crossing, before it is rounded, in places. The quotient
+/// errs by up to 2^-99 of up to 2^62 places, and the rest by less.
+const PLACE_ERROR: f64 = 1.0 / (1_u64 << 32) as f64;
 /// What is this many places out of the range has no influence on what is in it.
 const REST: i64 = 8;
 /// Bound of the rounding error of the number below the root of a ball, as a fraction of the
@@ -105,16 +107,35 @@ impl Pair {
         Self { high, low }
     }
 
-    /// The number of the first place behind a crossing. Equal numbers give equal places, and
-    /// larger ones never an earlier place.
+    /// The number of the first place that is not before this crossing, which errs by less than
+    /// `error` places. If that leaves two numbers, `reached` tells whether a place is at the
+    /// crossing or behind it.
     #[inline]
-    fn place(self) -> i64 {
+    fn place(self, error: f64, reached: impl FnOnce(Self) -> bool) -> i64 {
         let high = self.high * PLACES;
         let whole = high as i64;
         // The difference is exact, and `low` may be many places far from the origin.
-        let rest = (high - whole as f64) + self.low * PLACES + (1.0 - PHASE);
+        let rest = (high - whole as f64) + self.low * PLACES + (0.5 - PHASE);
         let below = rest as i64;
-        whole + below - i64::from(rest < below as f64)
+        let below = below - i64::from(rest < below as f64);
+        // From the nearest place to the crossing.
+        let (nearest, more) = (whole + below, rest - below as f64 - 0.5);
+        let before = if more.abs() < error {
+            !reached(Self::at_place(nearest))
+        } else {
+            more > 0.0
+        };
+        nearest + i64::from(before)
+    }
+
+    /// The exact distance of a place from the origin of the ray.
+    fn at_place(number: i64) -> Self {
+        let high = number as f64;
+        let low = (number - high as i64) as f64 + PHASE;
+        Self {
+            high: high / PLACES,
+            low: low / PLACES,
+        }
     }
 }
 
@@ -209,6 +230,11 @@ impl Exact {
         let Pair { high, low } = Pair::product(a, b);
         self.add(low);
         self.add(high);
+    }
+
+    /// A number with the same sign.
+    fn sign(&self) -> f64 {
+        self.0.last().copied().unwrap_or(0.0)
     }
 
     /// The same number with a relative error of less than 2^-100.
@@ -336,7 +362,6 @@ impl<'a> Sweep<'a> {
     fn run<const PRUNE: bool>(&mut self, root: PartId, ray: &Ray) -> Option<Hit> {
         let origin = without_dust(ray.origin).to_array().map(Pair::from);
         self.visit_all::<PRUNE>(root, origin);
-        self.remove_films();
 
         // The state at the start follows from all that is before it. A start on the surface is
         // outside, so leaving there does not count.
@@ -349,10 +374,11 @@ impl<'a> Sweep<'a> {
         if change.place > end {
             return None;
         }
-        // This is in the range, and rounding keeps it there, since both ends are an `f32`.
         let t = change.place as f64 / PLACES;
         Some(Hit {
-            t: t as f32,
+            // This is in the range, and rounding keeps it there, since both ends are an `f32`. It
+            // is rounded once. By way of `t`, it would be twice.
+            t: change.place as f32 / PLACES as f32,
             position: (ray.origin.as_dvec3() + self.dir * t).as_vec3(),
             // Adding zero removes the sign of a negated zero.
             normal: self.normal(root, origin, change).as_vec3() + Vec3::ZERO,
@@ -373,26 +399,6 @@ impl<'a> Sweep<'a> {
                 self.merge(0, second, Holds::BOTH);
             }
         }
-    }
-
-    /// Removes the pieces of the whole solid that hold one place, and then the gaps between the
-    /// others that do. Only the list as it was decides, so nothing adds up.
-    fn remove_films(&mut self) {
-        let mut kept = 0;
-        for i in (0..self.changes.len()).step_by(2) {
-            let (enter, leave) = (self.changes[i], self.changes[i + 1]);
-            if leave.place - enter.place <= FILM {
-                continue;
-            }
-            if kept > 0 && enter.place - self.changes[kept - 1].place <= FILM {
-                self.changes[kept - 1] = leave;
-            } else {
-                self.changes[kept] = enter;
-                self.changes[kept + 1] = leave;
-                kept += 2;
-            }
-        }
-        self.changes.truncate(kept);
     }
 
     /// Appends the changes of a part. Those that are out of the range may be missing, together
@@ -555,7 +561,8 @@ impl<'a> Sweep<'a> {
                     high: self.dir[i],
                     low: 0.0,
                 };
-                Pair::quotient(-origin[i] + at, dir, self.inverse[i]).place()
+                Pair::quotient(-origin[i] + at, dir, self.inverse[i])
+                    .place(PLACE_ERROR, |t| self.reaches_plane(i, at, origin[i], t))
             };
             if ins[i] >= first {
                 let place = plane(-half);
@@ -574,14 +581,60 @@ impl<'a> Sweep<'a> {
     }
 
     fn sphere<const PRUNE: bool>(&mut self, radius: f32, origin: Origin, surface_id: u16) {
-        if let Some([near, far]) = self.chord(radius, origin) {
-            self.add::<PRUNE>(surface_id, (near.place(), 0), (far.place(), 0));
+        if let Some(([near, far], error)) = self.chord(radius, origin) {
+            let near = near.place(error, |t| self.reaches_sphere(false, radius, origin, t));
+            let far = far.place(error, |t| self.reaches_sphere(true, radius, origin, t));
+            self.add::<PRUNE>(surface_id, (near, 0), (far, 0));
         }
     }
 
-    /// Where the line goes through a ball, to less than 2^-45 m.
+    /// Whether a place on the ray is at a plane across an axis or behind it. This is exact.
+    #[cold]
+    fn reaches_plane(&self, axis: usize, at: f64, origin: Pair, t: Pair) -> bool {
+        let mut past = self.coordinate(axis, origin, t);
+        past.add(-at);
+        past.sign() * self.dir[axis].signum() >= 0.0
+    }
+
+    /// Whether a place on the ray is at the first crossing of a ball or behind it, or at the
+    /// second one. The line goes through the ball. This is exact.
+    #[cold]
+    fn reaches_sphere(&self, second: bool, radius: f32, origin: Origin, t: Pair) -> bool {
+        // The squared distance from the center without that of the surface, and half its slope.
+        let (mut outside, mut slope) = (Exact::default(), Exact::default());
+        outside.add_product(f64::from(radius), -f64::from(radius));
+        for (i, origin) in origin.into_iter().enumerate() {
+            let p = self.coordinate(i, origin, t);
+            for &a in &p.0 {
+                slope.add_product(a, self.dir[i]);
+                for &b in &p.0 {
+                    outside.add_product(a, b);
+                }
+            }
+        }
+        let (outside, leaves) = (outside.sign(), slope.sign() >= 0.0);
+        if second {
+            leaves && outside >= 0.0
+        } else {
+            leaves || outside <= 0.0
+        }
+    }
+
+    /// A coordinate of a place on the ray. The digits of all factors are above 2^-200, so that
+    /// even the squares are far from the smallest `f64`.
+    fn coordinate(&self, axis: usize, origin: Pair, t: Pair) -> Exact {
+        let mut sum = Exact::default();
+        sum.add(origin.low);
+        sum.add(origin.high);
+        sum.add_product(self.dir[axis], t.low);
+        sum.add_product(self.dir[axis], t.high);
+        sum
+    }
+
+    /// Where the line goes through a ball, and a bound of the error in places. This is less than
+    /// 1/100.
     #[inline]
-    fn chord(&self, radius: f32, origin: Origin) -> Option<[Pair; 2]> {
+    fn chord(&self, radius: f32, origin: Origin) -> Option<([Pair; 2], f64)> {
         // The distances solve t² d·d + 2 t o·d + o·o - r² = 0.
         let [x, y, z] = origin;
         let along = x * self.dir.x + y * self.dir.y + z * self.dir.z;
@@ -596,10 +649,12 @@ impl<'a> Sweep<'a> {
         if under.high < -squares * SQUARE_ERROR {
             return None;
         }
-        // The error of `under`, divided by the root, has to stay below 2^-46 m. Only rays along
-        // the top of a ball need more digits.
+        // The error of `under` is divided by the root. Only rays along the top of a ball need more
+        // digits.
+        let mut error = squares * SQUARE_ERROR;
         if under.high < squares * (squares * 1e-31 + 1e-27) {
             under = self.under(radius, origin);
+            error = 0.0;
         }
         // The line misses the ball.
         if under.high <= 0.0 {
@@ -610,7 +665,9 @@ impl<'a> Sweep<'a> {
         let rest = (under.high + back.high) + (back.low + under.low);
         let root = Pair::sum(root, rest * 0.5 / root);
         let inverse = 1.0 / square;
-        Some([-root, root].map(|root| Pair::quotient(-along + root, self.square, inverse)))
+        let error = PLACE_ERROR + error * PLACES / root.high;
+        let ends = [-root, root].map(|root| Pair::quotient(-along + root, self.square, inverse));
+        Some((ends, error))
     }
 
     /// The number below the root of a ball as r² d·d - |o × d|², without an error before the
@@ -663,7 +720,8 @@ impl<'a> Sweep<'a> {
                 }
                 Shape::Sphere { radius } => {
                     // Between two places, the normal of a small ball changes.
-                    let [near, far] = self.chord(radius, origin).unwrap_or([Pair::ZERO; 2]);
+                    let chord = self.chord(radius, origin);
+                    let [near, far] = chord.map_or([Pair::ZERO; 2], |(ends, _)| ends);
                     let Pair { high, low } = if change.enters_shape { near } else { far };
                     let p = [0, 1, 2]
                         .map(|i| (origin[i] + self.dir[i] * high + self.dir[i] * low).high);

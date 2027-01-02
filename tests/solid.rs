@@ -1087,6 +1087,102 @@ fn parts_that_touch_leave_neither_a_seam_nor_a_film() {
     }
 }
 
+/// Moves a part by the exact sum of some offsets along X.
+fn along_x(parts: &mut Parts, part: PartId, offsets: &[f32]) -> PartId {
+    offsets.iter().fold(part, |part, &x| {
+        parts.moved("moved", part, Vec3::X * x).unwrap()
+    })
+}
+
+/// Points far along X, as sums of offsets. A ray from far away has one of the places where it is
+/// looked at right there. This was so for the first one until the places got plain coordinates,
+/// and is so for the others now.
+fn contacts() -> [[f32; 4]; 4] {
+    let gap = 1.0 / (1_u64 << 40) as f32;
+    let tiny = 1.0 / (1_u64 << 59) as f32;
+    let far = MAX_COORDINATE - 8.0;
+    [
+        [far, 3805.0 * gap, 3.473_926e-13, 3.445_046_8e-18],
+        [far, 3805.0 * gap, 0.375 * gap, 0.0],
+        [far, 3805.0 * gap, 0.375 * gap, tiny],
+        [far, 3805.0 * gap, 0.375 * gap, -tiny],
+    ]
+}
+
+/// A ball of radius 5/256 that a ray along X enters at the sum of the offsets, not head-on.
+fn ball_from(parts: &mut Parts, offsets: &[f32]) -> PartId {
+    let ball = parts.sphere("ball", 5.0 / 256.0).unwrap();
+    let beside = Vec3::new(3.0, 4.0, 0.0) / 256.0;
+    let ball = parts.moved("beside", ball, beside).unwrap();
+    along_x(parts, ball, offsets)
+}
+
+/// A box with edges of 4 m that is before a place on X or behind it.
+fn block_at(parts: &mut Parts, side: f32, offsets: &[f32]) -> PartId {
+    let block = parts.cuboid("block", Vec3::splat(4.0)).unwrap();
+    let block = along_x(parts, block, &[2.0 * side]);
+    along_x(parts, block, offsets)
+}
+
+#[test]
+fn a_contact_at_any_place_leaves_no_gap_in_a_thin_piece() {
+    let ray = Ray::new(Vec3::X * -MAX_COORDINATE, Vec3::X);
+    let gap = 1.0 / (1_u64 << 40) as f32;
+    for contact in contacts() {
+        let mut closer = contact;
+        let last = closer.iter().rposition(|&x| x != 0.0).unwrap();
+        closer[last] -= closer[last].abs() * f32::EPSILON;
+        // The ball touches the box, or overlaps it by the last digit of its offset.
+        for start in [contact, closer] {
+            let mut parts = Parts::new();
+            let block = block_at(&mut parts, -1.0, &contact);
+            let ball = ball_from(&mut parts, &start);
+            let both = parts.union("both", block, ball).unwrap();
+            // What is left is 3.18 pm long, around the contact.
+            let before = block_at(&mut parts, -1.0, &[1.75 * gap]);
+            let behind = block_at(&mut parts, 1.0, &[-1.75 * gap]);
+            let window = parts.intersection("window", before, behind).unwrap();
+            let window = along_x(&mut parts, window, &contact);
+            let piece = parts.intersection("piece", both, window).unwrap();
+            let hit = parts.solid(piece).unwrap().trace(&ray, 0.0, 4e6).unwrap();
+            let hit = hit.expect("3.18 pm of solid");
+            assert_eq!(
+                (hit.t, hit.normal),
+                (2.0 * MAX_COORDINATE - 8.0, Vec3::NEG_X)
+            );
+            assert_eq!(hit.surface_id, 4, "{contact:?}");
+        }
+    }
+}
+
+#[test]
+fn a_ball_and_a_box_met_at_any_place_belong_to_the_left_part() {
+    let ray = Ray::new(Vec3::X * -MAX_COORDINATE, Vec3::X);
+    for contact in contacts() {
+        let mut parts = Parts::new();
+        let ball = ball_from(&mut parts, &contact);
+        let block = block_at(&mut parts, 1.0, &contact);
+        for (left, right, is_ball) in [(ball, block, true), (block, ball, false)] {
+            let both = parts.union("both", left, right).unwrap();
+            let hit = parts.solid(both).unwrap().trace(&ray, 0.0, 4e6).unwrap();
+            let hit = hit.unwrap();
+            assert_eq!(hit.surface_id, 1, "{contact:?}");
+            assert_eq!(hit.normal.y < -0.79, is_ball, "{contact:?}, {hit:?}");
+        }
+    }
+}
+
+#[test]
+fn the_distance_of_a_hit_is_rounded_once() {
+    // The face is 58 pm behind the middle between two f32.
+    let mut parts = Parts::new();
+    let block = parts.cuboid("block", Vec3::splat(2.0)).unwrap();
+    let block = along_x(&mut parts, block, &[1.0625, 1.0 / (1_u64 << 34) as f32]);
+    let ray = Ray::new(Vec3::X * -MAX_COORDINATE, Vec3::X);
+    let hit = parts.solid(block).unwrap().trace(&ray, 0.0, 4e6).unwrap();
+    assert_eq!(hit.unwrap().t, MAX_COORDINATE + 0.125);
+}
+
 #[test]
 fn a_step_from_an_edge_leaves_all_of_its_faces() {
     let mut parts = Parts::new();
@@ -2147,6 +2243,6 @@ fn thread_count_does_not_change_a_bit() {
         crc32fast::hash(&bytes)
     };
     for threads in [1, 2, 4, 8] {
-        assert_eq!(hash(threads), 1_621_573_021, "{threads} threads");
+        assert_eq!(hash(threads), 1_691_840_252, "{threads} threads");
     }
 }

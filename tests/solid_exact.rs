@@ -495,8 +495,8 @@ fn check(case: usize, rays: usize) -> Count {
             dir: floats(line.dir),
         };
         let what = || format!("case {case}, {kind:?}, {ray:?}, {limits:?}");
-        // The documented limit is 2 pm, and the reference errs by less than 2 pm.
-        let close = 4e-12;
+        // The documented limit is 1 pm, and the reference errs by less than 2 pm.
+        let close = 3e-12;
         let exact = |t: f32| (f64::from(t) * (1_u64 << PLACE) as f64) as i128;
         let close = (close * (1_u64 << PLACE) as f64) as i128;
         let range = limits.map(exact);
