@@ -722,9 +722,9 @@ impl<'a> Sweep<'a> {
                     // Between two places, the normal of a small ball changes.
                     let chord = self.chord(radius, origin);
                     let [near, far] = chord.map_or([Pair::ZERO; 2], |(ends, _)| ends);
-                    let Pair { high, low } = if change.enters_shape { near } else { far };
-                    let p = [0, 1, 2]
-                        .map(|i| (origin[i] + self.dir[i] * high + self.dir[i] * low).high);
+                    let t = if change.enters_shape { near } else { far };
+                    // Far from a small ball, almost all digits of the product cancel.
+                    let p = [0, 1, 2].map(|i| (origin[i] + t * self.dir[i]).high);
                     let normal = DVec3::from_array(p).normalize_or_zero();
                     let cut = change.enters != change.enters_shape;
                     return if cut { -normal } else { normal };

@@ -1191,6 +1191,33 @@ fn the_distance_of_a_hit_is_rounded_once() {
 }
 
 #[test]
+fn the_normal_of_a_tiny_ball_far_away_is_against_the_ray() {
+    let along = Vec3::new(0.6, 0.8, 0.0);
+    let ray = Ray::new(along * -1_048_576.0, Vec3::new(3.0, 4.0, 0.0));
+    let power = |n: u32| 1.0 / (1_u64 << n) as f32;
+    let radius = power(19);
+    // The ray is this far below the top of the ball, so that it meets the surface at a small
+    // angle with this sine.
+    let below_top = [
+        (vec![-power(60)], power(20)),
+        (vec![power(60), -(power(60) + power(63) / 2.0)], power(22)),
+    ];
+    for (offsets, sine) in below_top {
+        let mut parts = Parts::new();
+        let mut ball = parts.sphere("ball", radius).unwrap();
+        for z in [radius].iter().chain(&offsets) {
+            ball = parts.moved("below", ball, Vec3::Z * *z).unwrap();
+        }
+        let ball = parts.moved("ahead", ball, along * power(32)).unwrap();
+        let hit = parts.solid(ball).unwrap().trace(&ray, 0.0, 2e6).unwrap();
+        let normal = hit.expect("the top of the ball").normal.as_dvec3();
+        let facing = normal.dot(ray.dir.as_dvec3());
+        let error = (facing + f64::from(sine)).abs();
+        assert!(error < 0.01 * f64::from(sine), "{offsets:?}: {facing:e}");
+    }
+}
+
+#[test]
 fn a_step_from_an_edge_leaves_all_of_its_faces() {
     let mut parts = Parts::new();
     let block = parts.cuboid("block", Vec3::splat(2.0)).unwrap();
