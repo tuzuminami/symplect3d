@@ -66,7 +66,7 @@ Both WAV files have the same bytes as those of v0.3.0.
 
 ### Linux and Windows
 
-The measurements were not repeated on Linux for this version. GitHub Actions runs the checks of [`.github/workflows`](../.github/workflows) on every pull request: formatting, tests, documentation and Clippy on Linux x86-64 with Rust 1.85.0 and stable, the tests on Windows, and the Python tests on Linux. The tests on macOS run on `main` after merges and once a day. Those runners have no GPU. One Linux job runs the GPU kernels and renders with Mesa's lavapipe, which computes on the processor; [what it shows and what it does not](gpu-verification.md#what-ci-checks-with-lavapipe). Linux ARM64 and Intel Macs remain untested.
+The measurements were not repeated on Linux for this version. GitHub Actions runs the checks of [`.github/workflows`](../.github/workflows) on every pull request: formatting, tests, documentation and Clippy on Linux x86-64 with Rust 1.85.0 and stable, the tests on Windows, and the Python tests on Linux. The default tests and the Python tests of the modeling benchmark run on macOS on `main` after merges and once a day. Those runners have no GPU. One Linux job runs the GPU kernels and renders with Mesa's lavapipe, which computes on the processor; [what it shows and what it does not](gpu-verification.md#what-ci-checks-with-lavapipe). Linux ARM64 and Intel Macs remain untested.
 
 On any platform, `cargo test --lib portable` checks that sines, exponentials and powers return the bits of the reference values.
 

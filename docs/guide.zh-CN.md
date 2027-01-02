@@ -66,7 +66,7 @@
 
 ### Linux 与 Windows
 
-本版本没有在 Linux 上重新测量。GitHub Actions 会在每个 Pull Request 上运行 [`.github/workflows`](../.github/workflows) 中的检查：在 Linux x86-64 上使用 Rust 1.85.0 和 stable 进行格式、测试、文档和 Clippy 检查，在 Windows 上运行测试，并在 Linux 上运行 Python 测试。macOS 上的测试在合并到 `main` 后以及每天运行一次。这些运行环境没有 GPU。其中一个 Linux 任务使用在 CPU 上计算的 Mesa lavapipe 运行 GPU 内核和渲染（[能说明什么、不能说明什么](gpu-verification.zh-CN.md#ci-使用-lavapipe-检查的内容)）。Linux ARM64 和 Intel Mac 尚未测试。
+本版本没有在 Linux 上重新测量。GitHub Actions 会在每个 Pull Request 上运行 [`.github/workflows`](../.github/workflows) 中的检查：在 Linux x86-64 上使用 Rust 1.85.0 和 stable 进行格式、测试、文档和 Clippy 检查，在 Windows 上运行测试，并在 Linux 上运行 Python 测试。默认测试和建模基准测试的 Python 测试在合并到 `main` 后以及每天在 macOS 上运行一次。这些运行环境没有 GPU。其中一个 Linux 任务使用在 CPU 上计算的 Mesa lavapipe 运行 GPU 内核和渲染（[能说明什么、不能说明什么](gpu-verification.zh-CN.md#ci-使用-lavapipe-检查的内容)）。Linux ARM64 和 Intel Mac 尚未测试。
 
 在任一平台运行 `cargo test --lib portable`，即可检查正弦、指数和幂函数返回的比特是否与参考值相同。
 

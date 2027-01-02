@@ -518,7 +518,7 @@ class EngineTest(Folder):
         self.assertIn('file-write* (subpath "/cache")', engines.sandbox_profile(
             own, own / "box", Path("/bin/x"), Path("/cache"), share_cache=True))
 
-    @unittest.skipUnless(engines.SANDBOX.exists(), "needs the sandbox of macOS")
+    @unittest.skipUnless(sys.platform == "darwin", "needs the sandbox of macOS")
     def test_the_sandbox_confines_a_program(self):
         own, other = self.root / "own", self.root / "other"
         (own / "box").mkdir(parents=True), other.mkdir()

@@ -151,9 +151,10 @@ checks as pending and irrelevant checks as inapplicable with a reason.
 | Python scripts / Linux | Python 3.10 unit tests |
 | GPU on lavapipe / Linux | GPU tests, particle bits and parity on a software driver |
 
-The [macOS workflow](../.github/workflows/macos.yml) runs the default tests on
-`main` after merges and daily, not on pull requests. Check its latest run after
-a merge.
+The [macOS workflow](../.github/workflows/macos.yml) runs the default tests and
+`scripts/test_model_bench.py` on `main` after merges and daily, not on pull
+requests. No other job runs the sandbox test of that file. Check the latest run
+after a merge.
 
 CI runs GPU code only on Mesa's lavapipe, a software driver. Behavior on real
 GPUs, image quality and speed require separate evidence.
