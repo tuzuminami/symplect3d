@@ -203,6 +203,51 @@ fn tangle(parts: &mut Parts, seed: &mut u64, count: u32) -> PartId {
     made.unwrap_or_else(|_| parts.union("all", a, b).unwrap())
 }
 
+/// Like [tangle], with every kind of shape and with edges on most of the booleans.
+fn soft_tangle(parts: &mut Parts, seed: &mut u64, count: u32) -> PartId {
+    let edge = |seed: &mut u64, most: f32| {
+        let size = between(seed, most * 0.1, most);
+        if random(seed) % 2 == 0 {
+            Edge::Chamfer(size)
+        } else {
+            Edge::Bevel(size)
+        }
+    };
+    if count == 1 {
+        let (r, s) = (between(seed, 0.1, 0.9), between(seed, 0.2, 1.8));
+        let shape = match random(seed) % 6 {
+            0 => parts.cuboid("box", Vec3::new(r, s, 1.0)),
+            1 => {
+                let edge = edge(seed, r.min(s) * 0.45);
+                parts.cuboid_with_edge("soft box", Vec3::new(r, s, 1.0), edge)
+            }
+            2 => parts.sphere("ball", r),
+            3 => parts.cylinder("cylinder", r, s),
+            4 => {
+                let (a, b) = (vector(seed, 0.8), vector(seed, 0.8));
+                parts.capsule("capsule", a, b, r * 0.5)
+            }
+            _ => parts.torus("torus", s, r.min(s * 0.9)),
+        };
+        let offset = vector(seed, 1.0);
+        return parts.moved("moved", shape.unwrap(), offset).unwrap();
+    }
+    let a = soft_tangle(parts, seed, count - count / 2);
+    let b = soft_tangle(parts, seed, count / 2);
+    let edge = (random(seed) % 4 != 0).then(|| edge(seed, 0.5));
+    let made = match (random(seed) % 5, edge) {
+        (0, None) => parts.intersection("both", a, b),
+        (0, Some(edge)) => parts.intersection_with_edge("both", a, b, edge),
+        (1, None) => parts.difference("rest", a, b),
+        (1, Some(edge)) => parts.difference_with_edge("rest", a, b, edge),
+        _ => Err(SolidError::Empty),
+    };
+    made.unwrap_or_else(|_| match edge {
+        None => parts.union("all", a, b).unwrap(),
+        Some(edge) => parts.union_with_edge("all", a, b, edge).unwrap(),
+    })
+}
+
 /// Every bit of a hit.
 fn bits(hit: Result<Option<Hit>, SolidError>) -> Option<([u32; 7], u16)> {
     hit.unwrap().map(|hit| {
@@ -1090,7 +1135,12 @@ mod close_places {
             let end = 4.2e6;
             let list = crossings::<true>(&built.parts, built.root, &ray, end);
             let all = crossings::<false>(&built.parts, built.root, &ray, end);
-            assert_eq!(list, all, "case {case}");
+            // What is before the range only tells whether the ray begins inside.
+            let in_range = |list: &[(i64, u16)]| {
+                let (before, rest) = list.split_at(list.partition_point(|change| change.0 < 0));
+                (before.len() % 2, rest.to_vec())
+            };
+            assert_eq!(in_range(&list), in_range(&all), "case {case}");
             let holds = |tree: &Tree, steps: i128| {
                 (0..8).all(|above| tree.holds(&|i| contacts[i].holds(dir, steps, above)))
             };
@@ -1499,5 +1549,699 @@ fn measure_pruning() {
                 }
             }
         });
+    }
+}
+
+/// A ray from a few meters away, or from nearby, to a place near the origin.
+fn aimed(seed: &mut u64) -> Ray {
+    loop {
+        let (origin, target) = (vector(seed, 5.0), vector(seed, 1.2));
+        if origin.distance(target) > 0.1 {
+            return Ray::new(origin, (target - origin).normalize());
+        }
+    }
+}
+
+#[test]
+fn the_search_finds_the_same_places_as_the_formulas() {
+    let mut seed = 30;
+    let mut found = 0;
+    for case in 0..60 {
+        let mut parts = Parts::new();
+        let size = [1e-3, 0.05, 1.0, 300.0][case % 4];
+        let part = if case % 8 < 4 {
+            parts.sphere("ball", size * between(&mut seed, 0.3, 1.0))
+        } else {
+            let size = vector(&mut seed, size).abs() + Vec3::splat(size * 0.1);
+            parts.cuboid("box", size)
+        };
+        let far = vector(&mut seed, [0.0, 1.0, 1000.0, 1e5][case / 4 % 4]);
+        let part = parts.moved("moved", part.unwrap(), far).unwrap();
+        let bounds = parts.node(part).bounds;
+        for i in 0..40 {
+            let target = far + vector(&mut seed, size * 0.7);
+            let mut dir = vector(&mut seed, 1.0);
+            if i % 5 == 0 {
+                // No face is in the way of an exact comparison, since the target is random.
+                dir[i / 5 % 3] = 0.0;
+            }
+            let dir = dir.normalize();
+            let away = [0.0, 1.0, 1000.0][i % 3];
+            let ray = Ray::new(target - dir * away, dir);
+            let exact = crossing::crossings::<false>(&parts, part, &ray, f32::INFINITY);
+            let searched = crossing::searched(&parts, part, &ray);
+            assert_eq!(searched, exact, "{ray:?} {bounds:?}");
+            found += exact.len();
+        }
+    }
+    assert!(found > 1500, "{found}");
+}
+
+#[test]
+fn curved_shapes_that_touch_at_a_place_leave_neither_a_gap_nor_a_film() {
+    let mut parts = Parts::new();
+    let size = Vec3::splat(2.0);
+    let end = Vec3::Z * 0.5;
+    let shapes = [
+        parts.cuboid("box", size).unwrap(),
+        parts.sphere("ball", 1.0).unwrap(),
+        parts.cylinder("cylinder", 1.0, 2.0).unwrap(),
+        parts.capsule("capsule", -end, end, 0.5).unwrap(),
+        parts
+            .cuboid_with_edge("a", size, Edge::Chamfer(0.25))
+            .unwrap(),
+        parts
+            .cuboid_with_edge("b", size, Edge::Bevel(0.25))
+            .unwrap(),
+    ];
+    for a in shapes {
+        for b in shapes {
+            let below = parts.moved("below", a, Vec3::NEG_Z).unwrap();
+            let above = parts.moved("above", b, Vec3::Z).unwrap();
+            let all = parts.union("all", below, above).unwrap();
+            // The plane between the two parts is exactly at a place of the ray, or next to one.
+            for number in [0, 1, 2, 6, 77, 4_096, 1_234_567] {
+                for eighths in [2, 3, 4] {
+                    let before = (number * 8 + eighths) as f32 / (1_u64 << 43) as f32;
+                    for side in [1.0, -1.0] {
+                        let ray = Ray::new(Vec3::Z * (-before * side), Vec3::Z * side);
+                        let touch = number + i64::from(eighths == 4);
+                        let places = |part| {
+                            let all = crossing::crossings::<false>(&parts, part, &ray, 9.0);
+                            all.iter().map(|change| change.0).collect::<Vec<_>>()
+                        };
+                        let [first, last] = [below, above].map(places);
+                        let (first, last) = if side > 0.0 {
+                            (first, last)
+                        } else {
+                            (last, first)
+                        };
+                        let what = parts.node(a).shape;
+                        assert_eq!((first.len(), last.len()), (2, 2), "{what:?}");
+                        assert_eq!((first[1], last[0]), (touch, touch), "{what:?}");
+                        assert_eq!(places(all), [first[0], last[1]], "{what:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn pruning_changes_no_bit_of_soft_solids() {
+    let mut seed = 31;
+    let (mut hits, mut edges) = (0, 0);
+    for case in 0..150 {
+        let mut parts = Parts::new();
+        let root = soft_tangle(&mut parts, &mut seed, 1 + case % 12);
+        let shift = vector(&mut seed, [0.0, 1.0, 1000.0][case as usize % 3]);
+        let root = parts.moved("shifted", root, shift).unwrap();
+        let solid = parts.solid(root).unwrap();
+        for _ in 0..100 {
+            let p = shift + vector(&mut seed, 5.0);
+            let (pruned, whole) = (solid.field_at::<true>(p), solid.field_at::<false>(p));
+            assert_eq!(pruned.value.to_bits(), whole.value.to_bits(), "{p}");
+            assert_eq!(pruned, whole, "{p}");
+        }
+        for i in 0..25 {
+            let mut ray = aimed(&mut seed);
+            ray.origin += shift;
+            if i % 5 == 0 {
+                ray.dir = Vec3::AXES[i / 5 % 3];
+            }
+            let (from, to) = (between(&mut seed, 0.0, 2.0), between(&mut seed, 2.0, 12.0));
+            let pruned = solid.trace_with::<true>(&ray, from, to);
+            let whole = solid.trace_with::<false>(&ray, from, to);
+            assert_eq!(bits(pruned), bits(whole), "{ray:?} from {from} to {to}");
+            if let Some(hit) = pruned.unwrap() {
+                hits += 1;
+                let source = solid.provenance(hit.surface_id).unwrap();
+                edges += u32::from(source.between.is_some());
+            }
+        }
+    }
+    assert!(hits > 500 && edges > 100, "{hits} hits, {edges} on edges");
+}
+
+#[test]
+fn boxes_hold_soft_solids_and_bound_their_values() {
+    let mut seed = 32;
+    let (mut outside, mut filled) = (0, 0);
+    for case in 0..120 {
+        let mut parts = Parts::new();
+        soft_tangle(&mut parts, &mut seed, 1 + case % 8);
+        for i in 0..parts.nodes.len() {
+            let node = &parts.nodes[i];
+            let (index, stamp) = (i as u32, node.stamp);
+            let id = PartId { index, stamp };
+            for i in 0..50 {
+                let p = vector(&mut seed, [1.5, 4.0][i % 2]);
+                let sample = parts.sample::<false>(id, p, 1);
+                let value = sample.dist;
+                assert!(node.least_value(p) <= value, "{p} in {node:?}");
+                let largest = p.abs().max_element();
+                let most = node.growth * (largest + node.extent);
+                assert!(value.abs() <= most, "{p}: {value} in {node:?}");
+                if value < 0.0 {
+                    let Aabb { min, max } = node.bounds;
+                    assert!(min.cmple(p).all() && p.cmple(max).all(), "{p} in {node:?}");
+                    if matches!(node.shape, Shape::Edged(Boolean::Union, ..)) {
+                        filled += u32::from(sample.surface_id == node.surfaces);
+                    }
+                }
+                outside += u32::from(node.least_value(p) > 0.0);
+            }
+        }
+    }
+    assert!(outside > 5_000 && filled > 50, "{outside} {filled}");
+}
+
+#[test]
+fn the_search_takes_few_steps_for_grazing_rays() {
+    let mut parts = Parts::new();
+    let plate = parts.cuboid("plate", Vec3::new(4.0, 4.0, 1.0)).unwrap();
+    let post = parts.cylinder("post", 0.5, 3.0).unwrap();
+    let make = [Edge::Chamfer(0.25), Edge::Bevel(0.25)];
+    let size = Vec3::new(2.0, 2.0, 2.0);
+    let mut solids = vec![
+        parts.cylinder("cylinder", 1.0, 2.0).unwrap(),
+        parts.torus("torus", 1.0, 0.25).unwrap(),
+        parts
+            .capsule("capsule", -Vec3::ONE, Vec3::ONE, 0.5)
+            .unwrap(),
+    ];
+    for edge in make {
+        solids.push(parts.cuboid_with_edge("block", size, edge).unwrap());
+        solids.push(parts.union_with_edge("all", plate, post, edge).unwrap());
+        solids.push(
+            parts
+                .difference_with_edge("rest", plate, post, edge)
+                .unwrap(),
+        );
+    }
+    let mut seed = 33;
+    let mut most = 0;
+    for part in solids {
+        let solid = parts.solid(part).unwrap();
+        for i in 0..80 {
+            let aimed = aimed(&mut seed);
+            let hit = solid.trace(&aimed, 0.0, 99.0).unwrap();
+            let Some(hit) = hit else { continue };
+            // Along the surface at a hit: as close as the rounding allows, or less so.
+            let along = hit.normal.cross(vector(&mut seed, 1.0)).normalize();
+            let lift = [0.0, 1e-7, -1e-7, 1e-4, -1e-4][i % 5];
+            let origin = hit.position + hit.normal * lift - along * 3.0;
+            let steps = crossing::count_steps(&parts, part, &Ray::new(origin, along), 99.0);
+            most = most.max(steps);
+            // Where the ray runs along the surface, the whole line counts, and not only its range.
+            assert!(steps < 4000, "{steps} steps in {:?}", parts.node(part));
+        }
+    }
+    // Exactly along flat faces, and touching round ones in one point or two.
+    for part in 0..parts.nodes.len() {
+        let (index, stamp) = (part as u32, parts.nodes[part].stamp);
+        let id = PartId { index, stamp };
+        for (i, side) in [0.5, 1.0, 0.75, 1.25, 0.25].into_iter().enumerate() {
+            let axis = |k: usize| Vec3::AXES[k % 3];
+            for k in 0..3 {
+                let origin = axis(k) * side + axis(k + 1) * 0.3 - axis(k + 2) * 5.0;
+                let ray = Ray::new(origin, axis(k + 2));
+                let steps = crossing::count_steps(&parts, id, &ray, 99.0);
+                most = most.max(steps);
+                assert!(steps < 6000, "{i}: {steps} steps in {:?}", parts.node(id));
+            }
+        }
+    }
+    println!("at most {most} steps");
+}
+
+#[test]
+fn what_is_deep_inside_a_bevel_is_not_skipped() {
+    let mut seed = 34;
+    let mut deep = 0;
+    for case in 0..60 {
+        let mut parts = Parts::new();
+        let size = between(&mut seed, 1.5, 2.5);
+        let radius = between(&mut seed, 0.05, 0.5);
+        let a = parts.cuboid("one", Vec3::splat(size + 2.0 * radius));
+        // Where two equal faces meet, a bevel is deeper than both of them by almost its radius.
+        let b = [(); 2].map(|()| parts.cuboid("two", Vec3::splat(size)).unwrap());
+        let b = parts.union_with_edge("twice", b[0], b[1], Edge::Bevel(radius));
+        let (a, b) = (a.unwrap(), b.unwrap());
+        let cut = parts.cuboid("cut", Vec3::new(size, size, 0.25)).unwrap();
+        let edge = [Edge::Chamfer(1.0), Edge::Bevel(1.0)][case % 2];
+        let roots = [(a, b), (b, a)].map(|(a, b)| {
+            let all = parts.union("all", a, b).unwrap();
+            parts.difference_with_edge("rest", all, cut, edge).unwrap()
+        });
+        for _ in 0..20 {
+            let to = vector(&mut seed, 0.9);
+            let ray = Ray::new(to * Vec3::new(1.0, 1.0, 0.0), Vec3::Z + to * 0.2);
+            let places = |root, pruned| {
+                let found = if pruned {
+                    crossing::crossings::<true>(&parts, root, &ray, 9.0)
+                } else {
+                    crossing::crossings::<false>(&parts, root, &ray, 9.0)
+                };
+                // Before the start, only the state counts and not the place.
+                let places = found.into_iter().map(|(place, _)| place);
+                places.filter(|&place| place >= 0).collect()
+            };
+            let first: Vec<i64> = places(roots[0], false);
+            for (root, pruned) in [(roots[0], true), (roots[1], false), (roots[1], true)] {
+                assert_eq!(places(root, pruned), first, "{case}: {ray:?}, {pruned}");
+            }
+            deep += u32::from(!first.is_empty());
+        }
+    }
+    assert!(deep > 500, "{deep} rays");
+}
+
+/// Blocks and cylinders whose faces and strips meet along straight lines.
+fn flush_blocks(parts: &mut Parts) -> PartId {
+    let v = Vec3::new;
+    let edge = Edge::Chamfer;
+    let post = parts.cylinder("post", 0.75, 1.5).unwrap();
+    let bar = parts.cuboid("bar", v(2.0, 1.0, 1.0)).unwrap();
+    let mut block = |size: Vec3, width: f32, offset: Vec3| {
+        let part = parts.cuboid_with_edge("block", size, edge(width)).unwrap();
+        parts.moved("moved", part, offset).unwrap()
+    };
+    let first = block(v(1.5, 1.5, 0.5), 0.125, v(-0.75, 1.0, 0.0));
+    let second = block(v(2.0, 2.0, 1.5), 0.375, v(-0.5, -0.75, 0.5));
+    let third = block(v(1.0, 0.5, 0.5), 0.125, v(-1.0, -0.25, -1.0));
+    let cut = block(v(1.0, 1.5, 2.0), 0.25, v(0.25, -0.5, -0.75));
+    let post = parts.moved("moved", post, v(-0.5, 0.5, -0.75)).unwrap();
+    let bar = parts.moved("moved", bar, v(-0.5, -0.75, -1.0)).unwrap();
+    let all = [post, second, bar, third]
+        .into_iter()
+        .fold(first, |a, b| parts.union("all", a, b).unwrap());
+    let rest = parts.difference_with_edge("rest", all, cut, edge(0.25));
+    rest.unwrap()
+}
+
+/// Cylinders whose strips hold the ray but turn around it.
+fn twisted_strips(parts: &mut Parts) -> PartId {
+    let v = Vec3::new;
+    let edge = Edge::Chamfer(0.25);
+    let block = parts.cuboid("block", v(0.5, 0.5, 1.5)).unwrap();
+    let wall = parts.cuboid_with_edge("wall", v(0.5, 2.0, 2.0), Edge::Chamfer(0.125));
+    let wall = parts.moved("moved", wall.unwrap(), v(-0.75, 0.75, -0.75));
+    let wall = wall.unwrap();
+    let mut post = |radius: f32, height: f32, offset: Vec3| {
+        let part = parts.cylinder("post", radius, height).unwrap();
+        parts.moved("moved", part, offset).unwrap()
+    };
+    let first = post(0.5, 1.5, v(-0.25, 0.75, 1.0));
+    let second = post(0.5, 2.0, v(0.0, 0.5, 0.5));
+    let hole = post(0.25, 1.0, v(0.0, 1.0, 0.25));
+    let third = post(0.75, 1.0, v(0.5, 0.25, 0.5));
+    let all = parts.moved("moved", block, v(0.25, 0.0, 0.5)).unwrap();
+    let all = parts.union_with_edge("all", all, first, edge).unwrap();
+    let all = parts.union_with_edge("all", all, second, edge).unwrap();
+    let all = parts.difference_with_edge("all", all, hole, edge).unwrap();
+    let all = parts.union_with_edge("all", all, third, edge).unwrap();
+    parts.union("all", all, wall).unwrap()
+}
+
+#[test]
+fn the_search_ends_where_a_strip_is_zero_along_the_ray() {
+    let v = Vec3::new;
+    let mut parts = Parts::new();
+    // In the wall of this tube, the distances to both sides add up to the width of the edge.
+    let post = parts.cylinder("post", 1.0, 2.0).unwrap();
+    let hole = parts.cylinder("hole", 0.5, 4.0).unwrap();
+    let tube = parts.difference_with_edge("tube", post, hole, Edge::Chamfer(0.5));
+    let tube = tube.unwrap();
+    let blocks = flush_blocks(&mut parts);
+    let twisted = twisted_strips(&mut parts);
+    for (part, origin, dir, most) in [
+        (tube, v(-3.0, 0.3, 0.2), v(1.0, 0.1, 0.05), 300),
+        (blocks, v(-0.75, -1.25, -0.5), v(1.0, 0.0, 1.0), 1_000),
+        (blocks, v(0.25, 0.5, -1.25), v(-1.0, -1.0, 1.0), 5_000),
+        (twisted, v(1.5, 0.75, -0.25), v(-1.0, 0.0, 0.0), 5_500),
+    ] {
+        let ray = Ray::new(origin, dir.normalize());
+        let steps = crossing::count_steps(&parts, part, &ray, 9.0);
+        println!("{steps} steps");
+        assert!(steps <= most, "{steps} steps for {ray:?}");
+    }
+}
+
+#[test]
+fn surfaces_around_a_ray_count_in_every_range_and_order() {
+    let mut parts = Parts::new();
+    let mut posts = |centers: &[(f32, f32)], z: f32| -> Vec<PartId> {
+        let post = |&(x, y): &(f32, f32)| {
+            // All of these touch the ray along a line, and the radius is a whole number.
+            let radius = (x * x + y * y).sqrt();
+            let post = parts.cylinder("post", radius, 2.0).unwrap();
+            parts.moved("moved", post, Vec3::new(x, y, z)).unwrap()
+        };
+        centers.iter().map(post).collect()
+    };
+    let right = [
+        (3.0, 4.0),
+        (3.0, -4.0),
+        (4.0, 3.0),
+        (4.0, -3.0),
+        (5.0, 12.0),
+        (5.0, -12.0),
+        (12.0, 5.0),
+        (12.0, -5.0),
+    ];
+    let first = posts(&right, 0.0);
+    // Each of these groups leaves a sector next to the ray open.
+    let second = posts(&[(24.0, 7.0), (-40.0, -9.0)], 5.0);
+    let third = posts(&right.map(|(x, y)| (-x, y)), 0.0);
+    let ray = Ray::new(Vec3::NEG_Z * 2.0, Vec3::Z);
+    let mut check = |groups: &[&[PartId]], spans: &[(f32, f32)]| {
+        let mut all = groups.concat();
+        for _ in 0..all.len() {
+            all.rotate_left(1);
+            let union = join(&mut parts, &all);
+            let solid = parts.solid(union).unwrap();
+            for start in [0.0, 1.0, 2.0, 2.5, 5.0, 7.0] {
+                // The ray may enter right at the start, but not leave there.
+                let ends = spans
+                    .iter()
+                    .flat_map(|&(a, b)| [(a, a >= start), (b, b > start)]);
+                let hit = ends.into_iter().find(|end| end.1).map(|end| end.0);
+                let on = bits(solid.trace_with::<true>(&ray, start, 10.0));
+                let off = bits(solid.trace_with::<false>(&ray, start, 10.0));
+                assert_eq!(on, off, "{} parts from {start}", all.len());
+                let found = on.map(|(hit, _)| f32::from_bits(hit[0]));
+                assert_eq!(found, hit, "{} parts from {start}", all.len());
+            }
+        }
+    };
+    check(&[&first], &[]);
+    check(&[&second], &[]);
+    check(&[&first, &second], &[]);
+    // Together, both sides leave nothing open.
+    check(&[&first, &third], &[(1.0, 3.0)]);
+    check(&[&first, &third, &second], &[(1.0, 3.0)]);
+}
+
+#[test]
+fn a_hole_slightly_off_the_center_takes_few_steps() {
+    let v = Vec3::new;
+    let edge = Edge::Chamfer(0.5);
+    let small = |exponent: i32| (0..exponent).fold(1.0_f32, |x, _| x * 0.5);
+    let mut cases = vec![(0.5, Vec3::ZERO), (0.49999997, Vec3::ZERO)];
+    for exponent in [60, 58, 55, 50, 45, 40, 35, 30, 25, 20, 10] {
+        let off = small(exponent);
+        cases.extend([(0.5, v(0.0, off, 0.0)), (0.5, v(-off, off, 0.0))]);
+        cases.push((0.49999997, v(0.0, off, 0.0)));
+    }
+    for (radius, off) in cases {
+        let mut parts = Parts::new();
+        let post = parts.cylinder("post", 1.0, 2.0).unwrap();
+        let hole = parts.cylinder("hole", radius, 4.0).unwrap();
+        let hole = parts.moved("hole", hole, off).unwrap();
+        let tube = parts.difference_with_edge("tube", post, hole, edge);
+        let tube = tube.unwrap();
+        for (origin, dir, limit) in [
+            (v(0.625, 0.375, 0.0), Vec3::X, 400),
+            (v(0.625, 0.375, 0.0), Vec3::Y, 400),
+            (v(-3.0, 0.3, 0.2), v(1.0, 0.1, 0.05), 1_200),
+            // Along the axis, all of the wall is a surface.
+            (v(0.625, 0.375, -3.0), Vec3::Z, 2_000),
+        ] {
+            let ray = Ray::new(origin, dir.normalize());
+            let steps = [1e-6, 2e-6, 4e-6, 9.0]
+                .map(|t_max| crossing::count_steps(&parts, tube, &ray, t_max));
+            println!("{radius} {:e} {dir}: {steps:?}", off.y);
+            let most = steps.into_iter().max().unwrap();
+            assert!(most <= limit, "{radius} {off:?} {dir}: {most} steps");
+        }
+    }
+}
+
+#[test]
+fn a_long_slanted_capsule_keeps_its_axis() {
+    let mut parts = Parts::new();
+    // No `f64` holds the difference of the two ends in x.
+    let (short, long) = (2.0_f32.powi(-35), 2.0_f32.powi(19));
+    let (a, b) = (Vec3::new(short, 0.0, 0.0), Vec3::new(long, long, 0.0));
+    let origin = Vec3::new(long / 2.0, long / 2.0, 0.0);
+    for (a, b) in [(a, b), (b, a)] {
+        let part = parts.capsule("capsule", a, b, 0.125).unwrap();
+        let found = crossing::searched(&parts, part, &Ray::new(origin, Vec3::X));
+        let [(near, _), (far, _)] = found[..] else {
+            panic!("{found:?}");
+        };
+        // The axis is half of the short length away from the origin of the ray, or 16 places.
+        assert!((31..=33).contains(&(near + far)), "{near} and {far}");
+        let width = (far - near) as f64 / (1_u64 << 40) as f64;
+        assert!((width - 0.25 * 2.0_f64.sqrt()).abs() < 2e-12, "{width}");
+    }
+}
+
+/// A gap that opens next to the line y = 0, z = 1/8 times the scale, where the face of a chamfer
+/// turns away from a rod. A block fills the other side of the line.
+fn gap_by_a_strip(parts: &mut Parts, side: f32, scale: f32) -> PartId {
+    let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z) * scale;
+    let mut post = |y: f32| {
+        let post = parts.cylinder("post", 0.75 * scale, 2.0 * scale).unwrap();
+        parts.moved("moved", post, v(0.0, y, 0.0)).unwrap()
+    };
+    let (one, other) = (post(-0.5 * side), post(0.5 * side));
+    let one = parts
+        .difference_with_edge("one", one, other, Edge::Chamfer(0.75 * scale))
+        .unwrap();
+    let plate = parts.cuboid("plate", v(6.0, 6.0, 1.0)).unwrap();
+    let plate = parts.moved("plate", plate, v(0.0, 0.0, -0.5)).unwrap();
+    let strip = parts
+        .union_with_edge("strip", one, plate, Edge::Chamfer(0.5 * scale))
+        .unwrap();
+    let center = |x: f32| v(x, 0.375 * side, 0.625);
+    let rod = parts
+        .capsule("rod", center(-4.0), center(4.0), 0.625 * scale)
+        .unwrap();
+    let block = parts.cuboid("block", v(8.0, 3.0, 8.0)).unwrap();
+    let block = parts
+        .moved("block", block, v(0.0, -1.5 * side, 0.0))
+        .unwrap();
+    let all = parts.union("all", strip, rod).unwrap();
+    parts.union("all", block, all).unwrap()
+}
+
+/// The same with a ball far away from the gap.
+fn gap_next_to_a_ball(parts: &mut Parts, side: f32) -> PartId {
+    let all = gap_by_a_strip(parts, side, 1.0);
+    let ball = parts.sphere("ball", 0.1).unwrap();
+    let ball = parts
+        .moved("ball", ball, Vec3::new(3.0, 0.05, 0.125))
+        .unwrap();
+    parts.union("all", ball, all).unwrap()
+}
+
+#[test]
+fn a_gap_that_opens_has_the_surface_that_turns_away() {
+    // The ball is 1, the block 2, the posts 3 and 4, their chamfer 5 and the plate 6.
+    let strip = 7;
+    for side in [1.0, -1.0] {
+        let mut parts = Parts::new();
+        let all = gap_next_to_a_ball(&mut parts, side);
+        let solid = parts.solid(all).unwrap();
+        let gap = 7.0_f32.sqrt() / 6.0;
+        for dir in [Vec3::X, Vec3::NEG_X] {
+            // The ray goes out where the gap opens, and in where it closes.
+            for (from, to) in [(-0.75, -gap), (-0.4, gap)] {
+                let ray = Ray::new(0.125 * Vec3::Z + dir * from, dir);
+                let whole = solid.trace_with::<false>(&ray, 0.0, 5.0).unwrap();
+                let hit = whole.unwrap();
+                assert!((hit.t - (to - from)).abs() < 1e-6, "{hit:?}");
+                assert_eq!(hit.surface_id, strip, "{side} {ray:?}: {hit:?}");
+                // There, the face of the chamfer falls by 3/4, as the rod does.
+                let apart = hit.normal - Vec3::new(0.0, 0.6 * side, 0.8);
+                assert!(apart.length() < 1e-6, "{hit:?}");
+                for found in [
+                    solid.trace_with::<true>(&ray, 0.0, 0.9),
+                    solid.trace_with::<true>(&ray, 0.0, 2.0),
+                    solid.trace_with::<true>(&ray, 0.0, 5.0),
+                    solid.trace_with::<false>(&ray, 0.0, 2.0),
+                ] {
+                    assert_eq!(bits(found), bits(Ok(whole)), "{side} {ray:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ray_in_the_face_between_two_parts_hits_one_that_begins() {
+    // The ray runs along an edge of a step until two boxes begin that touch in a face with the ray
+    // in it.
+    for (up, across) in [(Vec3::Y, Vec3::Z), (Vec3::Z, Vec3::Y)] {
+        for quarter in 0..4 {
+            check_face_between_parts(up, across, quarter, Vec3::X);
+            check_face_between_parts(up, across, quarter, Vec3::NEG_X);
+        }
+    }
+}
+
+fn check_face_between_parts(up: Vec3, across: Vec3, quarter: u8, dir: Vec3) {
+    let signs = [quarter & 1, quarter >> 1].map(|bit| f32::from(bit) * 2.0 - 1.0);
+    let corner = up * signs[0] + across * signs[1];
+    let mut parts = Parts::new();
+    let mut place = |name: &str, size: Vec3, at: Vec3| {
+        let part = parts.cuboid(name, size).unwrap();
+        parts.moved(name, part, at).unwrap()
+    };
+    let step = place("step", Vec3::ONE, 0.5 * (corner - Vec3::X));
+    let [lower, upper] =
+        [-0.5, 0.5].map(|by| place("half", Vec3::ONE + across, 0.5 * Vec3::X + by * up));
+    let all = parts.union("all", lower, upper).unwrap();
+    let all = parts.union("all", step, all).unwrap();
+    let ball = parts.sphere("ball", 0.1).unwrap();
+    let ball = parts.moved("ball", ball, 3.0 * dir + 0.05 * up).unwrap();
+    let all = parts.union("all", ball, all).unwrap();
+    let solid = parts.solid(all).unwrap();
+    let ray = Ray::new(-0.5 * dir, dir);
+    let whole = solid.trace_with::<false>(&ray, 0.0, 5.0).unwrap();
+    let hit = whole.unwrap();
+    assert_eq!((hit.t, hit.normal), (0.5, Vec3::NEG_X), "{corner} {ray:?}");
+    // The ball is 1 and the step 2.
+    assert!(
+        [3, 4].contains(&hit.surface_id),
+        "{corner} {ray:?}: {hit:?}"
+    );
+    for range in [0.75, 2.0, 5.0] {
+        let found = solid.trace_with::<true>(&ray, 0.0, range);
+        assert_eq!(bits(found), bits(Ok(whole)), "{corner} {ray:?} {range}");
+    }
+}
+
+/// The ray of the next tests. Where it goes out, the gap opens so slowly that it takes more than
+/// 100,000 places until it is wide enough to be seen.
+fn ray_to_a_large_gap() -> Ray {
+    Ray::new(Vec3::new(-28_898.662, 0.0, 8192.0), Vec3::X)
+}
+
+/// The number of the place where the ray goes out in a range that begins at 0, with and without
+/// pruning. An `f32` would hide small differences.
+fn places_of_the_gap(parts: &Parts, part: PartId, to: f32) -> [Option<(i64, u16)>; 2] {
+    let ray = ray_to_a_large_gap();
+    let lists = [
+        crossing::crossings::<true>(parts, part, &ray, to),
+        crossing::crossings::<false>(parts, part, &ray, to),
+    ];
+    lists.map(|list| list.into_iter().find(|&(place, _)| place > 0))
+}
+
+#[test]
+fn a_slow_gap_opens_at_the_same_place_in_every_range() {
+    let mut parts = Parts::new();
+    let all = gap_by_a_strip(&mut parts, 1.0, 65_536.0);
+    let solid = parts.solid(all).unwrap();
+    let ray = ray_to_a_large_gap();
+    let whole = solid.trace_with::<false>(&ray, 0.0, 0.1).unwrap();
+    let t = whole.unwrap().t;
+    // The chamfer is as steep as the rod at x = -65,536 sqrt(7) / 6.
+    let gap = 28_898.662_109_375 - 65_536.0 * 7.0_f64.sqrt() / 6.0;
+    assert!((f64::from(t) - gap).abs() < 1e-6, "{t}, not {gap}");
+    let check = |from: f32, to: f32| {
+        // A crossing between two values of `f32` is in the range that holds its own place.
+        let [on, off] = [
+            solid.trace_with::<true>(&ray, from, to),
+            solid.trace_with::<false>(&ray, from, to),
+        ]
+        .map(bits);
+        assert_eq!(on, off, "{from} to {to}");
+        on
+    };
+    for (from, to) in [
+        (0.0, 0.002_46),
+        (0.0, 0.01),
+        (0.0, 0.1),
+        (0.0, 1e5),
+        (0.001, 0.003),
+        (0.002_455, 0.03),
+    ] {
+        assert_eq!(check(from, to), bits(Ok(whole)), "{from} to {to}");
+    }
+    let places = places_of_the_gap(&parts, all, 1e5);
+    assert!(places[0].is_some());
+    for to in [0.002_46, 0.0025, 0.003, 0.01, 0.1, 7.0] {
+        assert_eq!(places_of_the_gap(&parts, all, to), [places[0]; 2], "{to}");
+    }
+    // Two ranges side by side have the crossing once, wherever they meet.
+    let mut cuts = vec![0.002_455_65, 0.002_455_6, 0.0025];
+    let close = [-20, -2, -1, 0, 1, 2, 20];
+    cuts.extend(close.map(|i: i32| f32::from_bits(t.to_bits().wrapping_add_signed(i))));
+    for cut in cuts {
+        let found = [check(0.0, cut), check(cut, 0.1)];
+        let hits = found.iter().filter(|hit| hit.is_some()).count();
+        assert_eq!(hits, 1, "{cut}: {found:?}");
+        assert!(found.contains(&bits(Ok(whole))), "{cut}: {found:?}");
+    }
+}
+
+#[test]
+fn a_ball_close_to_a_slow_gap_keeps_its_surface_to_itself() {
+    // The ball ends 170 nm before the gap, or only 70 or 10 nm. Up to there, the last two gaps are
+    // too narrow to be seen. The ball is 1, the block 2, and the strip is 7.
+    let place = Vec3::new(-28_898.66, 0.0, 8192.0);
+    let along = 0.000_487_154_47;
+    let ray = ray_to_a_large_gap();
+    for side in [1.0, -1.0] {
+        for (ball_first, by) in [
+            (true, along),
+            (false, along),
+            (true, along + 1e-7),
+            (true, along + 1.6e-7),
+        ] {
+            let mut parts = Parts::new();
+            let all = gap_by_a_strip(&mut parts, side, 65_536.0);
+            let ball = parts.sphere("ball", 1.0 / 65_536.0).unwrap();
+            let ball = parts.moved("ball", ball, Vec3::X * by).unwrap();
+            let ball = parts.moved("ball", ball, place).unwrap();
+            let (a, b) = if ball_first { (ball, all) } else { (all, ball) };
+            let all = parts.union("all", a, b).unwrap();
+            let solid = parts.solid(all).unwrap();
+            let whole = solid.trace_with::<false>(&ray, 0.0, 0.1).unwrap();
+            let hit = whole.unwrap();
+            assert_eq!(hit.surface_id, 6 + u16::from(ball_first), "{side} {hit:?}");
+            let apart = hit.normal - Vec3::new(0.0, 0.6 * side, 0.8);
+            assert!(apart.length() < 1e-6, "{side} {hit:?}");
+            for to in [0.0025, 0.01, 0.1, 9.0] {
+                let found = solid.trace_with::<true>(&ray, 0.0, to);
+                assert_eq!(bits(found), bits(Ok(whole)), "{side} {to}");
+            }
+        }
+    }
+}
+
+#[test]
+fn what_the_ray_misses_does_not_move_a_slow_gap() {
+    let mut parts = Parts::new();
+    let all = gap_by_a_strip(&mut parts, 1.0, 65_536.0);
+    let ray = ray_to_a_large_gap();
+    let alone = parts.solid(all).unwrap().trace(&ray, 0.0, 0.1);
+    let alone = bits(alone);
+    let [place, _] = places_of_the_gap(&parts, all, 0.1);
+    assert!(alone.is_some() && place.is_some());
+    // The ray goes through the block, but what the ball leaves of it is next to the ray. It misses
+    // the box of the first ball, and only the second ball itself.
+    for center in [Vec3::new(0.0, 0.0, 1.5), Vec3::new(0.0, 0.8, 0.8)] {
+        let center = center + Vec3::new(-28_898.0, 0.0, 8192.0);
+        let ball = parts.sphere("ball", 1.0).unwrap();
+        let ball = parts.moved("ball", ball, center).unwrap();
+        for size in [0.0005, 0.0016, 0.003] {
+            let block = parts.cuboid("block", Vec3::new(size, 4.0, 4.0)).unwrap();
+            let block = parts
+                .moved("block", block, Vec3::new(-28_898.66, 0.0, 8192.0))
+                .unwrap();
+            let rest = parts.intersection("rest", ball, block).unwrap();
+            let both = parts.union("both", all, rest).unwrap();
+            let solid = parts.solid(both).unwrap();
+            let on = solid.trace_with::<true>(&ray, 0.0, 0.1);
+            let off = solid.trace_with::<false>(&ray, 0.0, 0.1);
+            assert_eq!([on, off].map(bits), [alone; 2], "{center} {size}");
+            let places = places_of_the_gap(&parts, both, 0.1);
+            assert_eq!(places, [place; 2], "{center} {size}");
+        }
     }
 }
