@@ -1131,7 +1131,14 @@ fn a_contact_at_any_place_leaves_no_gap_in_a_thin_piece() {
     for contact in contacts() {
         let mut closer = contact;
         let last = closer.iter().rposition(|&x| x != 0.0).unwrap();
-        closer[last] -= closer[last].abs() * f32::EPSILON;
+        // The next smaller number.
+        let bits = closer[last].to_bits();
+        let less = if closer[last] > 0.0 {
+            bits - 1
+        } else {
+            bits + 1
+        };
+        closer[last] = f32::from_bits(less);
         // The ball touches the box, or overlaps it by the last digit of its offset.
         for start in [contact, closer] {
             let mut parts = Parts::new();
