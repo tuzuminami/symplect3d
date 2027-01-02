@@ -1553,7 +1553,12 @@ Claude Opus 5.6 などのマルチモーダルモデルに、元の 2 枚、診�
 - **v0.6.0** では、線形ブレンドスキニングによる骨格と重みの転送、骨格で動く重ね着の衣類、BS.1770 のラウドネス、計測済みの一覧と `sfx` コマンドを備えた手続き的な効果音、出来事の時刻に合わせたミキシングを追加しました。組み込みシーンの画像と `audio` の音は v0.5.0 とバイト単位で同じです。
 - **v0.6.1** では、GPU と CPU の一致を共有できるファイルにする `parity report` と `parity compare`、CI のソフトウェアアダプタでの GPU の検査、シーンを CPU から GPU へ移すための Tips を追加しました。組み込みシーンの画像と `audio` の音は v0.6.0 とバイト単位で同じです。
 - **作業中:** 1 ビットも変えない高速化（[#1](https://github.com/tuzuminami/symplect3d/issues/1)）。
-- **今後の検討:** 流体として解く砕ける波。方向性であり、時期は決めていません。
+- **次の最優先:** AI ネイティブなテキスト駆動モデリング（[#188](https://github.com/tuzuminami/symplect3d/issues/188)）。symplect3d は Blender の複製を目指しません。AI による制作で Blender が弱いところ、つまり AI がシーンをテキストで書き、エンジンが結果を測り、人が決めるという一周で勝つことを目指します。以下は、測定できる勝ちに最短で届くための順序です。
+  - **フェーズ A（v0.7.0）:** その勝ちを示すための最小限の組み合わせです。一周に必要な範囲の、テキストで書くシーン（[#189](https://github.com/tuzuminami/symplect3d/issues/189)）、面取り、ブーリアン、ロフトとスイープ、面に沿った配置を備えた造形語彙 v1（[#190](https://github.com/tuzuminami/symplect3d/issues/190)）、変わった部分だけを計算し直し、コンタクトシート、数値チェック、見た目の差分を出す数秒のプレビュー（[#191](https://github.com/tuzuminami/symplect3d/issues/191)）、人体を含まない固定のベンチマーク課題と、Blender を Python で動かす AI エージェントとの比較（[#192](https://github.com/tuzuminami/symplect3d/issues/192)）です。最終出力はこれまでどおり CPU で、どこでも同じバイト列になります。
+  - **フェーズ B（v0.8.0）:** 絵の一点をクリックするとテキストの編集として記録されるビューと、オーナーの指摘をチェックや例に変えて蓄えるライブラリです。彫るように盛る・削る操作などの語彙の追加は、ベンチマークが必要を示した場合だけ行います。
+  - **フェーズ C（v0.9.0）:** glTF の書き出しです。Blender を出力先であり比較相手にします。読み込みは後にします。
+  - **その勝ちの後まで延期:** 内側から組み立てる生体表現の作業（[#162](https://github.com/tuzuminami/symplect3d/issues/162)、[#163](https://github.com/tuzuminami/symplect3d/issues/163)、[#164](https://github.com/tuzuminami/symplect3d/issues/164)、[#165](https://github.com/tuzuminami/symplect3d/issues/165)、[#166](https://github.com/tuzuminami/symplect3d/issues/166)）、NatuPy の 36 組の係数（[#179](https://github.com/tuzuminami/symplect3d/issues/179)）、下半身の二次的な揺れ（[#180](https://github.com/tuzuminami/symplect3d/issues/180)）、胸部の細部といろいろな布による覆われ方という長期目標です。
+  - **今後の検討:** 流体として解く砕ける波。方向性であり、時期は決めていません。
 
 ## クレジットと謝辞
 

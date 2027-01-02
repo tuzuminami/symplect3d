@@ -1553,7 +1553,12 @@ npx skills add tuzuminami/symplect3d
 - **v0.6.0** 增加了线性混合蒙皮的骨骼与权重传递、随骨骼运动的分层衣物、BS.1770 响度、带实测目录和 `sfx` 命令的程序化音效，以及按事件时间混音。内置场景的图像和 `audio` 的声音与 v0.5.0 逐字节一致。
 - **v0.6.1** 增加了把 GPU 与 CPU 的一致性写成可分享文件的 `parity report` 和 `parity compare`、CI 中基于软件适配器的 GPU 检查，以及把场景从 CPU 迁移到 GPU 的技巧。内置场景的图像和 `audio` 的声音与 v0.6.0 逐字节一致。
 - **进行中：** 不改变任何比特的加速（[#1](https://github.com/tuzuminami/symplect3d/issues/1)）。
-- **后续考虑：** 以流体方式求解的破碎浪。以上仅为方向，没有时间表。
+- **下一步，最高优先级：** AI 原生的文本驱动建模（[#188](https://github.com/tuzuminami/symplect3d/issues/188)）。symplect3d 并不打算复制 Blender，而是要在 AI 驱动创作中 Blender 较弱的地方取胜：AI 用文本写出场景，引擎测量结果，再由人来决定。下面的顺序是通往可测量的胜利的最短路径。
+  - **阶段 A（v0.7.0）：** 能够证明这一胜利的最小组合。仅限于循环所需的文本场景（[#189](https://github.com/tuzuminami/symplect3d/issues/189)）；包含倒角、布尔运算、放样与扫掠、沿曲面放置的建模词汇 v1（[#190](https://github.com/tuzuminami/symplect3d/issues/190)）；数秒内返回、只重新计算改动部分，并提供联系表、数值检查和视觉差异的预览（[#191](https://github.com/tuzuminami/symplect3d/issues/191)）；以及不含人体的固定基准任务，与通过 Python 驱动 Blender 的 AI 智能体进行比较（[#192](https://github.com/tuzuminami/symplect3d/issues/192)）。最终输出仍由 CPU 完成，在各处保持相同的字节。
+  - **阶段 B（v0.8.0）：** 点击画面上的位置会被记录为文本修改的视图，以及把所有者的意见转化为检查或示例的资料库。雕刻式的添加与削减等更多词汇，只在基准测试表明有需要时才加入。
+  - **阶段 C（v0.9.0）：** glTF 导出，使 Blender 成为输出目标和比较对象。导入以后再做。
+  - **推迟到这一胜利之后：** 由内向外构建的生命形态工作（[#162](https://github.com/tuzuminami/symplect3d/issues/162)、[#163](https://github.com/tuzuminami/symplect3d/issues/163)、[#164](https://github.com/tuzuminami/symplect3d/issues/164)、[#165](https://github.com/tuzuminami/symplect3d/issues/165)、[#166](https://github.com/tuzuminami/symplect3d/issues/166)）、NatuPy 的全部 36 组系数（[#179](https://github.com/tuzuminami/symplect3d/issues/179)）、下半身的次级运动（[#180](https://github.com/tuzuminami/symplect3d/issues/180)），以及胸部细节与不同布料包裹方式的长期目标。
+  - **后续考虑：** 以流体方式求解的破碎浪。以上仅为方向，没有时间表。
 
 ## 致谢
 
