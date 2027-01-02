@@ -10,8 +10,8 @@
 //! Plain `f64` is enough for most places. Where its error leaves the sign open, F is computed again
 //! with the digits of [Pair] and bounds of their errors, see [Near]. A place on the surface belongs
 //! to what is behind it on the ray, as for planes and balls, so parts that touch leave neither a
-//! gap nor a film. If the surface goes on along the ray, the place belongs to what is next to it,
-//! on the [Side] that the sweep asks for.
+//! gap nor a film. If the surface goes on along the ray, this part alone does not tell where the
+//! place belongs. It is left open here, and [around] looks at the whole solid.
 //!
 //! The blocks follow from the ray and the part alone. The range of the ray only leaves some of
 //! them out.
@@ -19,7 +19,9 @@
 use glam::DVec3;
 
 use super::super::{Boolean, Edge, PartId, Parts, Shape};
-use super::{goes_in, moved, Change, Faces, Origin, Pair, Side, PLACES};
+use super::{coordinate, from_sphere, moved, Change, Origin, Pair, PLACES};
+
+pub(super) mod around;
 
 /// More than twice the rounding error of one operation in `f64`, as a fraction of its result.
 const WIDER: f64 = 1.0 / (1_u64 << 51) as f64;
@@ -33,6 +35,12 @@ const FLAT: f64 = 1.0 / (1_u64 << 47) as f64;
 /// The limit of the slope never grows by more than this. Where two faces meet, the bounds of the
 /// slope are far apart even at a single point, and that is no sign of a flat ray.
 const STEEP: f64 = 1.0 / (1_u64 << 20) as f64;
+/// The same for a formula without a corner in the block. Then [Near] has the digits for far smaller
+/// values.
+const FINE_LEVEL: f64 = 1.0 / (1_u128 << 80) as f64;
+/// The bounds of a strip lose the most if its two parts cancel each other out. This shows if F in
+/// the middle is below this fraction of them.
+const CANCELED: f64 = 1.0 / 32.0;
 /// The largest block has 2 to the power of this many places.
 const LARGEST_BLOCK: u32 = 61;
 
@@ -67,8 +75,14 @@ trait Number: Copy {
         self.larger(self.negated())
     }
 
-    /// The value of a shape that holds no straight line.
-    fn bent(self) -> Self {
+    /// The same number next to the surface of a shape with a formula. If its errors leave the
+    /// side open, `exact` gives the value and the slope at a place with all of their digits.
+    fn exactly_at(self, _: Self::At, _exact: impl FnOnce(Pair) -> [Pair; 2]) -> Self {
+        self
+    }
+
+    /// Sets the sign of what is exactly zero in all directions.
+    fn at_zero(self, _: f64) -> Self {
         self
     }
 }
@@ -142,6 +156,26 @@ impl Range {
 
     fn width(self) -> f64 {
         self.high - self.low
+    }
+
+    /// Every number up to this size.
+    fn within(size: f64) -> Self {
+        Self {
+            low: -size,
+            high: size,
+        }
+    }
+
+    /// The range of the squares.
+    fn square(self) -> Self {
+        let (a, b) = (self.low.abs(), self.high.abs());
+        let least = if self.is_below().is_some() {
+            a.min(b)
+        } else {
+            0.0
+        };
+        let most = a.max(b);
+        Self::rounded(least * least, most * most)
     }
 
     /// Whether all of it is below zero, or nothing if neither side of zero holds all of it.
@@ -230,24 +264,14 @@ impl Number for Jet {
         let (mut square, mut along) = (Range::ZERO, Range::ZERO);
         let mut steepest = 0.0;
         for Self { value, slope } in parts {
-            let (a, b) = (value.low.abs(), value.high.abs());
-            let least = if value.is_below().is_some() {
-                a.min(b)
-            } else {
-                0.0
-            };
-            let most = a.max(b);
-            square = square.plus(Range::rounded(least * least, most * most));
+            square = square.plus(value.square());
             along = along.plus(value.times(*slope));
             steepest += slope.largest() * slope.largest();
         }
         let value = Range::rounded(square.low.max(0.0).sqrt(), square.high.sqrt());
         // By the inequality of Cauchy and Schwarz.
         let steepest = steepest.sqrt() * (1.0 + 4.0 * WIDER);
-        let bound = Range {
-            low: -steepest,
-            high: steepest,
-        };
+        let bound = Range::within(steepest);
         let slope = if value.low > 0.0 {
             along.over(value).common(bound)
         } else {
@@ -454,28 +478,17 @@ impl Close {
     }
 }
 
-/// F right behind a place on the ray and, from there, closer still to one [Side] of the ray. Each
-/// number only matters if all of those before it are zero. So two values differ if they do so
-/// anywhere on this way, however short it is.
+/// F right behind a place on the ray. Each number only matters if all of those before it are zero.
 #[derive(Clone, Copy)]
 struct Near {
     value: Close,
     /// The first and the second derivative along the ray.
     slope: Close,
     bend: Close,
-    /// The gradient of F as seen from the side.
-    aside: [f64; 2],
-}
-
-/// A place on the ray, and the side to look at.
-#[derive(Clone, Copy)]
-struct Beside {
-    at: Pair,
-    side: Side,
 }
 
 impl Near {
-    /// The sign without the one of the side.
+    /// Nothing if F stays zero, so that the ray runs along the surface.
     fn is_below(self) -> Option<bool> {
         let bend = || self.bend.is_below();
         self.value
@@ -489,26 +502,17 @@ impl Near {
         let squares = parts.iter().map(|part| of(part).times(of(part)));
         squares.fold(Close::ZERO, Close::plus).root()
     }
-
-    /// The gradient of a length, if `of` are the numbers that matter.
-    fn turned(parts: &[Self], of: impl Fn(&Self) -> Close, length: Close) -> [f64; 2] {
-        [0, 1].map(|i| {
-            let along = parts.iter().map(|part| of(part).of.high * part.aside[i]);
-            along.sum::<f64>() / length.of.high
-        })
-    }
 }
 
 impl Number for Near {
-    type At = Beside;
+    type At = Pair;
     const ZERO: Self = Self {
         value: Close::ZERO,
         slope: Close::ZERO,
         bend: Close::ZERO,
-        aside: [0.0; 2],
     };
 
-    fn coordinate(origin: Pair, dir: f64, axis: usize, Beside { at, side }: Beside) -> Self {
+    fn coordinate(origin: Pair, dir: f64, _: usize, at: Pair) -> Self {
         let slope = Close::exactly(Pair {
             high: dir,
             low: 0.0,
@@ -517,7 +521,6 @@ impl Number for Near {
             value: Close::exactly(at).times(slope).plus(Close::exactly(origin)),
             slope,
             bend: Close::ZERO,
-            aside: side.seen(DVec3::AXES[axis]),
         }
     }
 
@@ -526,7 +529,6 @@ impl Number for Near {
             value: self.value.plus(other.value),
             slope: self.slope.plus(other.slope),
             bend: self.bend.plus(other.bend),
-            aside: [0, 1].map(|i| self.aside[i] + other.aside[i]),
         }
     }
 
@@ -547,7 +549,6 @@ impl Number for Near {
             value: self.value.times(factor),
             slope: self.slope.times(factor),
             bend: self.bend.times(factor),
-            aside: self.aside.map(|x| x * by.high),
         }
     }
 
@@ -556,14 +557,13 @@ impl Number for Near {
             value: self.value.negated(),
             slope: self.slope.negated(),
             bend: self.bend.negated(),
-            aside: self.aside.map(|x| -x),
         }
     }
 
     fn larger(self, other: Self) -> Self {
         let apart = self.plus(other.negated());
-        let below = apart.is_below().or_else(|| goes_in(apart.aside));
-        let mut most = if below == Some(true) { other } else { self };
+        let below = apart.is_below() == Some(true);
+        let mut most = if below { other } else { self };
         // Of two values that are equal within their errors, either may be the larger one.
         if apart.value.is_below().is_none() {
             let of = if apart.value.of.high < 0.0 {
@@ -578,13 +578,7 @@ impl Number for Near {
     }
 
     fn is_zero(self) -> bool {
-        let Self {
-            value,
-            slope,
-            bend,
-            aside,
-        } = self;
-        value.is_zero() && slope.is_zero() && bend.is_zero() && aside == [0.0; 2]
+        self.value.is_zero() && self.slope.is_zero() && self.bend.is_zero()
     }
 
     fn norm(parts: &[Self]) -> Self {
@@ -595,111 +589,190 @@ impl Number for Near {
             let slope = sum(&|x| x.value.times(x.slope)).over(value);
             let bend = sum(&|x| x.slope.times(x.slope).plus(x.value.times(x.bend)));
             let bend = bend.plus(slope.times(slope).negated()).over(value);
-            let aside = Self::turned(parts, |part| part.value, value);
-            return Self {
-                value,
-                slope,
-                bend,
-                aside,
-            };
+            return Self { value, slope, bend };
         }
         // At the corner where all of them are zero, the first numbers that are not count alone.
         let slope = Self::root(parts, |part| part.slope);
-        if parts.iter().any(|part| part.slope.is_below().is_some()) {
-            return Self {
-                value,
-                slope,
-                bend: Close::ZERO,
-                aside: Self::turned(parts, |part| part.slope, slope),
-            };
-        }
-        let bend = Self::root(parts, |part| part.bend);
-        if parts.iter().any(|part| part.bend.is_below().is_some()) {
-            return Self {
-                value,
-                slope,
-                bend,
-                aside: Self::turned(parts, |part| part.bend, bend),
-            };
-        }
-        let [first, second] = [0, 1].map(|i| {
-            let squares = parts.iter().map(|part| part.aside[i] * part.aside[i]);
-            squares.sum::<f64>().sqrt()
-        });
-        let product: f64 = parts.iter().map(|part| part.aside[0] * part.aside[1]).sum();
-        Self {
-            value,
-            slope,
-            bend,
-            aside: if goes_in([first, 0.0]).is_some() {
-                [first, product / first]
-            } else {
-                [0.0, second]
-            },
-        }
+        let bend = if parts.iter().any(|part| part.slope.is_below().is_some()) {
+            Close::ZERO
+        } else {
+            Self::root(parts, |part| part.bend)
+        };
+        Self { value, slope, bend }
     }
 
     fn limits(self) -> [f64; 2] {
+        // Right behind a zero, the number may have either sign.
         let Close { of, error } = self.value;
+        let error = error.max(f64::MIN_POSITIVE);
         [of.high - error, of.high + error]
     }
+}
 
-    fn bent(self) -> Self {
+/// How many terms a [Series] has before its rest. With 16, a block may be a few times shorter than
+/// the distance to a part, even if two roots cancel each other out up to their last digits.
+const TERMS: usize = 16;
+
+/// F as a sum of powers of x, which goes from -1 to 1 in a block. So what is equal in two numbers
+/// goes away in their difference, which plain bounds cannot see.
+#[derive(Clone, Copy)]
+struct Series {
+    /// The factors of x^0, x^1 and so on, from the middle of the block.
+    near: [Close; TERMS],
+    /// Bounds of the same factors as seen from any place in the block. By the formula of Taylor,
+    /// the last one bounds what is missing in the sum.
+    wide: [Range; TERMS + 1],
+}
+
+impl Series {
+    const ZERO: Self = Self {
+        near: [Close::ZERO; TERMS],
+        wide: [Range::ZERO; TERMS + 1],
+    };
+
+    fn each(self, near: impl Fn(Close) -> Close, wide: impl Fn(Range) -> Range) -> Self {
         Self {
-            aside: [0.0; 2],
-            ..self
+            near: self.near.map(near),
+            wide: self.wide.map(wide),
         }
+    }
+
+    fn plus(mut self, other: Self) -> Self {
+        for (a, b) in self.near.iter_mut().zip(other.near) {
+            *a = a.plus(b);
+        }
+        for (a, b) in self.wide.iter_mut().zip(other.wide) {
+            *a = a.plus(b);
+        }
+        self
+    }
+
+    /// Whether F is zero in the whole block, as far as the errors of [Close] allow. No sum of a few
+    /// roots begins with this many zeros otherwise.
+    fn is_flat(&self) -> bool {
+        self.near.iter().all(|x| x.is_below().is_none())
+    }
+
+    /// The bounds in a block with half this length.
+    fn bounds(&self, half: f64) -> Jet {
+        let most = |x: &Close| x.of.high.abs() + x.error;
+        let rest = self.wide[TERMS].largest();
+        let (mut value, mut slope) = (rest, rest * TERMS as f64);
+        // The smallest ones come first.
+        for (i, x) in self.near.iter().enumerate().skip(1).rev() {
+            value += most(x);
+            if i > 1 {
+                slope += most(x) * i as f64;
+            }
+        }
+        let around = |x: &Close, by: f64| {
+            let by = (by + x.error) * (1.0 + 64.0 * WIDER);
+            Range::rounded(x.of.high - by, x.of.high + by)
+        };
+        Jet {
+            value: around(&self.near[0], value),
+            slope: around(&self.near[1], slope).scaled(1.0 / half),
+        }
+    }
+
+    /// The root of the sum of the squares. The sum is above zero in the whole block.
+    fn norm(parts: &[Self]) -> Option<Self> {
+        let mut root = Self::ZERO;
+        let two = Close::exactly(Pair {
+            high: 2.0,
+            low: 0.0,
+        });
+        for i in 0..=TERMS {
+            // All products of two factors that belong to this power, each pair once.
+            let pairs = |from: usize| (from..i.div_ceil(2)).map(move |j| (j, i - j));
+            let half = (i % 2 == 0).then_some(i / 2);
+            if i < TERMS {
+                let add = |x: &Self, from: usize| {
+                    let products = pairs(from).map(|(j, k)| x.near[j].times(x.near[k]));
+                    let sum = products.fold(Close::ZERO, Close::plus).times(two);
+                    let half = half.filter(|&j| j >= from);
+                    half.map_or(sum, |j| sum.plus(x.near[j].times(x.near[j])))
+                };
+                let sum = parts.iter().map(|x| add(x, 0));
+                let sum = sum.fold(Close::ZERO, Close::plus);
+                root.near[i] = if i == 0 {
+                    if sum.is_below() != Some(false) {
+                        return None;
+                    }
+                    sum.root()
+                } else {
+                    let rest = sum.plus(add(&root, 1).negated());
+                    rest.over(root.near[0].times(two))
+                };
+            }
+            let add = |x: &Self, from: usize| {
+                let products = pairs(from).map(|(j, k)| x.wide[j].times(x.wide[k]));
+                let sum = products.fold(Range::ZERO, Range::plus).scaled(2.0);
+                let half = half.filter(|&j| j >= from);
+                half.map_or(sum, |j| sum.plus(x.wide[j].square()))
+            };
+            let sum = parts.iter().map(|x| add(x, 0));
+            let sum = sum.fold(Range::ZERO, Range::plus);
+            root.wide[i] = if i == 0 {
+                if sum.low <= 0.0 {
+                    return None;
+                }
+                Range::rounded(sum.low.sqrt(), sum.high.sqrt())
+            } else {
+                let rest = sum.plus(add(&root, 1).scaled(-1.0));
+                rest.over(root.wide[0].scaled(2.0))
+            };
+        }
+        Some(root)
     }
 }
 
 /// Closer bounds of F in a block, with the digits of [Near]. They tell two faces apart that touch
 /// along the ray, and whether F is zero in the whole block.
-///
-/// Where F is made of the same formulas in the whole block, it is zero everywhere if it is at a few
-/// places together with its first two derivatives: no other sum of a few such roots has as many
-/// zeros.
 #[derive(Clone, Copy)]
 struct Steady {
     bounds: Jet,
-    /// The first place, the middle and the last place.
-    samples: [Near; 3],
+    middle: Near,
+    /// This is missing if F has a corner in the block.
+    series: Option<Series>,
     /// The block as seen from its middle.
     around: Range,
-    /// Whether the same formulas hold in the whole block.
-    smooth: bool,
 }
 
-/// A block and three places in it, in m from the origin of the ray.
+/// A block, in m from the origin of the ray.
 #[derive(Clone, Copy)]
 struct Block {
     whole: Range,
     around: Range,
-    places: [Beside; 3],
+    middle: Pair,
 }
 
 impl Steady {
-    fn new(bounds: Jet, samples: [Near; 3], around: Range, smooth: bool) -> Self {
-        let [low, high] = samples[1].limits();
+    fn new(bounds: Jet, middle: Near, series: Option<Series>, around: Range) -> Self {
+        let [low, high] = middle.limits();
         let value = Range::rounded(low, high).plus(bounds.slope.times(around));
+        let mut bounds = Jet {
+            value: bounds.value.common(value),
+            ..bounds
+        };
+        // Only the number zero has no block.
+        if let Some(series) = series.filter(|_| around.high > 0.0) {
+            let closer = series.bounds(around.high);
+            bounds = Jet {
+                value: bounds.value.common(closer.value),
+                slope: bounds.slope.common(closer.slope),
+            };
+        }
         Self {
-            bounds: Jet {
-                value: bounds.value.common(value),
-                ..bounds
-            },
-            samples,
+            bounds,
+            middle,
+            series,
             around,
-            smooth,
         }
     }
 
-    fn each(self, bounds: Jet, of: impl Fn(Near) -> Near) -> Self {
-        Self::new(bounds, self.samples.map(of), self.around, self.smooth)
-    }
-
-    /// Whether this is zero in the whole block, as far as the errors of [Near] allow.
     fn is_flat(&self) -> bool {
-        let zero = |near: &Near| near.is_below().is_none();
-        self.smooth && self.samples.iter().all(zero)
+        self.series.as_ref().is_some_and(Series::is_flat)
     }
 }
 
@@ -707,44 +780,65 @@ impl Number for Steady {
     type At = Block;
     const ZERO: Self = Self {
         bounds: Jet::ZERO,
-        samples: [Near::ZERO; 3],
+        middle: Near::ZERO,
+        series: Some(Series::ZERO),
         around: Range::ZERO,
-        smooth: true,
     };
 
     fn coordinate(origin: Pair, dir: f64, axis: usize, at: Block) -> Self {
         let bounds = Jet::coordinate(origin, dir, axis, at.whole);
-        let samples = at
-            .places
-            .map(|place| Near::coordinate(origin, dir, axis, place));
-        Self::new(bounds, samples, at.around, true)
+        let middle = Near::coordinate(origin, dir, axis, at.middle);
+        let mut series = Series::ZERO;
+        let step = Pair::product(dir, at.around.high);
+        (series.near[0], series.near[1]) = (middle.value, Close::exactly(step));
+        (series.wide[0], series.wide[1]) = (bounds.value, Range::rounded(step.high, step.high));
+        Self::new(bounds, middle, Some(series), at.around)
     }
 
     fn plus(self, other: Self) -> Self {
-        let samples = [0, 1, 2].map(|i| self.samples[i].plus(other.samples[i]));
-        // Only the number zero has no block.
         let around = Range {
             low: self.around.low.min(other.around.low),
             high: self.around.high.max(other.around.high),
         };
-        let bounds = self.bounds.plus(other.bounds);
-        Self::new(bounds, samples, around, self.smooth && other.smooth)
+        let series = self.series.zip(other.series).map(|(a, b)| a.plus(b));
+        let (bounds, middle) = (
+            self.bounds.plus(other.bounds),
+            self.middle.plus(other.middle),
+        );
+        Self::new(bounds, middle, series, around)
     }
 
     fn shifted(self, by: f64) -> Self {
-        self.each(self.bounds.shifted(by), |near| near.shifted(by))
+        let series = self.series.map(|mut series| {
+            series.near[0] = series.near[0].plus(Close::exactly(Pair { high: by, low: 0.0 }));
+            series.wide[0] = series.wide[0].plus(Range::exactly(by));
+            series
+        });
+        let (bounds, middle) = (self.bounds.shifted(by), self.middle.shifted(by));
+        Self::new(bounds, middle, series, self.around)
     }
 
     fn scaled(self, by: f64) -> Self {
-        self.each(self.bounds.scaled(by), |near| near.scaled(by))
+        self.times(Pair { high: by, low: 0.0 })
     }
 
     fn times(self, by: Pair) -> Self {
-        self.each(self.bounds.times(by), |near| near.times(by))
+        let (near, wide) = (Close::exactly(by), Range::rounded(by.high, by.high));
+        let series = self
+            .series
+            .map(|series| series.each(|x| x.times(near), |x| x.times(wide)));
+        let (bounds, middle) = (self.bounds.times(by), self.middle.times(by));
+        Self::new(bounds, middle, series, self.around)
     }
 
     fn negated(self) -> Self {
-        self.each(self.bounds.negated(), Near::negated)
+        let negated = |series: Series| series.each(Close::negated, |x| x.scaled(-1.0));
+        Self {
+            bounds: self.bounds.negated(),
+            middle: self.middle.negated(),
+            series: self.series.map(negated),
+            ..self
+        }
     }
 
     fn larger(self, other: Self) -> Self {
@@ -752,51 +846,68 @@ impl Number for Steady {
         if let Some(below) = apart.bounds.value.is_below() {
             return if below { other } else { self };
         }
-        let samples = [0, 1, 2].map(|i| self.samples[i].larger(other.samples[i]));
+        let middle = self.middle.larger(other.middle);
+        let (a, b) = (self.bounds, other.bounds);
+        if !apart.is_flat() {
+            return Self::new(a.larger(b), middle, None, apart.around);
+        }
         // Two equal formulas are as good as one.
-        let (same, a, b) = (apart.is_flat(), self.bounds, other.bounds);
-        let bounds = if same {
-            Jet {
-                value: a.value.common(b.value),
-                slope: a.slope.common(b.slope),
-            }
-        } else {
-            a.larger(b)
+        let bounds = Jet {
+            value: a.value.common(b.value),
+            slope: a.slope.common(b.slope),
         };
-        Self::new(bounds, samples, apart.around, same)
+        let series = self.series.zip(other.series).map(|(mut series, other)| {
+            for (x, y) in series.near.iter_mut().zip(other.near) {
+                x.error += y.error;
+            }
+            series
+        });
+        Self::new(bounds, middle, series, apart.around)
     }
 
     fn is_zero(self) -> bool {
-        self.bounds.is_zero() && self.samples.into_iter().all(Near::is_zero)
+        self.bounds.is_zero() && self.middle.is_zero()
     }
 
     fn norm(parts: &[Self]) -> Self {
         // There are at most three.
         let count = parts.len().min(3);
-        let (mut bounds, mut samples) = ([Jet::ZERO; 3], [[Near::ZERO; 3]; 3]);
+        let (mut bounds, mut middle) = ([Jet::ZERO; 3], [Near::ZERO; 3]);
+        let mut series = [Series::ZERO; 3];
+        let mut smooth = true;
         for (i, part) in parts.iter().enumerate() {
-            bounds[i] = part.bounds;
-            for (sample, near) in samples.iter_mut().zip(part.samples) {
-                sample[i] = near;
+            (bounds[i], middle[i]) = (part.bounds, part.middle);
+            match part.series {
+                Some(part) => series[i] = part,
+                None => smooth = false,
             }
         }
         let bounds = Jet::norm(&bounds[..count]);
+        let (middle, series) = (Near::norm(&middle[..count]), &series[..count]);
         // A length has a corner where it is zero, unless it stays zero.
-        let smooth = bounds.value.low > 0.0 || parts.iter().all(Self::is_flat);
-        Self::new(
-            bounds,
-            samples.map(|sample| Near::norm(&sample[..count])),
-            parts[0].around,
-            smooth && parts.iter().all(|part| part.smooth),
-        )
+        let series = if !smooth {
+            None
+        } else if bounds.value.low > 0.0 {
+            Series::norm(series)
+        } else if series.iter().all(Series::is_flat) {
+            let mut flat = Series::ZERO;
+            for part in series {
+                for (sum, x) in flat.near.iter_mut().zip(part.near) {
+                    sum.error += x.error;
+                }
+                for (sum, x) in flat.wide.iter_mut().zip(part.wide) {
+                    *sum = sum.plus(Range::within(x.largest()));
+                }
+            }
+            Some(flat)
+        } else {
+            None
+        };
+        Self::new(bounds, middle, series, parts[0].around)
     }
 
     fn limits(self) -> [f64; 2] {
         self.bounds.limits()
-    }
-
-    fn bent(self) -> Self {
-        self.each(self.bounds, Near::bent)
     }
 }
 
@@ -840,9 +951,9 @@ fn strip<N: Number>(edge: Edge, a: N, b: N) -> N {
     }
 }
 
-/// The union of two parts with an edge.
-fn join<N: Number>(edge: Edge, a: N, b: N) -> N {
-    let strip = strip(edge, a, b);
+/// The union of two parts with an edge. Where the strip is exactly zero, it has the sign `at_zero`.
+fn join<N: Number>(edge: Edge, a: N, b: N, at_zero: f64) -> N {
+    let strip = strip(edge, a, b).at_zero(at_zero);
     let hard = a.smaller(b);
     match edge {
         Edge::Chamfer(_) => hard.smaller(strip),
@@ -873,18 +984,23 @@ impl Function<'_> {
         }
     }
 
+    /// F of any part. A boolean with an edge comes with its strip.
     fn of<N: Number>(&self, id: PartId, origin: Origin, at: N::At) -> N {
         let point = || [0, 1, 2].map(|i| N::coordinate(origin[i], self.dir[i], i, at));
         let sizes = |half: glam::Vec3| half.as_dvec3().to_array();
+        let shape = |value: N| value.at_zero(1.0);
         match self.parts.node(id).shape {
             Shape::Cuboid { half } => {
                 let (p, half) = (point(), sizes(half));
-                corner([0, 1, 2].map(|i| p[i].size().shifted(-half[i])))
+                shape(corner([0, 1, 2].map(|i| {
+                    let side = p[i].size().shifted(-half[i]);
+                    side.exactly_at(at, |t| from_side(half[i], origin[i], self.dir[i], t))
+                })))
             }
             Shape::EdgedCuboid { half, edge } => {
                 let (p, half) = (point(), sizes(half));
                 let q = [0, 1, 2].map(|i| p[i].size().shifted(-half[i]));
-                match edge {
+                shape(match edge {
                     Edge::Chamfer(width) => {
                         let width = f64::from(width);
                         let cut = |i: usize, j: usize| q[i].plus(q[j]).shifted(width).scaled(0.5);
@@ -897,15 +1013,27 @@ impl Function<'_> {
                         let radius = f64::from(radius);
                         corner(q.map(|q| q.shifted(radius))).shifted(-radius)
                     }
-                }
+                })
             }
-            Shape::Sphere { radius } => length(point()).shifted(-f64::from(radius)),
+            Shape::Sphere { radius } => {
+                let value = length(point()).shifted(-f64::from(radius));
+                shape(value.exactly_at(at, |t| {
+                    // Next to the surface, the sum of the two distances is the whole width.
+                    let [outside, slope] = from_sphere(radius, origin, self.dir, t);
+                    let inverse = Pair::quotient(
+                        Pair::from(1.0),
+                        Pair::from(radius),
+                        1.0 / f64::from(radius),
+                    );
+                    [outside.rounded() * 0.5, slope.rounded()].map(|x| x * inverse)
+                }))
+            }
             Shape::Cylinder { radius, half } => {
                 let [x, y, z] = point();
-                corner([
+                shape(corner([
                     length([x, y]).shifted(-f64::from(radius)),
                     z.size().shifted(-f64::from(half)),
-                ])
+                ]))
             }
             Shape::Capsule { a, b, radius } => {
                 let (p, a, b) = (point(), a.as_dvec3(), b.as_dvec3());
@@ -931,12 +1059,12 @@ impl Function<'_> {
                     let along = N::ZERO.larger(past_a.times(inverse)).smaller(end);
                     [0, 1, 2].map(|i| from_a[i].plus(along.times(-axis[i])))
                 };
-                length(nearest).shifted(-f64::from(radius))
+                shape(length(nearest).shifted(-f64::from(radius)))
             }
             Shape::Torus { major, minor } => {
                 let [x, y, z] = point();
                 let ring = length([x, y]).shifted(-f64::from(major));
-                length([ring, z]).shifted(-f64::from(minor)).bent()
+                shape(length([ring, z]).shifted(-f64::from(minor)))
             }
             Shape::Moved { part, offset } => self.of(part, moved(origin, offset), at),
             Shape::Union(a, b) => {
@@ -963,7 +1091,9 @@ impl Function<'_> {
                     }
                 }
                 let b = self.of(b, origin, at);
-                as_union(boolean, a, b, |a, b| join(edge, a, b))
+                // A difference is the outside of such a union.
+                let at_zero = if boolean == Boolean::Union { 1.0 } else { -1.0 };
+                as_union(boolean, a, b, |a, b| join(edge, a, b, at_zero))
             }
         }
     }
@@ -1003,6 +1133,18 @@ impl Function<'_> {
     }
 }
 
+/// The distance from the two planes across an axis, and its slope along the ray.
+fn from_side(half: f64, origin: Pair, dir: f64, t: Pair) -> [Pair; 2] {
+    let mut past = coordinate(origin, dir, t);
+    let side = 1.0_f64.copysign(past.sign());
+    past.add(-half * side);
+    let slope = Pair {
+        high: dir,
+        low: 0.0,
+    };
+    [past.rounded() * side, slope * side]
+}
+
 /// Every boolean is a union, if what is outside of some parts counts as inside.
 fn as_union<N: Number>(boolean: Boolean, a: N, b: N, union: impl Fn(N, N) -> N) -> N {
     match boolean {
@@ -1010,6 +1152,14 @@ fn as_union<N: Number>(boolean: Boolean, a: N, b: N, union: impl Fn(N, N) -> N) 
         Boolean::Difference => union(a.negated(), b).negated(),
         Boolean::Intersection => union(a.negated(), b.negated()).negated(),
     }
+}
+
+/// What to do where the ray runs along a surface.
+pub(super) struct Open<'a> {
+    /// Whether such places count as inside for now.
+    pub counts: bool,
+    /// Gets every place where something else may be next to the ray.
+    pub breaks: Option<&'a mut Vec<Change>>,
 }
 
 /// Looks at the blocks of one part in order.
@@ -1020,8 +1170,9 @@ pub(super) struct Search<'a> {
     /// then has the state of the last block.
     pub useful: [i64; 2],
     pub changes: &'a mut Vec<Change>,
-    pub side: Side,
-    pub faces: &'a mut Faces,
+    open: Open<'a>,
+    /// Whether there is such a place.
+    pub found: bool,
     /// The origin of the ray, and where it is at the first place of the block, as seen from the
     /// part.
     start: Origin,
@@ -1031,6 +1182,8 @@ pub(super) struct Search<'a> {
     /// No coordinate in the block is larger.
     largest: f64,
     lipschitz: f64,
+    /// Whether the part is a strip, which is made of two others.
+    is_strip: bool,
     inside: bool,
     #[cfg(test)]
     pub steps: usize,
@@ -1043,8 +1196,7 @@ impl<'a> Search<'a> {
         surface_id: u16,
         useful: [i64; 2],
         changes: &'a mut Vec<Change>,
-        side: Side,
-        faces: &'a mut Faces,
+        open: Open<'a>,
     ) -> Self {
         let node = function.parts.node(function.part);
         Self {
@@ -1052,13 +1204,14 @@ impl<'a> Search<'a> {
             surface_id,
             useful,
             changes,
-            side,
-            faces,
+            open,
+            found: false,
             start: origin,
             origin,
             base: 0,
             largest: 0.0,
             lipschitz: f64::from(node.lipschitz),
+            is_strip: matches!(node.shape, Shape::Edged(..)),
             inside: false,
             #[cfg(test)]
             steps: 0,
@@ -1089,14 +1242,36 @@ impl<'a> Search<'a> {
     fn turn(&mut self, place: i64, inside: bool) {
         if inside != self.inside {
             self.inside = inside;
-            self.changes.push(Change {
-                place: self.base + place,
-                surface_id: self.surface_id,
-                axis: 0,
-                enters: inside,
-                enters_shape: inside,
-            });
+            let change = self.change(place, inside);
+            self.changes.push(change);
+            if let Some(breaks) = &mut self.open.breaks {
+                breaks.push(change);
+            }
         }
+    }
+
+    fn change(&self, place: i64, inside: bool) -> Change {
+        Change {
+            place: self.base + place,
+            surface_id: self.surface_id,
+            axis: 0,
+            enters: inside,
+            enters_shape: inside,
+        }
+    }
+
+    /// Like [Self::turn], or nothing if the ray runs along the surface from this place on.
+    fn turn_or_leave_open(&mut self, place: i64, inside: Option<bool>) {
+        let counts = inside.unwrap_or(self.open.counts);
+        if inside.is_none() {
+            self.found = true;
+            // The next block may be next to something else.
+            let change = self.change(place, counts);
+            if let Some(breaks) = &mut self.open.breaks {
+                breaks.push(change);
+            }
+        }
+        self.turn(place, counts);
     }
 
     fn jet(&mut self, first: i64, last: i64) -> Jet {
@@ -1115,9 +1290,13 @@ impl<'a> Search<'a> {
         if self.base + last < self.useful[0] || self.base + first > self.useful[1] {
             return;
         }
+        // Without a list for the breaks, all that matters is whether there is such a place.
+        if self.found && self.open.breaks.is_none() {
+            return;
+        }
         if first == last {
-            let (inside, _) = self.holds(first);
-            return self.turn(first, inside);
+            let inside = self.holds(first);
+            return self.turn_or_leave_open(first, inside);
         }
         let whole = self.jet(first, last);
         if let Some(inside) = whole.value.is_below() {
@@ -1135,16 +1314,19 @@ impl<'a> Search<'a> {
         if let Some(inside) = value.is_below() {
             return self.turn(first, inside);
         }
-        let (mut slope, mut along) = (whole.slope, false);
+        let (mut value, mut slope, mut closer) = (value, whole.slope, None);
         let is_open = |range: Range| range.is_below().is_none();
         // Where faces touch or cancel each other out, the digits of `f64` leave everything open.
-        if is_open(slope) && is_open(point.value) && is_open(point.slope) {
-            let closer = self.steady([first, middle, last]);
-            if let Some(inside) = closer.bounds.value.is_below() {
+        let touches = is_open(point.value) && is_open(point.slope);
+        let cancels = self.is_strip && point.value.largest() < whole.value.width() * CANCELED;
+        if is_open(slope) && (touches || cancels) {
+            let steady = self.steady([first, middle, last]);
+            value = value.common(steady.bounds.value);
+            if let Some(inside) = value.is_below() {
                 return self.turn(first, inside);
             }
-            slope = slope.common(closer.bounds.slope);
-            along = closer.is_flat();
+            slope = slope.common(steady.bounds.slope);
+            closer = Some(steady);
         }
         if let Some(falls) = slope.is_below() {
             let place = self.only_change([first, last + 1], falls, slope, point.value);
@@ -1158,18 +1340,20 @@ impl<'a> Search<'a> {
         }
         // Along a face, no block is short enough. The errors of `f64` count, since parts with many
         // others in them have larger ones.
-        let level = self.largest * self.lipschitz * LEVEL + 4.0 * point.value.width();
+        let size = self.largest * self.lipschitz;
+        let level = size * LEVEL + 4.0 * point.value.width();
         let flat = self.lipschitz * FLAT + (4.0 * point.slope.width()).min(STEEP);
-        if along || (value.largest() <= level && slope.largest() <= flat) {
-            // The ray may leave the face slowly, or the face may turn around the ray.
-            let (inside, normal) = self.holds(middle);
-            let ends = [first, last].map(|place| self.holds(place));
-            if ends.iter().all(|end| end.0 == inside) {
-                if let Some(normal) = normal {
-                    self.faces
-                        .note_along(normal, ends.map(|end| end.1), last - first);
-                }
-                return self.turn(first, inside);
+        let along = match closer {
+            Some(closer) if closer.series.is_some() => {
+                closer.is_flat() || value.largest() <= size * FINE_LEVEL
+            }
+            _ => value.largest() <= level && slope.largest() <= flat,
+        };
+        if along {
+            // The ray may leave the face slowly.
+            let inside = self.holds(middle);
+            if [first, last].iter().all(|&end| self.holds(end) == inside) {
+                return self.turn_or_leave_open(first, inside);
             }
         }
         self.block(first, middle);
@@ -1182,18 +1366,15 @@ impl<'a> Search<'a> {
         {
             self.steps += 1;
         }
-        let (side, [first, middle, last]) = (self.side, places);
-        let places = places.map(|place| Beside {
-            at: Pair::at_place(self.base + place),
-            side,
-        });
+        let at = |place: i64| Pair::at_place(self.base + place);
+        let [first, middle, last] = places;
         let block = Block {
-            whole: Range::rounded(places[0].at.high, places[2].at.high),
+            whole: Range::rounded(at(first).high, at(last).high),
             around: Range {
                 low: (first - middle) as f64 / PLACES,
                 high: (last - middle) as f64 / PLACES,
             },
-            places,
+            middle: at(middle),
         };
         self.function.value(self.start, block)
     }
@@ -1222,7 +1403,7 @@ impl<'a> Search<'a> {
             (low, high) = (near.clamp(low, high), far.clamp(low, high));
             if high - low > width / 2 {
                 let at = middle(low, high);
-                if self.holds(at).0 == falls {
+                if self.holds(at) != Some(!falls) {
                     high = at;
                 } else {
                     low = at + 1;
@@ -1236,7 +1417,7 @@ impl<'a> Search<'a> {
         }
         while low < high {
             let at = low + (high - low) / 2;
-            if self.holds(at).0 == falls {
+            if self.holds(at) != Some(!falls) {
                 high = at;
             } else {
                 low = at + 1;
@@ -1245,20 +1426,14 @@ impl<'a> Search<'a> {
         low
     }
 
-    /// Whether the part holds a place. One on the surface counts if the ray goes in there. If it
-    /// runs along the surface, the side decides, and the normal is returned as well.
-    fn holds(&mut self, place: i64) -> (bool, Option<DVec3>) {
+    /// Whether the part holds a place. One on the surface counts if the ray goes in there. There is
+    /// no answer if it runs along the surface.
+    fn holds(&mut self, place: i64) -> Option<bool> {
         let jet = self.jet(place, place);
-        if let Some(inside) = jet.value.is_below() {
-            return (inside, None);
-        }
-        let (at, side) = (Pair::at_place(self.base + place), self.side);
-        let near: Near = self.function.value(self.start, Beside { at, side });
-        if let Some(inside) = near.is_below() {
-            return (inside, None);
-        }
-        let inside = goes_in(near.aside);
-        let normal = inside.map(|_| side.direction(near.aside).normalize());
-        (inside == Some(true), normal)
+        jet.value.is_below().or_else(|| {
+            let at = Pair::at_place(self.base + place);
+            let near: Near = self.function.value(self.start, at);
+            near.is_below()
+        })
     }
 }

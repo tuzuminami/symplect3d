@@ -1135,7 +1135,12 @@ mod close_places {
             let end = 4.2e6;
             let list = crossings::<true>(&built.parts, built.root, &ray, end);
             let all = crossings::<false>(&built.parts, built.root, &ray, end);
-            assert_eq!(list, all, "case {case}");
+            // What is before the range only tells whether the ray begins inside.
+            let in_range = |list: &[(i64, u16)]| {
+                let (before, rest) = list.split_at(list.partition_point(|change| change.0 < 0));
+                (before.len() % 2, rest.to_vec())
+            };
+            assert_eq!(in_range(&list), in_range(&all), "case {case}");
             let holds = |tree: &Tree, steps: i128| {
                 (0..8).all(|above| tree.holds(&|i| contacts[i].holds(dir, steps, above)))
             };
@@ -1870,15 +1875,105 @@ fn the_search_ends_where_a_strip_is_zero_along_the_ray() {
     let blocks = flush_blocks(&mut parts);
     let twisted = twisted_strips(&mut parts);
     for (part, origin, dir, most) in [
-        (tube, v(-3.0, 0.3, 0.2), v(1.0, 0.1, 0.05), 200),
-        (blocks, v(-0.75, -1.25, -0.5), v(1.0, 0.0, 1.0), 4_000),
-        (blocks, v(0.25, 0.5, -1.25), v(-1.0, -1.0, 1.0), 12_000),
-        (twisted, v(1.5, 0.75, -0.25), v(-1.0, 0.0, 0.0), 36_000),
+        (tube, v(-3.0, 0.3, 0.2), v(1.0, 0.1, 0.05), 300),
+        (blocks, v(-0.75, -1.25, -0.5), v(1.0, 0.0, 1.0), 1_000),
+        (blocks, v(0.25, 0.5, -1.25), v(-1.0, -1.0, 1.0), 5_000),
+        (twisted, v(1.5, 0.75, -0.25), v(-1.0, 0.0, 0.0), 5_500),
     ] {
         let ray = Ray::new(origin, dir.normalize());
         let steps = crossing::count_steps(&parts, part, &ray, 9.0);
-        assert!(steps <= most, "{steps} steps for {ray:?}");
         println!("{steps} steps");
+        assert!(steps <= most, "{steps} steps for {ray:?}");
+    }
+}
+
+#[test]
+fn surfaces_around_a_ray_count_in_every_range_and_order() {
+    let mut parts = Parts::new();
+    let mut posts = |centers: &[(f32, f32)], z: f32| -> Vec<PartId> {
+        let post = |&(x, y): &(f32, f32)| {
+            // All of these touch the ray along a line, and the radius is a whole number.
+            let radius = (x * x + y * y).sqrt();
+            let post = parts.cylinder("post", radius, 2.0).unwrap();
+            parts.moved("moved", post, Vec3::new(x, y, z)).unwrap()
+        };
+        centers.iter().map(post).collect()
+    };
+    let right = [
+        (3.0, 4.0),
+        (3.0, -4.0),
+        (4.0, 3.0),
+        (4.0, -3.0),
+        (5.0, 12.0),
+        (5.0, -12.0),
+        (12.0, 5.0),
+        (12.0, -5.0),
+    ];
+    let first = posts(&right, 0.0);
+    // Each of these groups leaves a sector next to the ray open.
+    let second = posts(&[(24.0, 7.0), (-40.0, -9.0)], 5.0);
+    let third = posts(&right.map(|(x, y)| (-x, y)), 0.0);
+    let ray = Ray::new(Vec3::NEG_Z * 2.0, Vec3::Z);
+    let mut check = |groups: &[&[PartId]], spans: &[(f32, f32)]| {
+        let mut all = groups.concat();
+        for _ in 0..all.len() {
+            all.rotate_left(1);
+            let union = join(&mut parts, &all);
+            let solid = parts.solid(union).unwrap();
+            for start in [0.0, 1.0, 2.0, 2.5, 5.0, 7.0] {
+                // The ray may enter right at the start, but not leave there.
+                let ends = spans
+                    .iter()
+                    .flat_map(|&(a, b)| [(a, a >= start), (b, b > start)]);
+                let hit = ends.into_iter().find(|end| end.1).map(|end| end.0);
+                let on = bits(solid.trace_with::<true>(&ray, start, 10.0));
+                let off = bits(solid.trace_with::<false>(&ray, start, 10.0));
+                assert_eq!(on, off, "{} parts from {start}", all.len());
+                let found = on.map(|(hit, _)| f32::from_bits(hit[0]));
+                assert_eq!(found, hit, "{} parts from {start}", all.len());
+            }
+        }
+    };
+    check(&[&first], &[]);
+    check(&[&second], &[]);
+    check(&[&first, &second], &[]);
+    // Together, both sides leave nothing open.
+    check(&[&first, &third], &[(1.0, 3.0)]);
+    check(&[&first, &third, &second], &[(1.0, 3.0)]);
+}
+
+#[test]
+fn a_hole_slightly_off_the_center_takes_few_steps() {
+    let v = Vec3::new;
+    let edge = Edge::Chamfer(0.5);
+    let small = |exponent: i32| (0..exponent).fold(1.0_f32, |x, _| x * 0.5);
+    let mut cases = vec![(0.5, Vec3::ZERO), (0.49999997, Vec3::ZERO)];
+    for exponent in [60, 58, 55, 50, 45, 40, 35, 30, 25, 20, 10] {
+        let off = small(exponent);
+        cases.extend([(0.5, v(0.0, off, 0.0)), (0.5, v(-off, off, 0.0))]);
+        cases.push((0.49999997, v(0.0, off, 0.0)));
+    }
+    for (radius, off) in cases {
+        let mut parts = Parts::new();
+        let post = parts.cylinder("post", 1.0, 2.0).unwrap();
+        let hole = parts.cylinder("hole", radius, 4.0).unwrap();
+        let hole = parts.moved("hole", hole, off).unwrap();
+        let tube = parts.difference_with_edge("tube", post, hole, edge);
+        let tube = tube.unwrap();
+        for (origin, dir, limit) in [
+            (v(0.625, 0.375, 0.0), Vec3::X, 400),
+            (v(0.625, 0.375, 0.0), Vec3::Y, 400),
+            (v(-3.0, 0.3, 0.2), v(1.0, 0.1, 0.05), 1_200),
+            // Along the axis, all of the wall is a surface.
+            (v(0.625, 0.375, -3.0), Vec3::Z, 2_000),
+        ] {
+            let ray = Ray::new(origin, dir.normalize());
+            let steps = [1e-6, 2e-6, 4e-6, 9.0]
+                .map(|t_max| crossing::count_steps(&parts, tube, &ray, t_max));
+            println!("{radius} {:e} {dir}: {steps:?}", off.y);
+            let most = steps.into_iter().max().unwrap();
+            assert!(most <= limit, "{radius} {off:?} {dir}: {most} steps");
+        }
     }
 }
 

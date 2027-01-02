@@ -20,6 +20,11 @@
 //! have no such formula. [search] finds their crossings and gives them the same numbers. A boolean
 //! with an edge is the hard boolean of its parts, joined to its strip or cut by it. So whatever is
 //! not on the strip comes from the same formulas as without an edge.
+//!
+//! A ray may also run along a surface. No part can tell alone whether it is inside there, since
+//! that depends on what the other parts fill. So two more walks give the answer if such places
+//! count for the solid, and if they count against it. Where the two differ, [around](search::around)
+//! looks at everything next to the ray.
 
 use std::ops::{Add, Mul, Neg};
 
@@ -28,7 +33,8 @@ use glam::{DVec3, Vec3};
 use super::{grown, Boolean, PartId, Parts, Shape, FIRST_SURFACE};
 use crate::math::{Aabb, Ray};
 use crate::sdf::Hit;
-use search::{Function, Search};
+use search::around::Surroundings;
+use search::{Function, Open, Search};
 
 mod search;
 
@@ -295,90 +301,12 @@ impl Holds {
     }
 }
 
-/// More than the errors of a direction in `f64`.
-const TILT: f64 = 1.0 / (1_u64 << 30) as f64;
-
-/// One side of the ray. It is a direction across the ray, turned by less than any angle between two
-/// faces towards the second direction. So it is never in a face that the ray runs along.
-#[derive(Clone, Copy)]
-struct Side {
-    toward: DVec3,
-    then: DVec3,
-}
-
-impl Side {
-    /// Both directions have the length 1.
-    fn new(ray: DVec3, toward: DVec3) -> Self {
-        Self {
-            toward,
-            then: ray.cross(toward),
-        }
-    }
-
-    fn opposite(self) -> Self {
-        Self {
-            toward: -self.toward,
-            then: -self.then,
-        }
-    }
-
-    /// A direction across the ray as [goes_in] needs it, and back.
-    fn seen(&self, direction: DVec3) -> [f64; 2] {
-        [self.toward, self.then].map(|side| direction.dot(side))
-    }
-
-    fn direction(&self, [toward, then]: [f64; 2]) -> DVec3 {
-        self.toward * toward + self.then * then
-    }
-
-    /// Whether this side is behind a face with this normal.
-    fn is_behind(&self, normal: DVec3) -> bool {
-        goes_in(self.seen(normal)) == Some(true)
-    }
-}
-
-/// Whether a side goes against the normal of a face, or nothing without a normal.
-fn goes_in(normal: [f64; 2]) -> Option<bool> {
-    let part = normal.into_iter().find(|part| part.abs() > TILT)?;
-    Some(part < 0.0)
-}
-
-/// The faces that the ray has run along.
-#[derive(Default)]
-struct Faces {
-    /// The normals of the flat ones, without parallel ones.
-    normals: Vec<DVec3>,
-    /// Whether the normal of another one turns along the ray, as where a strip holds a straight
-    /// line but is not flat.
-    turns: bool,
-}
-
-impl Faces {
-    /// More flat faces than any plain solid has in one line. This bounds the work.
-    const MOST: usize = 8;
-    /// The normal of a flat face never differs by more than this, as the sine of the angle.
-    const TURN: f64 = 1.0 / (1_u64 << 44) as f64;
-    /// On a shorter piece of the ray, a slow turn does not show.
-    const SHORTEST: i64 = 1 << 10;
-
-    /// Adds the normal of a flat face.
-    fn note(&mut self, normal: DVec3) {
-        let same = |other: &DVec3| other.cross(normal).length_squared() < TILT * TILT;
-        if self.normals.len() < Self::MOST && !self.normals.iter().any(same) {
-            self.normals.push(normal);
-        }
-    }
-
-    /// Adds a face that the ray runs along for some places. At both ends of them, it has the
-    /// normals in `ends`.
-    fn note_along(&mut self, normal: DVec3, ends: [Option<DVec3>; 2], places: i64) {
-        let same = |end: Option<DVec3>| {
-            end.is_some_and(|end| end.cross(normal).length_squared() < Self::TURN * Self::TURN)
-        };
-        if !ends.into_iter().all(same) {
-            self.turns = true;
-        } else if places >= Self::SHORTEST {
-            self.note(normal);
+impl From<Boolean> for Holds {
+    fn from(boolean: Boolean) -> Self {
+        match boolean {
+            Boolean::Union => Self::EITHER,
+            Boolean::Difference => Self::FIRST_ONLY,
+            Boolean::Intersection => Self::BOTH,
         }
     }
 }
@@ -395,9 +323,14 @@ struct Sweep<'a> {
     /// The start and the end, rounded down to the multiples of 2^-40 m that stand for crossings.
     limits: [i64; 2],
     margin: f64,
-    /// A ray along a face passes it on this side, closer than any two numbers can be.
-    side: Side,
-    faces: Faces,
+    /// Whether a place counts as inside of a part if the ray runs along its surface there.
+    counts: bool,
+    /// Whether there is such a place.
+    runs_along: bool,
+    /// Whether one of them is in a strip.
+    turns: bool,
+    /// Every change of a shape, if they are needed.
+    breaks: Option<Vec<Change>>,
     /// The lists of the parts that wait for their boolean, one after the other.
     changes: Vec<Change>,
     #[cfg(test)]
@@ -456,7 +389,6 @@ pub(super) fn searched(parts: &Parts, part: PartId, ray: &Ray) -> Vec<(i64, u16)
 impl<'a> Sweep<'a> {
     fn new(parts: &'a Parts, root: PartId, ray: &Ray, t_min: f32, t_max: f32) -> Self {
         let dir = ray.dir.as_dvec3();
-        let along = dir.normalize();
         let largest = ray.origin.abs().max_element();
         let square = |x: f64| Pair::product(x, x);
         let (start, end) = (f64::from(t_min), f64::from(t_max));
@@ -470,8 +402,10 @@ impl<'a> Sweep<'a> {
             limits: [start, end].map(|t| (t * PLACES) as i64),
             margin: (f64::from(largest) + f64::from(parts.node(root).extent)) * BOX_MARGIN
                 + (2 * REST) as f64 / PLACES,
-            side: Side::new(along, along.any_orthonormal_vector()),
-            faces: Faces::default(),
+            counts: true,
+            runs_along: false,
+            turns: false,
+            breaks: None,
             changes: Vec::new(),
             #[cfg(test)]
             steps: 0,
@@ -508,47 +442,97 @@ impl<'a> Sweep<'a> {
     /// Collects the changes of the whole solid.
     fn visit_all<const PRUNE: bool>(&mut self, root: PartId, origin: Origin) {
         self.visit::<PRUNE>(root, origin, FIRST_SURFACE);
-        // Along a face, the ray is inside where the solid fills both sides of it. Where more faces
-        // meet in the ray, they cut what is around it into sectors, and all of them count.
-        let mut seen = vec![self.side];
-        while let Some(side) = self.next_side(&seen) {
-            self.visit_side::<PRUNE>(root, origin, side);
-            seen.push(side);
+        if !self.runs_along {
+            return;
         }
-        // Two opposite sides are on both sides of a face, however it turns.
-        if self.faces.turns {
-            for side in seen {
-                self.visit_side::<PRUNE>(root, origin, side.opposite());
+        // Along a surface, the booleans cannot tell alone whether the ray is inside. First such
+        // places count for the solid wherever they can, then against it. What is left between the
+        // two answers depends on what is next to the ray.
+        self.breaks = Some(Vec::new());
+        let [most, least] = [true, false].map(|counts| {
+            self.counts = counts;
+            self.changes.clear();
+            self.visit::<PRUNE>(root, origin, FIRST_SURFACE);
+            std::mem::take(&mut self.changes)
+        });
+        let breaks = self.breaks.take().unwrap_or_default();
+        self.settle::<PRUNE>(root, origin, [&most, &least, &breaks]);
+    }
+
+    /// Collects the changes from those of the two answers and of all shapes.
+    fn settle<const PRUNE: bool>(
+        &mut self,
+        root: PartId,
+        origin: Origin,
+        [most, least, breaks]: [&[Change]; 3],
+    ) {
+        let mut surroundings = Surroundings {
+            function: Function {
+                parts: self.parts,
+                dir: self.dir,
+                part: root,
+                prune: PRUNE,
+            },
+            origin,
+            turns: self.turns,
+            last: None,
+            #[cfg(test)]
+            steps: 0,
+        };
+        // Between two of these places, the ray runs along the same surfaces.
+        let lists = [most, least, breaks];
+        let places = lists.iter().flat_map(|list| list.iter().map(|x| x.place));
+        let mut places: Vec<i64> = places.collect();
+        places.sort_unstable();
+        places.dedup();
+        let [start, end] = if PRUNE {
+            [self.limits[0] - REST, self.limits[1].saturating_add(REST)]
+        } else {
+            [i64::MIN, i64::MAX]
+        };
+        // How many changes of both answers are not behind the place.
+        let (mut counts, mut inside) = ([0; 2], false);
+        let mut turns = Vec::new();
+        for (i, &place) in places.iter().enumerate() {
+            let mut here = [None; 2];
+            for ((list, count), here) in [most, least].iter().zip(&mut counts).zip(&mut here) {
+                *here = list.get(*count).filter(|x| x.place == place);
+                *count += usize::from(here.is_some());
+            }
+            let [in_most, in_least] = counts.map(|count| count % 2 == 1);
+            turns.clear();
+            if in_least || !in_most {
+                turns.push((place, in_least));
+            } else {
+                // Something is open up to the next place.
+                let next = places.get(i + 1).map_or(place, |next| next - 1);
+                let (first, last) = (place.max(start), next.min(end));
+                if first <= last {
+                    surroundings.settle(first, last, &mut turns);
+                    // What is before the range counts as the start of it.
+                    turns[0].0 = place;
+                }
+            }
+            for &(at, now) in &turns {
+                if now != inside {
+                    inside = now;
+                    let list = here.iter().flatten().filter(|x| x.place == at);
+                    let change = list.copied().find(|x| x.enters == now).copied();
+                    let change = change.or_else(|| surroundings.change(at, now));
+                    if let Some(change) = change.or(breaks.first().copied()) {
+                        self.changes.push(Change {
+                            place: at,
+                            enters: now,
+                            ..change
+                        });
+                    }
+                }
             }
         }
-    }
-
-    /// Keeps what is inside from this side as well.
-    fn visit_side<const PRUNE: bool>(&mut self, root: PartId, origin: Origin, side: Side) {
-        self.side = side;
-        let second = self.changes.len();
-        self.visit::<PRUNE>(root, origin, FIRST_SURFACE);
-        self.merge(0, second, Holds::BOTH);
-    }
-
-    /// A side in a sector without any of these. A later visit may find more faces.
-    fn next_side(&self, seen: &[Side]) -> Option<Side> {
-        let ray = self.dir.normalize();
-        // Every sector begins at one end of a face, as seen along the ray.
-        let ends = self.faces.normals.iter().flat_map(|&normal| {
-            let end = ray.cross(normal);
-            [end, -end].map(|end| Side::new(ray, end))
-        });
-        let mut sides = ends.filter(|side| {
-            let same = |other: &Side| {
-                let normals = self.faces.normals.iter();
-                normals
-                    .copied()
-                    .all(|n| side.is_behind(n) == other.is_behind(n))
-            };
-            !seen.iter().any(same)
-        });
-        sides.next()
+        #[cfg(test)]
+        {
+            self.steps += surroundings.steps + places.len();
+        }
     }
 
     /// Appends the changes of a part. Those that are out of the range may be missing, together
@@ -558,12 +542,10 @@ impl<'a> Sweep<'a> {
         {
             self.steps += 1;
         }
+        if self.starts_again() {
+            return;
+        }
         let node = self.parts.node(id);
-        let boolean = |boolean| match boolean {
-            Boolean::Union => Holds::EITHER,
-            Boolean::Difference => Holds::FIRST_ONLY,
-            Boolean::Intersection => Holds::BOTH,
-        };
         let (a, b, holds) = match node.shape {
             Shape::Moved { part, offset } => {
                 return self.visit::<PRUNE>(part, moved(origin, offset), first);
@@ -586,10 +568,10 @@ impl<'a> Sweep<'a> {
                 }
                 return;
             }
-            Shape::Union(a, b) => (a, b, boolean(Boolean::Union)),
-            Shape::Difference(a, b) => (a, b, boolean(Boolean::Difference)),
-            Shape::Intersection(a, b) => (a, b, boolean(Boolean::Intersection)),
-            Shape::Edged(kind, a, b, _) => (a, b, boolean(kind)),
+            Shape::Union(a, b) => (a, b, Holds::EITHER),
+            Shape::Difference(a, b) => (a, b, Holds::FIRST_ONLY),
+            Shape::Intersection(a, b) => (a, b, Holds::BOTH),
+            Shape::Edged(kind, a, b, _) => (a, b, kind.into()),
         };
         if PRUNE && self.misses(&node.bounds, origin) {
             return;
@@ -599,7 +581,11 @@ impl<'a> Sweep<'a> {
         let second = self.changes.len();
         // Without its left part, only a union has something left.
         if !PRUNE || second > from || holds.in_state(IN_B) {
+            // What counts for the part that is taken away counts against the rest.
+            let takes_away = holds.in_state(IN_A) && !holds.in_state(IN_B);
+            self.counts ^= takes_away;
             self.visit::<PRUNE>(b, origin, first + self.parts.node(a).surfaces);
+            self.counts ^= takes_away;
             self.merge(from, second, holds);
         }
         let Shape::Edged(boolean, a, b, edge) = node.shape else {
@@ -624,6 +610,11 @@ impl<'a> Sweep<'a> {
         }
     }
 
+    /// Whether the rest of the first walk does not matter, since [Self::visit_all] starts again.
+    fn starts_again(&self) -> bool {
+        self.runs_along && self.breaks.is_none()
+    }
+
     /// Appends the changes of a shape without a formula or of the strip of an edge. Only those
     /// inside of all `boxes` and between the two places of `useful` matter.
     fn search<const PRUNE: bool>(
@@ -638,7 +629,7 @@ impl<'a> Sweep<'a> {
         let (near, far) = boxes
             .iter()
             .fold(line, |(near, far), b| self.within(b, origin, near, far));
-        if near > far {
+        if near > far || self.starts_again() {
             return;
         }
         let whole = [
@@ -658,11 +649,16 @@ impl<'a> Sweep<'a> {
             part,
             prune: PRUNE,
         };
-        let (changes, faces) = (&mut self.changes, &mut self.faces);
-        let mut search = Search::new(
-            function, origin, surface_id, useful, changes, self.side, faces,
-        );
+        let open = Open {
+            counts: self.counts,
+            breaks: self.breaks.as_mut(),
+        };
+        let changes = &mut self.changes;
+        let mut search = Search::new(function, origin, surface_id, useful, changes, open);
         search.run(whole);
+        let found = search.found;
+        self.runs_along |= found;
+        self.turns |= found && matches!(self.parts.node(part).shape, Shape::Edged(..));
         #[cfg(test)]
         {
             self.steps += search.steps;
@@ -709,9 +705,16 @@ impl<'a> Sweep<'a> {
         self.changes.drain(from..end);
     }
 
-    /// Appends the two changes of a shape, each with its axis, if a place is between them.
+    /// Appends the two changes of a shape, each with its axis, if a place is between them. If what
+    /// is between them does not count for now, they are only a break.
     #[inline]
-    fn add<const PRUNE: bool>(&mut self, surface_id: u16, near: (i64, u8), far: (i64, u8)) {
+    fn add<const PRUNE: bool>(
+        &mut self,
+        surface_id: u16,
+        near: (i64, u8),
+        far: (i64, u8),
+        counts: bool,
+    ) {
         let [start, end] = self.limits;
         if PRUNE && (far.0 < start - REST || near.0 > end.saturating_add(REST)) {
             return;
@@ -724,8 +727,13 @@ impl<'a> Sweep<'a> {
                 enters,
                 enters_shape: enters,
             };
-            self.changes
-                .extend([change(near, true), change(far, false)]);
+            let both = [change(near, true), change(far, false)];
+            if counts {
+                self.changes.extend(both);
+            }
+            if let Some(breaks) = &mut self.breaks {
+                breaks.extend(both);
+            }
         }
     }
 
@@ -761,7 +769,7 @@ impl<'a> Sweep<'a> {
         // The planes that the ray goes through into the box and out of it, one pair per axis.
         let (mut ins, mut outs) = (DVec3::NEG_INFINITY, DVec3::INFINITY);
         let (mut near, mut far) = (f64::NEG_INFINITY, f64::INFINITY);
-        let (mut along, mut open) = ([false; 3], true);
+        let mut runs_along = false;
         for i in 0..3 {
             let half = f64::from(half[i]);
             if self.dir[i] == 0.0 {
@@ -769,11 +777,7 @@ impl<'a> Sweep<'a> {
                 if below > 0.0 || above < 0.0 {
                     return;
                 }
-                if below == 0.0 || above == 0.0 {
-                    along[i] = true;
-                    // At the lower face, the normal goes against the axis.
-                    open &= (above == 0.0) == self.side.is_behind(DVec3::AXES[i]);
-                }
+                runs_along |= below == 0.0 || above == 0.0;
             } else {
                 let half = half.copysign(self.dir[i]);
                 ins[i] = distance(-half, origin[i]) * self.inverse[i];
@@ -785,10 +789,9 @@ impl<'a> Sweep<'a> {
         if near - far > (near.abs() + far.abs()) * ROUGH_ERROR {
             return;
         }
-        for (normal, _) in DVec3::AXES.into_iter().zip(along).filter(|x| x.1) {
-            self.faces.note(normal);
-        }
-        if !open {
+        self.runs_along |= runs_along;
+        let counts = self.counts || !runs_along;
+        if !counts && self.breaks.is_none() {
             return;
         }
         // Only the planes next to the first and the last place need all of the digits. At an
@@ -819,21 +822,21 @@ impl<'a> Sweep<'a> {
                 }
             }
         }
-        self.add::<PRUNE>(surface_id, enter, leave);
+        self.add::<PRUNE>(surface_id, enter, leave, counts);
     }
 
     fn sphere<const PRUNE: bool>(&mut self, radius: f32, origin: Origin, surface_id: u16) {
         if let Some(([near, far], error)) = self.chord(radius, origin) {
             let near = near.place(error, |t| self.reaches_sphere(false, radius, origin, t));
             let far = far.place(error, |t| self.reaches_sphere(true, radius, origin, t));
-            self.add::<PRUNE>(surface_id, (near, 0), (far, 0));
+            self.add::<PRUNE>(surface_id, (near, 0), (far, 0), true);
         }
     }
 
     /// Whether a place on the ray is at a plane across an axis or behind it. This is exact.
     #[cold]
     fn reaches_plane(&self, axis: usize, at: f64, origin: Pair, t: Pair) -> bool {
-        let mut past = self.coordinate(axis, origin, t);
+        let mut past = coordinate(origin, self.dir[axis], t);
         past.add(-at);
         past.sign() * self.dir[axis].signum() >= 0.0
     }
@@ -842,35 +845,13 @@ impl<'a> Sweep<'a> {
     /// second one. The line goes through the ball. This is exact.
     #[cold]
     fn reaches_sphere(&self, second: bool, radius: f32, origin: Origin, t: Pair) -> bool {
-        // The squared distance from the center without that of the surface, and half its slope.
-        let (mut outside, mut slope) = (Exact::default(), Exact::default());
-        outside.add_product(f64::from(radius), -f64::from(radius));
-        for (i, origin) in origin.into_iter().enumerate() {
-            let p = self.coordinate(i, origin, t);
-            for &a in &p.0 {
-                slope.add_product(a, self.dir[i]);
-                for &b in &p.0 {
-                    outside.add_product(a, b);
-                }
-            }
-        }
+        let [outside, slope] = from_sphere(radius, origin, self.dir, t);
         let (outside, leaves) = (outside.sign(), slope.sign() >= 0.0);
         if second {
             leaves && outside >= 0.0
         } else {
             leaves || outside <= 0.0
         }
-    }
-
-    /// A coordinate of a place on the ray. The digits of all factors are above 2^-200, so that
-    /// even the squares are far from the smallest `f64`.
-    fn coordinate(&self, axis: usize, origin: Pair, t: Pair) -> Exact {
-        let mut sum = Exact::default();
-        sum.add(origin.low);
-        sum.add(origin.high);
-        sum.add_product(self.dir[axis], t.low);
-        sum.add_product(self.dir[axis], t.high);
-        sum
     }
 
     /// Where the line goes through a ball, and a bound of the error in places. This is less than
@@ -1002,6 +983,34 @@ impl<'a> Sweep<'a> {
         let across = normal - against * (facing / self.square.high);
         across.try_normalize().unwrap_or(against)
     }
+}
+
+/// A coordinate of a place on the ray. The digits of all factors are above 2^-200, so that even
+/// the squares are far from the smallest `f64`.
+fn coordinate(origin: Pair, dir: f64, t: Pair) -> Exact {
+    let mut sum = Exact::default();
+    sum.add(origin.low);
+    sum.add(origin.high);
+    sum.add_product(dir, t.low);
+    sum.add_product(dir, t.high);
+    sum
+}
+
+/// The squared distance of a place on the ray from the center of a ball without that of the
+/// surface, and half its slope.
+fn from_sphere(radius: f32, origin: Origin, dir: DVec3, t: Pair) -> [Exact; 2] {
+    let (mut outside, mut slope) = (Exact::default(), Exact::default());
+    outside.add_product(f64::from(radius), -f64::from(radius));
+    for (i, origin) in origin.into_iter().enumerate() {
+        let p = coordinate(origin, dir[i], t);
+        for &a in &p.0 {
+            slope.add_product(a, dir[i]);
+            for &b in &p.0 {
+                outside.add_product(a, b);
+            }
+        }
+    }
+    [outside, slope]
 }
 
 fn moved(origin: Origin, offset: Vec3) -> Origin {

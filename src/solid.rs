@@ -1003,7 +1003,7 @@ impl<'a> Solid<'a> {
     ///
     /// A ray that only touches the solid or runs along a face of it misses it. Where parts share
     /// that face, also the slanted one of a chamfer, the ray is inside as long as the solid fills
-    /// both sides. If several faces meet in the ray, it has to fill all that is between them.
+    /// everything next to it.
     ///
     /// # Surfaces close together
     ///
@@ -1019,6 +1019,21 @@ impl<'a> Solid<'a> {
     /// - The order and the nesting of equal booleans, and parts that do not change the solid on
     ///   the ray, have no influence on whether and where there is a hit. They only change its
     ///   surface if several are met at once there.
+    ///
+    /// # Rays along a surface
+    ///
+    /// Next to a ray that runs along a surface is every way that leaves it, in any direction across
+    /// it and with any bend. The ray is inside if the solid holds all of them, apart from those
+    /// that stay in a surface between two parts. So the gap between two cylinders that touch in a
+    /// line counts, but there is none between a cylinder and a hole with the same radius. Neither
+    /// the number of surfaces nor the length of the piece matters. This has three limits:
+    ///
+    /// - Two surfaces count as one if their directions differ by less than about 2^-40, and their
+    ///   bends by less than about 2^-40 of one plus the bend in 1/m. What only differs in higher
+    ///   orders than the bend is not told apart.
+    /// - A surface that turns around the ray, as the strip between two twisted faces may do, is
+    ///   looked at again after each turn by 1/16. A gap that opens and closes in between is missed.
+    /// - The normal of the hit belongs to one of the surfaces that end there.
     ///
     /// # Rays along a curved shape or an edge
     ///
@@ -1055,8 +1070,8 @@ impl<'a> Solid<'a> {
     ///
     /// The time grows with the number of shapes on the way of the ray, times their nesting. An
     /// edge measures both of its parts again at each of its own steps. A curved shape or an edge
-    /// takes the most steps where the ray almost touches it, or where the distances to two parts
-    /// add up to almost the width of their chamfer on a long piece of the ray.
+    /// takes the most steps where the ray almost touches it. A ray along a surface takes some more
+    /// to look around it, for each piece between two surfaces that it meets.
     pub fn trace(&self, ray: &Ray, t_min: f32, t_max: f32) -> Result<Option<Hit>, SolidError> {
         self.trace_with::<true>(ray, t_min, t_max)
     }

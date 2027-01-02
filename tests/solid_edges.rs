@@ -1191,6 +1191,104 @@ fn a_ray_in_a_slanted_face_is_inside_if_both_sides_are_filled() {
     }
 }
 
+#[test]
+fn a_ray_that_touches_a_block_on_a_short_piece_stays_outside() {
+    let mut parts = Parts::new();
+    let block = parts
+        .cuboid_with_edge("block", Vec3::splat(2.0), Edge::Chamfer(0.5))
+        .unwrap();
+    let diagonals = [
+        Vec3::new(1.0, -1.0, 0.0),
+        Vec3::new(-1.0, 1.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(-1.0, -1.0, 0.0),
+    ];
+    // The ray is in the plane of a face and goes through a corner of it, or past that by less
+    // than a picometer.
+    for exponent in 20..=45 {
+        let off = (0..exponent).fold(1.0_f32, |x, _| x * 0.5);
+        for (offset, axis) in [
+            (off, 0),
+            (-off, 0),
+            (off, 1),
+            (-off, 1),
+            (off, 2),
+            (-off, 2),
+        ] {
+            let part = parts.moved("moved", block, Vec3::AXES[axis] * offset);
+            let solid = parts.solid(part.unwrap()).unwrap();
+            for dir in diagonals {
+                // The sum or the difference of both coordinates is 1.
+                let middle = Vec3::new(dir.y, -dir.x, 0.0) * 0.5;
+                for z in [-1.0, 1.0] {
+                    let (origin, dir) = (middle - dir * 0.5 + Vec3::Z * z, dir.normalize());
+                    // The block moves across the plane, into the ray or away from it.
+                    let meets = axis == 2 && offset * z > 0.0;
+                    let hit = solid.trace(&Ray::new(origin, dir), 0.0, 9.0).unwrap();
+                    assert!(
+                        hit.is_none() || meets,
+                        "{offset:e} {axis} {origin} {dir}: {hit:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn round_parts_that_touch_along_a_line_leave_a_gap_next_to_it() {
+    let v = Vec3::new;
+    let mut parts = Parts::new();
+    let mut post = |radius: f32, x: f32| {
+        let post = parts.cylinder("post", radius, 2.0).unwrap();
+        parts.moved("moved", post, Vec3::X * x).unwrap()
+    };
+    let (left, right, small) = (post(1.0, -1.0), post(1.0, 1.0), post(0.5, 0.5));
+    let wall = parts.cuboid("wall", v(2.0, 4.0, 2.0)).unwrap();
+    let wall = parts.moved("wall", wall, -Vec3::X).unwrap();
+    let block = parts.cuboid("block", v(4.0, 4.0, 2.0)).unwrap();
+    let side = parts.cuboid("side", v(1.0, 1.0, 2.0)).unwrap();
+    let above = parts.moved("above", side, 0.5 * Vec3::Y).unwrap();
+    let below = parts.moved("below", side, -0.5 * Vec3::Y).unwrap();
+    let bore = parts.difference("bore", block, right).unwrap();
+    let ray = Ray::new(-2.0 * Vec3::Z, Vec3::Z);
+    let all = |parts: &mut Parts, of: &[PartId]| {
+        let first = of[0];
+        let all = of[1..].iter();
+        all.fold(first, |a, &b| parts.union("all", a, b).unwrap())
+    };
+    for (of, filled) in [
+        (vec![left], false),
+        (vec![right], false),
+        (vec![wall], false),
+        (vec![bore], false),
+        // Two cylinders, or one and a wall, touch only in the line of the ray.
+        (vec![left, right], false),
+        (vec![wall, right], false),
+        (vec![small, left], false),
+        // A cylinder in a bore of the same size fills it, but a smaller one does not.
+        (vec![bore, right], true),
+        (vec![bore, small], false),
+        // Something that fills the gap on one side is not enough.
+        (vec![left, right, above], false),
+        (vec![left, right, below], false),
+        (vec![left, right, above, below], true),
+        (vec![bore, small, above], false),
+        (vec![bore, small, above, below], true),
+    ] {
+        for turned in [false, true] {
+            let mut of = of.clone();
+            if turned {
+                of.reverse();
+            }
+            let part = all(&mut parts, &of);
+            let solid = parts.solid(part).unwrap();
+            let hit = solid.trace(&ray, 0.0, 9.0).unwrap().map(|hit| hit.t);
+            assert_eq!(hit, filled.then_some(1.0), "{of:?}");
+        }
+    }
+}
+
 /// Shapes whose faces go through the points of a grid, straight or at 45°.
 fn grid_shape(parts: &mut Parts, random: &mut Random) -> Made {
     let mut steps = |most: u64| (1 + random.next() % most) as f32 * 0.5;
