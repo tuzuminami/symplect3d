@@ -1996,3 +1996,110 @@ fn a_long_slanted_capsule_keeps_its_axis() {
         assert!((width - 0.25 * 2.0_f64.sqrt()).abs() < 2e-12, "{width}");
     }
 }
+
+/// A ball far away from a gap that opens next to the line y = 0, z = 1/8, where the
+/// face of a chamfer turns away from a rod. A block fills the other side of the line.
+fn gap_next_to_a_ball(parts: &mut Parts, side: f32) -> PartId {
+    let v = Vec3::new;
+    let mut post = |y: f32| {
+        let post = parts.cylinder("post", 0.75, 2.0).unwrap();
+        parts.moved("moved", post, Vec3::Y * y).unwrap()
+    };
+    let (one, other) = (post(-0.5 * side), post(0.5 * side));
+    let one = parts
+        .difference_with_edge("one", one, other, Edge::Chamfer(0.75))
+        .unwrap();
+    let plate = parts.cuboid("plate", v(6.0, 6.0, 1.0)).unwrap();
+    let plate = parts.moved("plate", plate, -0.5 * Vec3::Z).unwrap();
+    let strip = parts
+        .union_with_edge("strip", one, plate, Edge::Chamfer(0.5))
+        .unwrap();
+    let center = |x: f32| v(x, 0.375 * side, 0.625);
+    let rod = parts
+        .capsule("rod", center(-4.0), center(4.0), 0.625)
+        .unwrap();
+    let block = parts.cuboid("block", v(8.0, 3.0, 8.0)).unwrap();
+    let block = parts.moved("block", block, -1.5 * side * Vec3::Y).unwrap();
+    let all = parts.union("all", strip, rod).unwrap();
+    let all = parts.union("all", block, all).unwrap();
+    let ball = parts.sphere("ball", 0.1).unwrap();
+    let ball = parts.moved("ball", ball, v(3.0, 0.05, 0.125)).unwrap();
+    parts.union("all", ball, all).unwrap()
+}
+
+#[test]
+fn a_gap_that_opens_has_the_surface_that_turns_away() {
+    // The ball is 1, the block 2, the posts 3 and 4, their chamfer 5 and the plate 6.
+    let strip = 7;
+    for side in [1.0, -1.0] {
+        let mut parts = Parts::new();
+        let all = gap_next_to_a_ball(&mut parts, side);
+        let solid = parts.solid(all).unwrap();
+        let gap = 7.0_f32.sqrt() / 6.0;
+        for dir in [Vec3::X, Vec3::NEG_X] {
+            // The ray goes out where the gap opens, and in where it closes.
+            for (from, to) in [(-0.75, -gap), (-0.4, gap)] {
+                let ray = Ray::new(0.125 * Vec3::Z + dir * from, dir);
+                let whole = solid.trace_with::<false>(&ray, 0.0, 5.0).unwrap();
+                let hit = whole.unwrap();
+                assert!((hit.t - (to - from)).abs() < 1e-6, "{hit:?}");
+                assert_eq!(hit.surface_id, strip, "{side} {ray:?}: {hit:?}");
+                // There, the face of the chamfer falls by 3/4, as the rod does.
+                let apart = hit.normal - Vec3::new(0.0, 0.6 * side, 0.8);
+                assert!(apart.length() < 1e-6, "{hit:?}");
+                for found in [
+                    solid.trace_with::<true>(&ray, 0.0, 0.9),
+                    solid.trace_with::<true>(&ray, 0.0, 2.0),
+                    solid.trace_with::<true>(&ray, 0.0, 5.0),
+                    solid.trace_with::<false>(&ray, 0.0, 2.0),
+                ] {
+                    assert_eq!(bits(found), bits(Ok(whole)), "{side} {ray:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ray_in_the_face_between_two_parts_hits_one_that_begins() {
+    // The ray runs along an edge of a step until two boxes begin that touch in a face with the ray
+    // in it.
+    for (up, across) in [(Vec3::Y, Vec3::Z), (Vec3::Z, Vec3::Y)] {
+        for quarter in 0..4 {
+            check_face_between_parts(up, across, quarter, Vec3::X);
+            check_face_between_parts(up, across, quarter, Vec3::NEG_X);
+        }
+    }
+}
+
+fn check_face_between_parts(up: Vec3, across: Vec3, quarter: u8, dir: Vec3) {
+    let signs = [quarter & 1, quarter >> 1].map(|bit| f32::from(bit) * 2.0 - 1.0);
+    let corner = up * signs[0] + across * signs[1];
+    let mut parts = Parts::new();
+    let mut place = |name: &str, size: Vec3, at: Vec3| {
+        let part = parts.cuboid(name, size).unwrap();
+        parts.moved(name, part, at).unwrap()
+    };
+    let step = place("step", Vec3::ONE, 0.5 * (corner - Vec3::X));
+    let [lower, upper] =
+        [-0.5, 0.5].map(|by| place("half", Vec3::ONE + across, 0.5 * Vec3::X + by * up));
+    let all = parts.union("all", lower, upper).unwrap();
+    let all = parts.union("all", step, all).unwrap();
+    let ball = parts.sphere("ball", 0.1).unwrap();
+    let ball = parts.moved("ball", ball, 3.0 * dir + 0.05 * up).unwrap();
+    let all = parts.union("all", ball, all).unwrap();
+    let solid = parts.solid(all).unwrap();
+    let ray = Ray::new(-0.5 * dir, dir);
+    let whole = solid.trace_with::<false>(&ray, 0.0, 5.0).unwrap();
+    let hit = whole.unwrap();
+    assert_eq!((hit.t, hit.normal), (0.5, Vec3::NEG_X), "{corner} {ray:?}");
+    // The ball is 1 and the step 2.
+    assert!(
+        [3, 4].contains(&hit.surface_id),
+        "{corner} {ray:?}: {hit:?}"
+    );
+    for range in [0.75, 2.0, 5.0] {
+        let found = solid.trace_with::<true>(&ray, 0.0, range);
+        assert_eq!(bits(found), bits(Ok(whole)), "{corner} {ray:?} {range}");
+    }
+}

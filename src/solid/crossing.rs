@@ -268,12 +268,15 @@ impl Exact {
     }
 }
 
+/// The axis of a change if the ray does not go through a face of its shape.
+const NO_AXIS: u8 = 3;
+
 /// The line goes into a part or out of it.
 #[derive(Clone, Copy)]
 struct Change {
     place: i64,
     surface_id: u16,
-    /// The axis across the face of a box.
+    /// The axis across the face of a box, or [NO_AXIS].
     axis: u8,
     /// Whether it goes into the part. In a list, every other change does, beginning with the
     /// first, and the last one goes out.
@@ -518,20 +521,38 @@ impl<'a> Sweep<'a> {
                     inside = now;
                     let list = here.iter().flatten().filter(|x| x.place == at);
                     let change = list.copied().find(|x| x.enters == now).copied();
-                    let change = change.or_else(|| surroundings.change(at, now));
-                    if let Some(change) = change.or(breaks.first().copied()) {
-                        self.changes.push(Change {
-                            place: at,
-                            enters: now,
-                            ..change
-                        });
-                    }
+                    // No hit is before the range.
+                    let change = change.or_else(|| {
+                        let counts = at >= start;
+                        counts.then(|| surroundings.change(at, now)).flatten()
+                    });
+                    let change = change.unwrap_or_else(|| self.closest(root, origin, at, now));
+                    self.changes.push(Change {
+                        place: at,
+                        enters: now,
+                        ..change
+                    });
                 }
             }
         }
         #[cfg(test)]
         {
             self.steps += surroundings.steps + places.len();
+        }
+    }
+
+    /// A change of the surface that is closest to the ray at a place. This is for a gap that is too
+    /// narrow everywhere near the place to tell which of its faces turns.
+    fn closest(&self, root: PartId, origin: Origin, place: i64, enters: bool) -> Change {
+        let t = Pair::at_place(place);
+        let p = [0, 1, 2].map(|i| (origin[i] + t * self.dir[i]).high);
+        let p = DVec3::from_array(p).as_vec3();
+        Change {
+            place,
+            surface_id: self.parts.sample::<true>(root, p, FIRST_SURFACE).surface_id,
+            axis: NO_AXIS,
+            enters,
+            enters_shape: enters,
         }
     }
 
@@ -940,6 +961,7 @@ impl<'a> Sweep<'a> {
                 | Shape::Cylinder { .. }
                 | Shape::Capsule { .. }
                 | Shape::Torus { .. } => return self.slope(id, origin, change),
+                _ if change.axis == NO_AXIS => return self.slope(id, origin, change),
                 Shape::Cuboid { .. } => {
                     let axis = usize::from(change.axis);
                     let along = self.dir[axis].signum();

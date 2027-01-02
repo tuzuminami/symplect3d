@@ -30,6 +30,16 @@ const MOST_BEND: f64 = (1_u64 << 40) as f64;
 /// If a surface turns around the ray by more than this between two places, those in between are
 /// looked at as well.
 const TURN: f64 = 1.0 / 16.0;
+/// What lets the ray go through the surface is looked for up to 2 to the power of this many places
+/// around the change. That is 4 mm.
+const NEAR: u32 = 32;
+/// How far the ways beside another one are from it, as a fraction of its number. All of this is much
+/// more than the levels. The smaller steps are for narrow gaps.
+const BESIDE: [f64; 5] = {
+    const WIDE: f64 = 1.0 / (1_u64 << 10) as f64;
+    const SMALL: f64 = 1.0 / (1_u64 << 30) as f64;
+    [0.0, WIDE, -WIDE, SMALL, -SMALL]
+};
 /// More than any slope.
 const STEEPEST: f64 = 1e100;
 
@@ -463,7 +473,7 @@ impl Line {
 /// A single way.
 pub(in super::super) type Way = (Line, f64);
 
-/// The state of a part before a place and there, and the change of a shape that this comes from.
+/// The state of a part at two places, and the change of a shape between them that this comes from.
 struct Turn {
     inside: [bool; 2],
     change: Option<Change>,
@@ -549,36 +559,65 @@ impl Surroundings<'_> {
     }
 
     /// The shape that lets the ray go into the solid or out of it at a place. If several shapes do,
-    /// it is the one that a boolean of their changes keeps.
+    /// it is the one that a boolean of their changes keeps. This depends on the solid and the place
+    /// alone, and not on the range of the ray.
     pub fn change(&mut self, place: i64, enters: bool) -> Option<Change> {
-        // On one side of the change, there is a way outside. This does not use the last one, which
-        // depends on the range.
-        let Look::Outside(way) = self.look(place - i64::from(enters)) else {
-            return None;
-        };
+        // The last place outside, and where the inside is from there.
+        let (outside, inward) = if enters { (place - 1, 1) } else { (place, -1) };
+        // A gap between two faces may open so slowly that it is still too narrow to be seen there.
+        // Then the closest place counts where it is wide enough.
+        let (outer, way) = (0..NEAR).find_map(|k| {
+            let outer = outside - inward * ((1 << k) - 1);
+            match self.look(outer) {
+                Look::Outside(way) => Some((outer, way)),
+                Look::Inside(_) => None,
+            }
+        })?;
+        // Behind the change, this way may be in a face between two parts that touch. Neither of them
+        // holds it there, but one holds a way right beside it.
+        let (line, middle) = way;
+        let beside = BESIDE.map(|by| (line, middle + by * (1.0 + middle.abs())));
+        let is_open = |way: &Way| !self.holds(outer, way);
+        let ways: Vec<Way> = beside.into_iter().filter(is_open).collect();
+        // From there, it may take some places until a surface has turned past these ways.
         let (root, origin) = (self.function.part, self.origin);
-        self.turn(root, origin, FIRST_SURFACE, place, &way).change
+        (0..NEAR).find_map(|k| {
+            let inner = outer + inward * (1 << k);
+            let places = [outer.min(inner), outer.max(inner)];
+            ways.iter().find_map(|way| {
+                let change = self.turn(root, origin, FIRST_SURFACE, places, way).change;
+                change.filter(|change| change.enters == enters)
+            })
+        })
     }
 
-    fn turn(&mut self, id: PartId, origin: Origin, first: u16, place: i64, way: &Way) -> Turn {
+    /// What changes for a way between two places.
+    fn turn(
+        &mut self,
+        id: PartId,
+        origin: Origin,
+        first: u16,
+        places: [i64; 2],
+        way: &Way,
+    ) -> Turn {
         let node = self.function.parts.node(id);
         let (a, b, holds) = match node.shape {
             Shape::Moved { part, offset } => {
-                return self.turn(part, moved(origin, offset), first, place, way);
+                return self.turn(part, moved(origin, offset), first, places, way);
             }
             Shape::Union(a, b) => (a, b, Holds::EITHER),
             Shape::Difference(a, b) => (a, b, Holds::FIRST_ONLY),
             Shape::Intersection(a, b) => (a, b, Holds::BOTH),
             Shape::Edged(kind, a, b, _) => (a, b, kind.into()),
-            _ => return self.turn_of_shape(id, origin, first, place, way),
+            _ => return self.turn_of_shape(id, origin, first, places, way),
         };
         let second = first + self.function.parts.node(a).surfaces;
-        let third = second + self.function.parts.node(b).surfaces;
-        let a = self.turn(a, origin, first, place, way);
-        let b = self.turn(b, origin, second, place, way);
-        let hard = a.joined(b, holds);
+        let hard = self.turn(a, origin, first, places, way);
+        let hard = hard.joined(self.turn(b, origin, second, places, way), holds);
         if let Shape::Edged(kind, ..) = node.shape {
-            let strip = self.turn_of_shape(id, origin, third, place, way);
+            // Only an edge has this surface. Without one, there may be no such number.
+            let third = second + self.function.parts.node(b).surfaces;
+            let strip = self.turn_of_shape(id, origin, third, places, way);
             let adds = kind == Boolean::Union;
             return hard.joined(strip, if adds { Holds::EITHER } else { Holds::BOTH });
         }
@@ -591,10 +630,10 @@ impl Surroundings<'_> {
         id: PartId,
         origin: Origin,
         surface_id: u16,
-        place: i64,
+        places: [i64; 2],
         way: &Way,
     ) -> Turn {
-        let inside = [place - 1, place].map(|place| {
+        let inside = places.map(|place| {
             #[cfg(test)]
             {
                 self.steps += 1;
@@ -610,7 +649,7 @@ impl Surroundings<'_> {
         // At an edge of a box, the first of the axes counts.
         let axis = match self.function.parts.node(id).shape {
             Shape::Cuboid { half } if inside[0] != inside[1] => (0..3).find(|&i| {
-                let [before, after] = [place - 1, place].map(|place| {
+                let [before, after] = places.map(|place| {
                     let ways = way.0.ways(Pair::at_place(place), [way.1; 2]);
                     let (dir, half) = (self.function.dir[i], f64::from(half[i]));
                     let side = Around::coordinate(origin[i], dir, i, ways).size();
@@ -623,7 +662,7 @@ impl Surroundings<'_> {
             _ => None,
         };
         let change = Change {
-            place,
+            place: places[1],
             surface_id,
             axis: axis.unwrap_or(0) as u8,
             enters,

@@ -962,6 +962,22 @@ fn join<N: Number>(edge: Edge, a: N, b: N, at_zero: f64) -> N {
     }
 }
 
+/// F of a boolean of two parts with the values `a` and `b`.
+#[inline(never)]
+fn combined<N: Number>(boolean: Boolean, edge: Option<Edge>, a: &N, b: &N) -> N {
+    let (a, b) = (*a, *b);
+    match (boolean, edge) {
+        (_, Some(edge)) => {
+            // A difference is the outside of such a union.
+            let at_zero = if boolean == Boolean::Union { 1.0 } else { -1.0 };
+            as_union(boolean, a, b, |a, b| join(edge, a, b, at_zero))
+        }
+        (Boolean::Union, None) => a.smaller(b),
+        (Boolean::Difference, None) => a.larger(b.negated()),
+        (Boolean::Intersection, None) => a.larger(b),
+    }
+}
+
 /// F of a part or of a strip on a ray.
 #[derive(Clone, Copy)]
 pub(super) struct Function<'a> {
@@ -985,7 +1001,46 @@ impl Function<'_> {
     }
 
     /// F of any part. A boolean with an edge comes with its strip.
-    fn of<N: Number>(&self, id: PartId, origin: Origin, at: N::At) -> N {
+    ///
+    /// Parts may be nested deep, and a number may have a thousand bytes. So nothing but the numbers
+    /// that wait for another part is on the stack in this function. All formulas are in others.
+    fn of<N: Number>(&self, mut id: PartId, mut origin: Origin, at: N::At) -> N {
+        while let Shape::Moved { part, offset } = self.parts.node(id).shape {
+            (id, origin) = (part, moved(origin, offset));
+        }
+        let (boolean, a, b, edge) = match self.parts.node(id).shape {
+            Shape::Union(a, b) => (Boolean::Union, a, b, None),
+            Shape::Difference(a, b) => (Boolean::Difference, a, b, None),
+            Shape::Intersection(a, b) => (Boolean::Intersection, a, b, None),
+            Shape::Edged(boolean, a, b, edge) => (boolean, a, b, Some(edge)),
+            _ => return self.of_shape(id, origin, at),
+        };
+        let a: N = self.of(a, origin, at);
+        if boolean == Boolean::Union && self.is_past(&a, b, edge, origin, at) {
+            return a;
+        }
+        let b: N = self.of(b, origin, at);
+        combined(boolean, edge, &a, &b)
+    }
+
+    /// Whether a part is too far away to matter in a union with one that has the value `a`.
+    #[inline(never)]
+    fn is_past<N: Number>(
+        &self,
+        a: &N,
+        b: PartId,
+        edge: Option<Edge>,
+        origin: Origin,
+        at: N::At,
+    ) -> bool {
+        let most = a.limits()[1];
+        let most = edge.map_or(most, |edge| most.max(0.0) + f64::from(edge.size()));
+        self.least::<N>(b, origin, at) > most
+    }
+
+    /// F of a shape.
+    #[inline(never)]
+    fn of_shape<N: Number>(&self, id: PartId, origin: Origin, at: N::At) -> N {
         let point = || [0, 1, 2].map(|i| N::coordinate(origin[i], self.dir[i], i, at));
         let sizes = |half: glam::Vec3| half.as_dvec3().to_array();
         let shape = |value: N| value.at_zero(1.0);
@@ -1066,35 +1121,11 @@ impl Function<'_> {
                 let ring = length([x, y]).shifted(-f64::from(major));
                 shape(length([ring, z]).shifted(-f64::from(minor)))
             }
-            Shape::Moved { part, offset } => self.of(part, moved(origin, offset), at),
-            Shape::Union(a, b) => {
-                let a: N = self.of(a, origin, at);
-                if self.least::<N>(b, origin, at) > a.limits()[1] {
-                    return a;
-                }
-                a.smaller(self.of(b, origin, at))
-            }
-            Shape::Difference(a, b) => {
-                let a: N = self.of(a, origin, at);
-                a.larger(self.of::<N>(b, origin, at).negated())
-            }
-            Shape::Intersection(a, b) => {
-                let a: N = self.of(a, origin, at);
-                a.larger(self.of(b, origin, at))
-            }
-            Shape::Edged(boolean, a, b, edge) => {
-                let a: N = self.of(a, origin, at);
-                if boolean == Boolean::Union {
-                    let apart = a.limits()[1].max(0.0) + f64::from(edge.size());
-                    if self.least::<N>(b, origin, at) > apart {
-                        return a;
-                    }
-                }
-                let b = self.of(b, origin, at);
-                // A difference is the outside of such a union.
-                let at_zero = if boolean == Boolean::Union { 1.0 } else { -1.0 };
-                as_union(boolean, a, b, |a, b| join(edge, a, b, at_zero))
-            }
+            Shape::Moved { .. }
+            | Shape::Union(..)
+            | Shape::Difference(..)
+            | Shape::Intersection(..)
+            | Shape::Edged(..) => unreachable!("only shapes without other parts get here"),
         }
     }
 

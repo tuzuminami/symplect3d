@@ -1818,3 +1818,101 @@ fn thread_count_does_not_change_a_bit() {
         assert_eq!(hash(threads), 2_151_939_059, "{threads} threads");
     }
 }
+
+/// Runs this with half of the stack that the standard library gives a thread.
+fn on_a_small_stack(run: impl FnOnce() + Send) {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(1 << 20);
+        thread.spawn_scoped(scope, run).unwrap().join().unwrap();
+    });
+}
+
+#[test]
+fn deep_parts_need_little_stack() {
+    on_a_small_stack(|| {
+        let mut parts = Parts::new();
+        let mut post = parts.cylinder("post", 1.0, 2.0).unwrap();
+        for _ in 0..32 {
+            post = parts.moved("moved", post, Vec3::ZERO).unwrap();
+        }
+        let hole = parts.cylinder("hole", 0.5, 4.0).unwrap();
+        let pipe = parts
+            .difference_with_edge("pipe", post, hole, Edge::Chamfer(0.5))
+            .unwrap();
+        let ray = Ray::new(Vec3::new(0.625, 0.375, 0.0), Vec3::X);
+        let hit = parts.solid(pipe).unwrap().trace(&ray, 0.0, 1.0).unwrap();
+        assert!(hit.is_none(), "{hit:?}");
+    });
+}
+
+#[test]
+fn the_deepest_parts_need_little_stack() {
+    on_a_small_stack(|| {
+        let edges = [Edge::Chamfer(0.5), Edge::Bevel(0.5)];
+        // Each level adds an offset, a boolean or one with an edge.
+        for kind in 0..6 {
+            let mut parts = Parts::new();
+            let hole = parts.cylinder("hole", 0.5, 4.0).unwrap();
+            let far = Vec3::splat(8.0);
+            let far = parts.capsule("far", far, far + Vec3::X, 0.25).unwrap();
+            let mut post = parts.cylinder("post", 1.0, 2.0).unwrap();
+            for i in 0..62 {
+                let edge = edges[i % 2];
+                post = match kind {
+                    0 => parts.moved("all", post, Vec3::ZERO),
+                    1 => parts.union("all", post, far),
+                    2 => parts.union("all", far, post),
+                    3 => parts.difference("all", post, far),
+                    4 => parts.union_with_edge("all", post, far, edge),
+                    _ => parts.difference_with_edge("all", post, far, edge),
+                }
+                .unwrap();
+            }
+            let pipe = parts
+                .difference_with_edge("pipe", post, hole, Edge::Chamfer(0.5))
+                .unwrap();
+            let deeper = parts.moved("deeper", pipe, Vec3::ZERO);
+            assert_eq!(deeper, Err(SolidError::Depth));
+            let solid = parts.solid(pipe).unwrap();
+            // The chamfer is zero on all of the first ray. The others run along a side and an end.
+            for (origin, dir) in [
+                (Vec3::new(0.625, 0.375, 0.0), Vec3::X),
+                (Vec3::new(1.0, 0.0, -3.0), Vec3::Z),
+                (Vec3::new(-3.0, 0.0, 1.0), Vec3::X),
+            ] {
+                let ray = Ray::new(origin, dir);
+                let hit = solid.trace(&ray, 0.0, 9.0).unwrap();
+                assert!(hit.is_none(), "{kind} {ray:?}: {hit:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_solid_may_have_as_many_surfaces_as_numbers() {
+    let mut parts = Parts::new();
+    let mut block = |size: Vec3, center: Vec3| {
+        let part = parts.cuboid("block", size).unwrap();
+        parts.moved("moved", part, center).unwrap()
+    };
+    let left = block(Vec3::new(2.0, 2.0, 4.0), Vec3::NEG_X);
+    let right = block(Vec3::splat(2.0), Vec3::X);
+    let far = block(Vec3::ONE, Vec3::splat(50.0));
+    let mut row = vec![left, right];
+    row.resize(usize::from(u16::MAX), far);
+    while row.len() > 1 {
+        let pairs = row.chunks(2);
+        row = pairs
+            .map(|pair| match *pair {
+                [a, b] => parts.union("all", a, b).unwrap(),
+                _ => pair[0],
+            })
+            .collect();
+    }
+    assert_eq!(parts.union("more", row[0], far), Err(SolidError::Surfaces));
+    let solid = parts.solid(row[0]).unwrap();
+    // The ray runs between the two blocks, which fill both of its sides up to z = 1.
+    let ray = Ray::new(-3.0 * Vec3::Z, Vec3::Z);
+    let hit = solid.trace(&ray, 0.0, 10.0).unwrap().unwrap();
+    assert_eq!((hit.t, hit.surface_id, hit.normal), (2.0, 2, Vec3::NEG_Z));
+}
