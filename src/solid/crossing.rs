@@ -295,6 +295,94 @@ impl Holds {
     }
 }
 
+/// More than the errors of a direction in `f64`.
+const TILT: f64 = 1.0 / (1_u64 << 30) as f64;
+
+/// One side of the ray. It is a direction across the ray, turned by less than any angle between two
+/// faces towards the second direction. So it is never in a face that the ray runs along.
+#[derive(Clone, Copy)]
+struct Side {
+    toward: DVec3,
+    then: DVec3,
+}
+
+impl Side {
+    /// Both directions have the length 1.
+    fn new(ray: DVec3, toward: DVec3) -> Self {
+        Self {
+            toward,
+            then: ray.cross(toward),
+        }
+    }
+
+    fn opposite(self) -> Self {
+        Self {
+            toward: -self.toward,
+            then: -self.then,
+        }
+    }
+
+    /// A direction across the ray as [goes_in] needs it, and back.
+    fn seen(&self, direction: DVec3) -> [f64; 2] {
+        [self.toward, self.then].map(|side| direction.dot(side))
+    }
+
+    fn direction(&self, [toward, then]: [f64; 2]) -> DVec3 {
+        self.toward * toward + self.then * then
+    }
+
+    /// Whether this side is behind a face with this normal.
+    fn is_behind(&self, normal: DVec3) -> bool {
+        goes_in(self.seen(normal)) == Some(true)
+    }
+}
+
+/// Whether a side goes against the normal of a face, or nothing without a normal.
+fn goes_in(normal: [f64; 2]) -> Option<bool> {
+    let part = normal.into_iter().find(|part| part.abs() > TILT)?;
+    Some(part < 0.0)
+}
+
+/// The faces that the ray has run along.
+#[derive(Default)]
+struct Faces {
+    /// The normals of the flat ones, without parallel ones.
+    normals: Vec<DVec3>,
+    /// Whether the normal of another one turns along the ray, as where a strip holds a straight
+    /// line but is not flat.
+    turns: bool,
+}
+
+impl Faces {
+    /// More flat faces than any plain solid has in one line. This bounds the work.
+    const MOST: usize = 8;
+    /// The normal of a flat face never differs by more than this, as the sine of the angle.
+    const TURN: f64 = 1.0 / (1_u64 << 44) as f64;
+    /// On a shorter piece of the ray, a slow turn does not show.
+    const SHORTEST: i64 = 1 << 10;
+
+    /// Adds the normal of a flat face.
+    fn note(&mut self, normal: DVec3) {
+        let same = |other: &DVec3| other.cross(normal).length_squared() < TILT * TILT;
+        if self.normals.len() < Self::MOST && !self.normals.iter().any(same) {
+            self.normals.push(normal);
+        }
+    }
+
+    /// Adds a face that the ray runs along for some places. At both ends of them, it has the
+    /// normals in `ends`.
+    fn note_along(&mut self, normal: DVec3, ends: [Option<DVec3>; 2], places: i64) {
+        let same = |end: Option<DVec3>| {
+            end.is_some_and(|end| end.cross(normal).length_squared() < Self::TURN * Self::TURN)
+        };
+        if !ends.into_iter().all(same) {
+            self.turns = true;
+        } else if places >= Self::SHORTEST {
+            self.note(normal);
+        }
+    }
+}
+
 struct Sweep<'a> {
     parts: &'a Parts,
     dir: DVec3,
@@ -307,11 +395,9 @@ struct Sweep<'a> {
     /// The start and the end, rounded down to the multiples of 2^-40 m that stand for crossings.
     limits: [i64; 2],
     margin: f64,
-    /// A ray in the plane of a face passes it above if the bit of that axis is set, and below
-    /// otherwise, closer than any two numbers can be.
-    above: u8,
-    /// The axes across which the ray has been in the plane of a face.
-    along: u8,
+    /// A ray along a face passes it on this side, closer than any two numbers can be.
+    side: Side,
+    faces: Faces,
     /// The lists of the parts that wait for their boolean, one after the other.
     changes: Vec<Change>,
     #[cfg(test)]
@@ -370,6 +456,7 @@ pub(super) fn searched(parts: &Parts, part: PartId, ray: &Ray) -> Vec<(i64, u16)
 impl<'a> Sweep<'a> {
     fn new(parts: &'a Parts, root: PartId, ray: &Ray, t_min: f32, t_max: f32) -> Self {
         let dir = ray.dir.as_dvec3();
+        let along = dir.normalize();
         let largest = ray.origin.abs().max_element();
         let square = |x: f64| Pair::product(x, x);
         let (start, end) = (f64::from(t_min), f64::from(t_max));
@@ -383,8 +470,8 @@ impl<'a> Sweep<'a> {
             limits: [start, end].map(|t| (t * PLACES) as i64),
             margin: (f64::from(largest) + f64::from(parts.node(root).extent)) * BOX_MARGIN
                 + (2 * REST) as f64 / PLACES,
-            above: 0,
-            along: 0,
+            side: Side::new(along, along.any_orthonormal_vector()),
+            faces: Faces::default(),
             changes: Vec::new(),
             #[cfg(test)]
             steps: 0,
@@ -421,16 +508,47 @@ impl<'a> Sweep<'a> {
     /// Collects the changes of the whole solid.
     fn visit_all<const PRUNE: bool>(&mut self, root: PartId, origin: Origin) {
         self.visit::<PRUNE>(root, origin, FIRST_SURFACE);
-        // Along a face, the ray is inside where the solid fills both sides of it. An axis that
-        // is not in `along` makes no difference to what has been visited.
-        for above in 1..8 {
-            if above & !self.along == 0 {
-                self.above = above;
-                let second = self.changes.len();
-                self.visit::<PRUNE>(root, origin, FIRST_SURFACE);
-                self.merge(0, second, Holds::BOTH);
+        // Along a face, the ray is inside where the solid fills both sides of it. Where more faces
+        // meet in the ray, they cut what is around it into sectors, and all of them count.
+        let mut seen = vec![self.side];
+        while let Some(side) = self.next_side(&seen) {
+            self.visit_side::<PRUNE>(root, origin, side);
+            seen.push(side);
+        }
+        // Two opposite sides are on both sides of a face, however it turns.
+        if self.faces.turns {
+            for side in seen {
+                self.visit_side::<PRUNE>(root, origin, side.opposite());
             }
         }
+    }
+
+    /// Keeps what is inside from this side as well.
+    fn visit_side<const PRUNE: bool>(&mut self, root: PartId, origin: Origin, side: Side) {
+        self.side = side;
+        let second = self.changes.len();
+        self.visit::<PRUNE>(root, origin, FIRST_SURFACE);
+        self.merge(0, second, Holds::BOTH);
+    }
+
+    /// A side in a sector without any of these. A later visit may find more faces.
+    fn next_side(&self, seen: &[Side]) -> Option<Side> {
+        let ray = self.dir.normalize();
+        // Every sector begins at one end of a face, as seen along the ray.
+        let ends = self.faces.normals.iter().flat_map(|&normal| {
+            let end = ray.cross(normal);
+            [end, -end].map(|end| Side::new(ray, end))
+        });
+        let mut sides = ends.filter(|side| {
+            let same = |other: &Side| {
+                let normals = self.faces.normals.iter();
+                normals
+                    .copied()
+                    .all(|n| side.is_behind(n) == other.is_behind(n))
+            };
+            !seen.iter().any(same)
+        });
+        sides.next()
     }
 
     /// Appends the changes of a part. Those that are out of the range may be missing, together
@@ -534,17 +652,17 @@ impl<'a> Sweep<'a> {
         } else {
             useful
         };
-        // A ray along a face or along the side of a curved shape is looked at from both sides.
-        for i in 0..3 {
-            self.along |= u8::from(self.dir[i] == 0.0) << i;
-        }
         let function = Function {
             parts: self.parts,
             dir: self.dir,
             part,
+            prune: PRUNE,
         };
-        let mut search = Search::new(function, surface_id, useful, &mut self.changes);
-        search.run(origin, whole, self.above);
+        let (changes, faces) = (&mut self.changes, &mut self.faces);
+        let mut search = Search::new(
+            function, origin, surface_id, useful, changes, self.side, faces,
+        );
+        search.run(whole);
         #[cfg(test)]
         {
             self.steps += search.steps;
@@ -643,7 +761,7 @@ impl<'a> Sweep<'a> {
         // The planes that the ray goes through into the box and out of it, one pair per axis.
         let (mut ins, mut outs) = (DVec3::NEG_INFINITY, DVec3::INFINITY);
         let (mut near, mut far) = (f64::NEG_INFINITY, f64::INFINITY);
-        let (mut along, mut open) = (0, true);
+        let (mut along, mut open) = ([false; 3], true);
         for i in 0..3 {
             let half = f64::from(half[i]);
             if self.dir[i] == 0.0 {
@@ -652,8 +770,9 @@ impl<'a> Sweep<'a> {
                     return;
                 }
                 if below == 0.0 || above == 0.0 {
-                    along |= 1 << i;
-                    open &= (below == 0.0) == (self.above & (1 << i) != 0);
+                    along[i] = true;
+                    // At the lower face, the normal goes against the axis.
+                    open &= (above == 0.0) == self.side.is_behind(DVec3::AXES[i]);
                 }
             } else {
                 let half = half.copysign(self.dir[i]);
@@ -666,7 +785,9 @@ impl<'a> Sweep<'a> {
         if near - far > (near.abs() + far.abs()) * ROUGH_ERROR {
             return;
         }
-        self.along |= along;
+        for (normal, _) in DVec3::AXES.into_iter().zip(along).filter(|x| x.1) {
+            self.faces.note(normal);
+        }
         if !open {
             return;
         }
@@ -866,6 +987,7 @@ impl<'a> Sweep<'a> {
             parts: self.parts,
             dir: self.dir,
             part,
+            prune: true,
         };
         let slope = function.gradient(origin, change.place).normalize_or_zero();
         let cut = change.enters != change.enters_shape;

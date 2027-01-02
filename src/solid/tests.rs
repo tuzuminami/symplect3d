@@ -1768,3 +1768,136 @@ fn the_search_takes_few_steps_for_grazing_rays() {
     }
     println!("at most {most} steps");
 }
+
+#[test]
+fn what_is_deep_inside_a_bevel_is_not_skipped() {
+    let mut seed = 34;
+    let mut deep = 0;
+    for case in 0..60 {
+        let mut parts = Parts::new();
+        let size = between(&mut seed, 1.5, 2.5);
+        let radius = between(&mut seed, 0.05, 0.5);
+        let a = parts.cuboid("one", Vec3::splat(size + 2.0 * radius));
+        // Where two equal faces meet, a bevel is deeper than both of them by almost its radius.
+        let b = [(); 2].map(|()| parts.cuboid("two", Vec3::splat(size)).unwrap());
+        let b = parts.union_with_edge("twice", b[0], b[1], Edge::Bevel(radius));
+        let (a, b) = (a.unwrap(), b.unwrap());
+        let cut = parts.cuboid("cut", Vec3::new(size, size, 0.25)).unwrap();
+        let edge = [Edge::Chamfer(1.0), Edge::Bevel(1.0)][case % 2];
+        let roots = [(a, b), (b, a)].map(|(a, b)| {
+            let all = parts.union("all", a, b).unwrap();
+            parts.difference_with_edge("rest", all, cut, edge).unwrap()
+        });
+        for _ in 0..20 {
+            let to = vector(&mut seed, 0.9);
+            let ray = Ray::new(to * Vec3::new(1.0, 1.0, 0.0), Vec3::Z + to * 0.2);
+            let places = |root, pruned| {
+                let found = if pruned {
+                    crossing::crossings::<true>(&parts, root, &ray, 9.0)
+                } else {
+                    crossing::crossings::<false>(&parts, root, &ray, 9.0)
+                };
+                // Before the start, only the state counts and not the place.
+                let places = found.into_iter().map(|(place, _)| place);
+                places.filter(|&place| place >= 0).collect()
+            };
+            let first: Vec<i64> = places(roots[0], false);
+            for (root, pruned) in [(roots[0], true), (roots[1], false), (roots[1], true)] {
+                assert_eq!(places(root, pruned), first, "{case}: {ray:?}, {pruned}");
+            }
+            deep += u32::from(!first.is_empty());
+        }
+    }
+    assert!(deep > 500, "{deep} rays");
+}
+
+/// Blocks and cylinders whose faces and strips meet along straight lines.
+fn flush_blocks(parts: &mut Parts) -> PartId {
+    let v = Vec3::new;
+    let edge = Edge::Chamfer;
+    let post = parts.cylinder("post", 0.75, 1.5).unwrap();
+    let bar = parts.cuboid("bar", v(2.0, 1.0, 1.0)).unwrap();
+    let mut block = |size: Vec3, width: f32, offset: Vec3| {
+        let part = parts.cuboid_with_edge("block", size, edge(width)).unwrap();
+        parts.moved("moved", part, offset).unwrap()
+    };
+    let first = block(v(1.5, 1.5, 0.5), 0.125, v(-0.75, 1.0, 0.0));
+    let second = block(v(2.0, 2.0, 1.5), 0.375, v(-0.5, -0.75, 0.5));
+    let third = block(v(1.0, 0.5, 0.5), 0.125, v(-1.0, -0.25, -1.0));
+    let cut = block(v(1.0, 1.5, 2.0), 0.25, v(0.25, -0.5, -0.75));
+    let post = parts.moved("moved", post, v(-0.5, 0.5, -0.75)).unwrap();
+    let bar = parts.moved("moved", bar, v(-0.5, -0.75, -1.0)).unwrap();
+    let all = [post, second, bar, third]
+        .into_iter()
+        .fold(first, |a, b| parts.union("all", a, b).unwrap());
+    let rest = parts.difference_with_edge("rest", all, cut, edge(0.25));
+    rest.unwrap()
+}
+
+/// Cylinders whose strips hold the ray but turn around it.
+fn twisted_strips(parts: &mut Parts) -> PartId {
+    let v = Vec3::new;
+    let edge = Edge::Chamfer(0.25);
+    let block = parts.cuboid("block", v(0.5, 0.5, 1.5)).unwrap();
+    let wall = parts.cuboid_with_edge("wall", v(0.5, 2.0, 2.0), Edge::Chamfer(0.125));
+    let wall = parts.moved("moved", wall.unwrap(), v(-0.75, 0.75, -0.75));
+    let wall = wall.unwrap();
+    let mut post = |radius: f32, height: f32, offset: Vec3| {
+        let part = parts.cylinder("post", radius, height).unwrap();
+        parts.moved("moved", part, offset).unwrap()
+    };
+    let first = post(0.5, 1.5, v(-0.25, 0.75, 1.0));
+    let second = post(0.5, 2.0, v(0.0, 0.5, 0.5));
+    let hole = post(0.25, 1.0, v(0.0, 1.0, 0.25));
+    let third = post(0.75, 1.0, v(0.5, 0.25, 0.5));
+    let all = parts.moved("moved", block, v(0.25, 0.0, 0.5)).unwrap();
+    let all = parts.union_with_edge("all", all, first, edge).unwrap();
+    let all = parts.union_with_edge("all", all, second, edge).unwrap();
+    let all = parts.difference_with_edge("all", all, hole, edge).unwrap();
+    let all = parts.union_with_edge("all", all, third, edge).unwrap();
+    parts.union("all", all, wall).unwrap()
+}
+
+#[test]
+fn the_search_ends_where_a_strip_is_zero_along_the_ray() {
+    let v = Vec3::new;
+    let mut parts = Parts::new();
+    // In the wall of this tube, the distances to both sides add up to the width of the edge.
+    let post = parts.cylinder("post", 1.0, 2.0).unwrap();
+    let hole = parts.cylinder("hole", 0.5, 4.0).unwrap();
+    let tube = parts.difference_with_edge("tube", post, hole, Edge::Chamfer(0.5));
+    let tube = tube.unwrap();
+    let blocks = flush_blocks(&mut parts);
+    let twisted = twisted_strips(&mut parts);
+    for (part, origin, dir, most) in [
+        (tube, v(-3.0, 0.3, 0.2), v(1.0, 0.1, 0.05), 200),
+        (blocks, v(-0.75, -1.25, -0.5), v(1.0, 0.0, 1.0), 4_000),
+        (blocks, v(0.25, 0.5, -1.25), v(-1.0, -1.0, 1.0), 12_000),
+        (twisted, v(1.5, 0.75, -0.25), v(-1.0, 0.0, 0.0), 36_000),
+    ] {
+        let ray = Ray::new(origin, dir.normalize());
+        let steps = crossing::count_steps(&parts, part, &ray, 9.0);
+        assert!(steps <= most, "{steps} steps for {ray:?}");
+        println!("{steps} steps");
+    }
+}
+
+#[test]
+fn a_long_slanted_capsule_keeps_its_axis() {
+    let mut parts = Parts::new();
+    // No `f64` holds the difference of the two ends in x.
+    let (short, long) = (2.0_f32.powi(-35), 2.0_f32.powi(19));
+    let (a, b) = (Vec3::new(short, 0.0, 0.0), Vec3::new(long, long, 0.0));
+    let origin = Vec3::new(long / 2.0, long / 2.0, 0.0);
+    for (a, b) in [(a, b), (b, a)] {
+        let part = parts.capsule("capsule", a, b, 0.125).unwrap();
+        let found = crossing::searched(&parts, part, &Ray::new(origin, Vec3::X));
+        let [(near, _), (far, _)] = found[..] else {
+            panic!("{found:?}");
+        };
+        // The axis is half of the short length away from the origin of the ray, or 16 places.
+        assert!((31..=33).contains(&(near + far)), "{near} and {far}");
+        let width = (far - near) as f64 / (1_u64 << 40) as f64;
+        assert!((width - 0.25 * 2.0_f64.sqrt()).abs() < 2e-12, "{width}");
+    }
+}

@@ -1025,6 +1025,430 @@ fn ranges_side_by_side_lose_no_crossing() {
 }
 
 #[test]
+fn the_order_of_two_parts_hides_no_crossing_at_a_bevel() {
+    // At x = 1/2, the bevel of the two smaller boxes has a value far below the distance to the
+    // sides of their box, so that distance tells nothing about it.
+    let mut parts = Parts::new();
+    let a = parts.cuboid("a", Vec3::splat(2.25)).unwrap();
+    let [left, right] = [(); 2].map(|()| parts.cuboid("half", Vec3::splat(2.0)).unwrap());
+    let b = parts
+        .union_with_edge("b", left, right, Edge::Bevel(0.125))
+        .unwrap();
+    let c = parts.cuboid("c", Vec3::new(2.0, 2.0, 0.25)).unwrap();
+    for (first, second) in [(a, b), (b, a)] {
+        let both = parts.union("both", first, second).unwrap();
+        let rest = parts
+            .difference_with_edge("rest", both, c, Edge::Chamfer(1.0))
+            .unwrap();
+        let solid = parts.solid(rest).unwrap();
+        // The value of the bevel is 1/8 - √2 (1/8 + 1/2), and the chamfer ends where that is 1
+        // below the distance to the small box, z - 1/8.
+        let z = 1.25 - 0.625 * SQRT_2;
+        let normal = Vec3::new(2.0_f32.sqrt(), 0.0, -1.0).normalize();
+        expect(&solid, 0.5 * Vec3::X, Vec3::Z, Some((z, normal)));
+        let inside = solid.field(Vec3::new(0.5, 0.0, 0.45)).unwrap();
+        let value = (z - 0.45) / 2.0;
+        assert!((f64::from(inside.value) - value).abs() < 1e-6, "{inside:?}");
+    }
+}
+
+#[test]
+fn a_long_capsule_has_exact_ends_in_both_orders() {
+    let bits = |hit: Option<Hit>| {
+        hit.map(|hit| {
+            let all = [hit.position, hit.normal].map(|v| v.to_array().map(f32::to_bits));
+            (hit.t.to_bits(), all)
+        })
+    };
+    // The end differs from zero by less than the difference of the ends can tell in `f64`. The
+    // ray goes through the ball there, in a chord of 5 µm.
+    let small = 1.0 / (1_u64 << 35) as f32;
+    let (far, near) = (Vec3::X * 1e6, Vec3::X * -small);
+    let mut parts = Parts::new();
+    let capsules = [(far, near), (near, far)]
+        .map(|(a, b)| parts.capsule("capsule", a, b, 0.125).unwrap())
+        .map(|part| parts.solid(part).unwrap());
+    let ray = Ray::new(Vec3::new(-0.125, -0.5, 0.0), Vec3::Y);
+    let depth = f64::from(small);
+    let half = (depth * (0.25 - depth)).sqrt();
+    for solid in capsules {
+        let hit = solid.trace(&ray, 0.0, 9.0).unwrap().unwrap();
+        assert!((f64::from(hit.t) - (0.5 - half)).abs() < 1e-7, "{hit:?}");
+    }
+
+    // No order of the ends changes a bit, for axes of any length and direction.
+    let mut random = Random(12);
+    let mut hits = 0;
+    for case in 0..60 {
+        let mut parts = Parts::new();
+        let (a, b) = (random.vector(1.0), random.vector([1.0, 1e3, 1e6][case % 3]));
+        let radius = random.range(0.05, 0.5);
+        let [one, other] =
+            [(a, b), (b, a)].map(|(a, b)| parts.capsule("capsule", a, b, radius).unwrap());
+        let (one, other) = (parts.solid(one).unwrap(), parts.solid(other).unwrap());
+        for i in 0..40 {
+            let ray = aimed(&mut random, if i % 2 == 0 { a } else { b });
+            let found = [one, other].map(|solid| solid.trace(&ray, 0.0, 9.0).unwrap());
+            assert_eq!(bits(found[0]), bits(found[1]), "{ray:?}");
+            hits += u32::from(found[0].is_some());
+            let fields = [one, other].map(|solid| solid.field(ray.origin).unwrap());
+            assert_eq!(fields[0], fields[1], "{ray:?}");
+        }
+    }
+    assert!(hits > 500, "{hits}");
+}
+
+#[test]
+fn a_chord_just_below_a_side_counts() {
+    // The depth is far below the numbers that a ray can have, but the chord is not.
+    let tiny = |digits: u32| 1.0 / (1_u128 << digits) as f32;
+    let mut parts = Parts::new();
+    let size = Vec3::splat(2.0);
+    let shapes = [
+        parts.cylinder("cylinder", 1.0, 2.0).unwrap(),
+        parts.capsule("capsule", Vec3::NEG_Z, Vec3::Z, 1.0).unwrap(),
+        parts.torus("torus", 0.75, 0.25).unwrap(),
+        parts.sphere("ball", 1.0).unwrap(),
+    ];
+    for part in shapes {
+        for (depth, steps) in [
+            (tiny(66), vec![tiny(60) + tiny(66), -tiny(60)]),
+            (tiny(50), vec![tiny(50)]),
+            (0.0, vec![tiny(60), -tiny(60)]),
+            (-tiny(66), vec![-tiny(60) - tiny(66), tiny(60)]),
+        ] {
+            let part = steps.iter().fold(part, |part, &step| {
+                parts.moved("moved", part, Vec3::Y * step).unwrap()
+            });
+            let solid = parts.solid(part).unwrap();
+            let ray = Ray::new(Vec3::new(-1.0, 1.0, 0.0), Vec3::X);
+            let hit = solid.trace(&ray, 0.0, 9.0).unwrap();
+            assert_eq!(hit.is_some(), depth > 0.0, "{depth}: {hit:?}");
+            if let Some(hit) = hit {
+                let half = f64::from(depth * 2.0).sqrt();
+                let first = 1.0 - half;
+                assert!(
+                    (f64::from(hit.t) - first).abs() <= tolerance(1.0),
+                    "{hit:?}"
+                );
+            }
+        }
+    }
+
+    // A flat side has no chord: the ray is inside for the whole length, or not at all.
+    for edge in [None, Some(Edge::Chamfer(0.25)), Some(Edge::Bevel(0.25))] {
+        let part = match edge {
+            None => parts.cuboid("box", size).unwrap(),
+            Some(edge) => parts.cuboid_with_edge("box", size, edge).unwrap(),
+        };
+        for depth in [tiny(66), 0.0, -tiny(66)] {
+            let back = parts.moved("there", part, Vec3::Y * (depth + tiny(60)));
+            let part = parts.moved("back", back.unwrap(), Vec3::Y * -tiny(60));
+            let solid = parts.solid(part.unwrap()).unwrap();
+            let hit = (depth > 0.0).then_some((2.0, Vec3::NEG_X));
+            let corner = f64::from(edge.map_or(0.0, |_| 0.25_f32));
+            let ray = Ray::new(Vec3::new(-3.0, 1.0, 0.0), Vec3::X);
+            let found = solid.trace(&ray, 0.0, 9.0).unwrap();
+            assert_eq!(
+                found.is_some(),
+                hit.is_some(),
+                "{edge:?} {depth}: {found:?}"
+            );
+            if let Some(found) = found {
+                let late = f64::from(found.t) - 2.0;
+                assert!((late - corner).abs() < 1e-6, "{edge:?}: {found:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ray_in_a_slanted_face_is_inside_if_both_sides_are_filled() {
+    let mut parts = Parts::new();
+    let edge = Edge::Chamfer(0.5);
+    let block = parts
+        .cuboid_with_edge("block", Vec3::splat(2.0), edge)
+        .unwrap();
+    let other = parts
+        .moved("other", block, Vec3::new(1.5, 1.5, 0.0))
+        .unwrap();
+    let ray = Ray::new(
+        Vec3::new(0.0, 1.5, 0.0),
+        Vec3::new(1.0, -1.0, 0.0).normalize(),
+    );
+    for (a, b) in [(block, other), (other, block)] {
+        let all = parts.union("all", a, b).unwrap();
+        let solid = parts.solid(all).unwrap();
+        let hit = solid.trace(&ray, 0.0, 9.0).unwrap().unwrap();
+        assert!((f64::from(hit.t) - 0.5 * SQRT_2).abs() < 1e-7, "{hit:?}");
+        // And out again, where the face ends.
+        let hit = solid.trace(&ray, 1.0, 9.0).unwrap().unwrap();
+        assert!((f64::from(hit.t) - SQRT_2).abs() < 1e-6, "{hit:?}");
+    }
+    for part in [block, other] {
+        let solid = parts.solid(part).unwrap();
+        assert!(solid.trace(&ray, 0.0, 9.0).unwrap().is_none());
+    }
+}
+
+/// Shapes whose faces go through the points of a grid, straight or at 45°.
+fn grid_shape(parts: &mut Parts, random: &mut Random) -> Made {
+    let mut steps = |most: u64| (1 + random.next() % most) as f32 * 0.5;
+    let size = Vec3::new(steps(4), steps(4), steps(4));
+    let (half, least) = (size.as_dvec3() * 0.5, size.min_element());
+    let made = match random.next() % 8 {
+        0..=2 => {
+            let edge = Edge::Chamfer(least * 0.25);
+            let part = parts.cuboid_with_edge("block", size, edge).unwrap();
+            (part, Truth::Cuboid(half, Some(edge)))
+        }
+        3 => {
+            let edge = Edge::Bevel(least * 0.25);
+            let part = parts.cuboid_with_edge("block", size, edge).unwrap();
+            (part, Truth::Cuboid(half, Some(edge)))
+        }
+        4 => {
+            let part = parts.cylinder("cylinder", size.x * 0.5, size.z).unwrap();
+            (part, Truth::Cylinder(half.x, half.z))
+        }
+        5 => {
+            let axis = Vec3::new(size.x, size.y, 0.0) * 0.5;
+            let part = parts.capsule("capsule", -axis, axis, 0.5).unwrap();
+            (part, Truth::Capsule(-axis.as_dvec3(), axis.as_dvec3(), 0.5))
+        }
+        _ => (
+            parts.cuboid("box", size).unwrap(),
+            Truth::Cuboid(half, None),
+        ),
+    };
+    let offset = [0; 3].map(|_| (random.next() % 9) as f32 * 0.25 - 1.0);
+    moved(parts, made, Vec3::from_array(offset))
+}
+
+/// Two blocks that share a face, or a chamfer, and the middle of what they share.
+fn neighbors(parts: &mut Parts, random: &mut Random) -> (Made, Vec3) {
+    let size = Vec3::from_array([0; 3].map(|_| (2 + random.next() % 3) as f32 * 0.5));
+    let width = 0.25 * (1 + random.next() % 2) as f32 * size.min_element() * 0.5;
+    let edge = Edge::Chamfer(width);
+    let part = parts.cuboid_with_edge("block", size, edge).unwrap();
+    let i = (random.next() % 3) as usize;
+    let mut step = Vec3::ZERO;
+    if random.next() % 2 == 0 {
+        step[i] = size[i];
+    } else {
+        // Each of the two faces is moved by less, so that the chamfer between them meets itself.
+        let j = (i + 1) % 3;
+        step[i] = size[i] - width;
+        step[j] = size[j] - width;
+        if random.next() % 2 == 0 {
+            step[j] = -step[j];
+        }
+    }
+    let one = (part, Truth::Cuboid(size.as_dvec3() * 0.5, Some(edge)));
+    let two = (part, Truth::Cuboid(size.as_dvec3() * 0.5, Some(edge)));
+    let two = moved(parts, two, step);
+    let both = boolean(parts, Op::Union, one, two, None).unwrap();
+    (both, step * 0.5)
+}
+
+#[test]
+fn rays_in_faces_are_inside_where_all_sides_are_filled() {
+    const COUNT: usize = 24;
+    let counts = (0..240_u32).into_par_iter().map(|case| {
+        let mut random = Random(1300 + u64::from(case));
+        let mut parts = Parts::new();
+        let (mut all, shared) = if case % 2 == 0 {
+            neighbors(&mut parts, &mut random)
+        } else {
+            (grid_shape(&mut parts, &mut random), Vec3::ZERO)
+        };
+        for _ in 0..case % 5 {
+            let next = grid_shape(&mut parts, &mut random);
+            let edge = (random.next() % 4 == 0).then_some(Edge::Chamfer(0.25));
+            let op = match random.next() % 6 {
+                0 => Op::Difference,
+                1 if parts.intersection("both", all.0, next.0).is_ok() => Op::Intersection,
+                _ => Op::Union,
+            };
+            all = boolean(&mut parts, op, all, next, edge).unwrap();
+        }
+        let solid = parts.solid(all.0).unwrap();
+        let (mut along, mut filled) = (0, 0);
+        for ray in 0..40 {
+            let mut steps = |most: u64| (random.next() % (2 * most + 1)) as f32 - most as f32;
+            let dir = Vec3::new(steps(1), steps(1), steps(1));
+            let origin = Vec3::new(steps(8), steps(8), steps(8)) * 0.25;
+            if dir == Vec3::ZERO {
+                continue;
+            }
+            // Every other ray goes through the middle of a shared face.
+            let origin = if ray % 2 == 0 {
+                shared - dir * (random.next() % 9) as f32 * 0.5
+            } else {
+                origin
+            };
+            let ray = Ray::new(origin, dir.normalize());
+            let (o, d) = (ray.origin.as_dvec3(), ray.dir.as_dvec3());
+            let side = d.any_orthonormal_vector();
+            let other = d.cross(side);
+            // No face has one of these directions.
+            let sides = [(); COUNT].map({
+                let mut i = 0.0;
+                move |()| {
+                    i += 1.0;
+                    let angle = (i * 2.0 * PI / COUNT as f64 + 0.07) as f32;
+                    let (sin, cos) = (portable::sin(angle), portable::cos(angle));
+                    (side * f64::from(cos) + other * f64::from(sin)) * 1e-5
+                }
+            });
+            // Whether all sides are inside at a place, or nothing close to an edge.
+            let state = |t: f64| {
+                let p = o + d * t;
+                let values = sides.map(|side| all.1.value(p + side));
+                let clear = values.iter().all(|value| value.abs() > 1e-7);
+                clear.then(|| values.iter().all(|&value| value < 0.0))
+            };
+            let (mut touches, mut inside_it) = (false, false);
+            // From one crossing to the next. What is closer to a crossing than this is left out,
+            // since a ray leaves a face slowly where it turns into a bevel.
+            const NEAR: f64 = 5e-3;
+            let next = |from: f64| solid.trace(&ray, from as f32, 9.0).unwrap();
+            let mut from = 0.0;
+            for _ in 0..8 {
+                let hit = next(from);
+                let end = hit.map_or(9.0, |hit| f64::from(hit.t));
+                let start = state(from + 1e-4);
+                // A start in a face is outside. What is inside right behind it is a hit there.
+                if end > from + 2e-4 {
+                    for i in 0..45 {
+                        let t = f64::from(i) * 0.2 + 0.003;
+                        if t < from + NEAR || t > end - NEAR {
+                            continue;
+                        }
+                        let inside = state(t);
+                        let same = inside.is_none() || start.is_none() || inside == start;
+                        assert!(same, "{case}: {ray:?}: changes before {t}, not at {end}");
+                        let touch = all.1.value(o + d * t).abs() < 1e-12;
+                        touches |= touch;
+                        inside_it |= touch && inside == Some(true);
+                    }
+                    if hit.is_some() && end < 8.9 {
+                        let after = state(end + NEAR);
+                        let alone = next(end + 1e-6).map_or(9.0, |hit| f64::from(hit.t));
+                        let same = after.is_some() && after == start && alone > end + NEAR;
+                        assert!(!same, "{case}: {ray:?}: no change at {end}");
+                    }
+                }
+                from = end + NEAR;
+                if from > 8.9 {
+                    break;
+                }
+            }
+            along += u32::from(touches);
+            filled += u32::from(inside_it);
+        }
+        (along, filled)
+    });
+    let (along, filled) = counts.reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    assert!(
+        along > 500 && filled > 50,
+        "{along} along faces, {filled} inside"
+    );
+}
+
+#[test]
+fn a_ray_in_a_face_that_turns_is_inside_if_both_sides_are_filled() {
+    for turned in [false, true] {
+        let mut parts = Parts::new();
+        // The distances to both posts are equal at y = 0. There, the chamfer between them has the
+        // value 3/8 and a gradient whose length changes along x. So the second chamfer holds the
+        // whole line at z = 1/8, but its normal turns around that.
+        let mut post = |y: f32| {
+            let post = parts.cylinder("post", 0.75, 2.0).unwrap();
+            parts.moved("moved", post, Vec3::Y * y).unwrap()
+        };
+        let (left, right) = (post(-0.5), post(0.5));
+        let (one, other) = if turned { (right, left) } else { (left, right) };
+        let one = parts
+            .difference_with_edge("one", one, other, Edge::Chamfer(0.75))
+            .unwrap();
+        let plate = parts.cuboid("plate", Vec3::new(6.0, 6.0, 1.0)).unwrap();
+        let plate = parts.moved("plate", plate, -0.5 * Vec3::Z).unwrap();
+        let all = parts
+            .union_with_edge("all", one, plate, Edge::Chamfer(0.5))
+            .unwrap();
+        let block = parts.cuboid("block", Vec3::splat(4.0)).unwrap();
+        let rest = parts.difference("rest", block, all).unwrap();
+        let both = parts.union("both", all, rest).unwrap();
+        for dir in [Vec3::X, Vec3::NEG_X] {
+            let ray = Ray::new(0.125 * Vec3::Z - dir, dir);
+            let hit = |part| parts.solid(part).unwrap().trace(&ray, 0.0, 9.0).unwrap();
+            assert!(hit(all).is_none(), "{:?}", hit(all));
+            // The sides that the chamfer leaves open are filled, up to the face of the block.
+            assert_eq!(hit(both).map(|hit| hit.t), Some(3.0));
+        }
+    }
+}
+
+#[test]
+fn a_gap_in_a_slanted_face_counts() {
+    let mut parts = Parts::new();
+    let mut block = |min: Vec3, max: Vec3, edge: Option<Edge>| {
+        let size = max - min;
+        let part = match edge {
+            None => parts.cuboid("block", size),
+            Some(edge) => parts.cuboid_with_edge("block", size, edge),
+        };
+        let center = 0.5 * (min + max);
+        parts.moved("moved", part.unwrap(), center).unwrap()
+    };
+    let v = Vec3::new;
+    let floor = block(v(-5.0, -1.0, -1.0), v(5.0, 1.0, 0.0), None);
+    let wall = block(v(-5.0, -1.0, -1.0), v(5.0, 0.0, 1.0), None);
+    // The slot takes the floor away from the chamfer on a short piece of it.
+    let slot = block(v(0.125, -2.0, -2.0), v(0.375, 2.0, 2.0), None);
+    // This fills the other side of the chamfer.
+    let edge = Edge::Chamfer(0.125);
+    let other = block(v(-5.0, 0.0, 0.0), v(5.0, 1.0, 1.0), Some(edge));
+    let floor = parts.difference("floor", floor, slot).unwrap();
+    let all = parts.union_with_edge("all", floor, wall, edge).unwrap();
+    let both = parts.union("both", all, other).unwrap();
+    let solid = parts.solid(both).unwrap();
+    let ray = Ray::new(v(0.0, 0.0625, 0.0625), Vec3::X);
+    let hits = [0.0, 0.25, 0.5].map(|from| {
+        let hit = solid.trace(&ray, from, 9.0).unwrap().unwrap();
+        hit.t
+    });
+    assert_eq!(hits, [0.1875, 0.3125, 4.9375]);
+}
+
+#[test]
+fn the_error_of_a_bevel_holds_the_errors_of_its_two_parts() {
+    // Every move adds to the error of a part.
+    let mut parts = Parts::new();
+    let mut far = |offset: Vec3| {
+        let part = parts.cuboid("box", Vec3::splat(2.0)).unwrap();
+        (0..60).fold(part, |part, i| {
+            let offset = if i % 2 == 0 { offset } else { -offset };
+            parts.moved("moved", part, offset).unwrap()
+        })
+    };
+    let (a, b) = (far(Vec3::X), far(Vec3::Y));
+    // Halfway between the two faces, F follows both of them with a slope of 1/√2 each.
+    let p = Vec3::new(1.0625, 1.0625, 0.0);
+    for (kind, sum) in [(Edge::Bevel(0.25), SQRT_2), (Edge::Chamfer(0.25), 1.0)] {
+        let all = parts.union_with_edge("all", a, b, kind).unwrap();
+        let rest = parts.difference_with_edge("rest", a, b, kind).unwrap();
+        let both = parts.intersection_with_edge("both", a, b, kind).unwrap();
+        let error = |part| f64::from(parts.solid(part).unwrap().field(p).unwrap().error);
+        let most = error(a).min(error(b)) * sum;
+        for part in [all, rest, both] {
+            assert!(error(part) >= most, "{kind:?}: {} for {most}", error(part));
+        }
+    }
+}
+
+#[test]
 fn edges_lead_back_to_the_boolean_and_its_two_parts() {
     let mut parts = Parts::new();
     let plate = parts.cuboid("plate", Vec3::new(4.0, 4.0, 1.0)).unwrap();

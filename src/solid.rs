@@ -485,6 +485,12 @@ impl Parts {
         radius: f32,
     ) -> Result<PartId, SolidError> {
         let (a, b) = (crossing::without_dust(a), crossing::without_dust(b));
+        // So the order of the ends does not change a bit.
+        let (a, b) = if a.to_array() <= b.to_array() {
+            (a, b)
+        } else {
+            (b, a)
+        };
         let bounds = grown(Aabb::new(a.min(b), a.max(b)), radius);
         let fits = a.is_finite()
             && b.is_finite()
@@ -995,8 +1001,9 @@ impl<'a> Solid<'a> {
     /// origin below 2^-60 m count as 0. `t` is within [DEPTH_TOLERANCE] of the crossing, apart from
     /// its rounding to `f32`.
     ///
-    /// A ray that only touches the solid or runs along a face of it misses it. Where two parts
-    /// share that face, the ray is inside as long as the solid fills both sides.
+    /// A ray that only touches the solid or runs along a face of it misses it. Where parts share
+    /// that face, also the slanted one of a chamfer, the ray is inside as long as the solid fills
+    /// both sides. If several faces meet in the ray, it has to fill all that is between them.
     ///
     /// # Surfaces close together
     ///
@@ -1018,10 +1025,11 @@ impl<'a> Solid<'a> {
     /// This is about the shapes that have no formula, which are all but plain boxes and balls, and
     /// about the faces of edges. Where the value of such a shape stays within about 2^-46 of the
     /// largest coordinate around it, which is 0.014 pm per meter, and its slope along the ray
-    /// within about 2^-47, the ray counts as running along the face. One place then decides for a
-    /// whole piece of the ray. So a film or a gap that is thinner than that across the face may be
-    /// missed there, also if the ray is in it for longer than 1 pm. A place that is exactly on a
-    /// face belongs to what follows on the ray, as far as about 100 bits can tell.
+    /// within about 2^-47, the ray counts as running along the face. If both ends and the middle
+    /// of such a piece of the ray agree, they decide for all of it. So a film or a gap that is
+    /// thinner than that across the face may be missed there, also if the ray is in it for longer
+    /// than 1 pm. A place that is exactly on a face belongs to what follows on the ray, as far as
+    /// about 100 bits can tell, and to both sides of the face if that goes on along the ray.
     ///
     /// # Ends of the range
     ///
@@ -1047,7 +1055,8 @@ impl<'a> Solid<'a> {
     ///
     /// The time grows with the number of shapes on the way of the ray, times their nesting. An
     /// edge measures both of its parts again at each of its own steps. A curved shape or an edge
-    /// takes the most steps where the ray almost touches it.
+    /// takes the most steps where the ray almost touches it, or where the distances to two parts
+    /// add up to almost the width of their chamfer on a long piece of the ray.
     pub fn trace(&self, ray: &Ray, t_min: f32, t_max: f32) -> Result<Option<Hit>, SolidError> {
         self.trace_with::<true>(ray, t_min, t_max)
     }
