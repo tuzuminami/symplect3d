@@ -518,13 +518,20 @@ Simulates a falling sheet of silk once and keeps its state at every frame in a f
 `solid::Parts` builds solids from named shapes in meters. A boolean may put an `Edge` where its two parts meet, and `cuboid_with_edge` puts one on all edges of a box.
 
 ```rust
-let mut parts = Parts::new();
-let plate = parts.cuboid_with_edge("plate", Vec3::new(4.0, 4.0, 1.0), Edge::Bevel(0.1))?;
-let boss = parts.cylinder("boss", 1.0, 2.0)?;
-let body = parts.union_with_edge("body", plate, boss, Edge::Bevel(0.25))?;
-let drill = parts.cylinder("drill", 0.5, 3.0)?;
-let bushing = parts.difference_with_edge("bushing", body, drill, Edge::Chamfer(0.125))?;
-let solid = parts.solid(bushing)?;
+use symplect3d::glam::Vec3;
+use symplect3d::solid::{Edge, Parts, SolidError};
+
+fn main() -> Result<(), SolidError> {
+    let mut parts = Parts::new();
+    let plate = parts.cuboid_with_edge("plate", Vec3::new(4.0, 4.0, 1.0), Edge::Bevel(0.1))?;
+    let boss = parts.cylinder("boss", 1.0, 2.0)?;
+    let body = parts.union_with_edge("body", plate, boss, Edge::Bevel(0.25))?;
+    let drill = parts.cylinder("drill", 0.5, 3.0)?;
+    let bushing = parts.difference_with_edge("bushing", body, drill, Edge::Chamfer(0.125))?;
+    let solid = parts.solid(bushing)?;
+    println!("{:?}", solid.bounds());
+    Ok(())
+}
 ```
 
 - `Edge::Chamfer(w)` is a slanted face that starts `w` away from the edge on both sides, so it is √2 `w` wide. `Edge::Bevel(r)` is a quarter of a circle with the radius `r`. These lengths hold between faces at a right angle. At another angle, or next to a part whose value is not its distance, the size differs.

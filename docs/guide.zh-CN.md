@@ -518,13 +518,20 @@ cargo run --release --example saved_states -- render --frame 45 --out out/from_s
 `solid::Parts` 用命名的形体构建实体，单位为 m。布尔运算可以在两个部件相交处加上 `Edge`，`cuboid_with_edge` 则加工长方体的所有棱边。
 
 ```rust
-let mut parts = Parts::new();
-let plate = parts.cuboid_with_edge("plate", Vec3::new(4.0, 4.0, 1.0), Edge::Bevel(0.1))?;
-let boss = parts.cylinder("boss", 1.0, 2.0)?;
-let body = parts.union_with_edge("body", plate, boss, Edge::Bevel(0.25))?;
-let drill = parts.cylinder("drill", 0.5, 3.0)?;
-let bushing = parts.difference_with_edge("bushing", body, drill, Edge::Chamfer(0.125))?;
-let solid = parts.solid(bushing)?;
+use symplect3d::glam::Vec3;
+use symplect3d::solid::{Edge, Parts, SolidError};
+
+fn main() -> Result<(), SolidError> {
+    let mut parts = Parts::new();
+    let plate = parts.cuboid_with_edge("plate", Vec3::new(4.0, 4.0, 1.0), Edge::Bevel(0.1))?;
+    let boss = parts.cylinder("boss", 1.0, 2.0)?;
+    let body = parts.union_with_edge("body", plate, boss, Edge::Bevel(0.25))?;
+    let drill = parts.cylinder("drill", 0.5, 3.0)?;
+    let bushing = parts.difference_with_edge("bushing", body, drill, Edge::Chamfer(0.125))?;
+    let solid = parts.solid(bushing)?;
+    println!("{:?}", solid.bounds());
+    Ok(())
+}
 ```
 
 - `Edge::Chamfer(w)` 是一个斜面，从棱边向两侧各 `w` 处开始，因此宽度为 √2 `w`。`Edge::Bevel(r)` 是半径为 `r` 的四分之一圆。这些尺寸适用于成直角的两个面。角度不同，或相邻部件的值不等于距离时，尺寸会有差异。

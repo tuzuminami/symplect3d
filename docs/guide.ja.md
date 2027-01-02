@@ -518,13 +518,20 @@ cargo run --release --example saved_states -- render --frame 45 --out out/from_s
 `solid::Parts` は、名前付きの形から立体を組み立てます。単位は m です。ブーリアンには、2 つの部品が出会う縁に `Edge` を付けられます。`cuboid_with_edge` は、直方体のすべての辺に付けます。
 
 ```rust
-let mut parts = Parts::new();
-let plate = parts.cuboid_with_edge("plate", Vec3::new(4.0, 4.0, 1.0), Edge::Bevel(0.1))?;
-let boss = parts.cylinder("boss", 1.0, 2.0)?;
-let body = parts.union_with_edge("body", plate, boss, Edge::Bevel(0.25))?;
-let drill = parts.cylinder("drill", 0.5, 3.0)?;
-let bushing = parts.difference_with_edge("bushing", body, drill, Edge::Chamfer(0.125))?;
-let solid = parts.solid(bushing)?;
+use symplect3d::glam::Vec3;
+use symplect3d::solid::{Edge, Parts, SolidError};
+
+fn main() -> Result<(), SolidError> {
+    let mut parts = Parts::new();
+    let plate = parts.cuboid_with_edge("plate", Vec3::new(4.0, 4.0, 1.0), Edge::Bevel(0.1))?;
+    let boss = parts.cylinder("boss", 1.0, 2.0)?;
+    let body = parts.union_with_edge("body", plate, boss, Edge::Bevel(0.25))?;
+    let drill = parts.cylinder("drill", 0.5, 3.0)?;
+    let bushing = parts.difference_with_edge("bushing", body, drill, Edge::Chamfer(0.125))?;
+    let solid = parts.solid(bushing)?;
+    println!("{:?}", solid.bounds());
+    Ok(())
+}
 ```
 
 - `Edge::Chamfer(w)` は、縁から両側に `w` 離れた位置で始まる斜めの面で、幅は √2 `w` です。`Edge::Bevel(r)` は半径 `r` の四分円です。この寸法は、直角に出会う面の間で成り立ちます。ほかの角度や、値が距離と一致しない部品の隣では、寸法が変わります。
